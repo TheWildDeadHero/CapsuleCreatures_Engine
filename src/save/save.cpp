@@ -2272,15 +2272,8 @@ Status newest(uint32_t& out)
 
 } // namespace capsule::save
 
-/// The engine's default: no game block (a game with one defines game_block_bytes()).
-/// @return 0
-/// G5: no older block migrates (a game that keeps older layouts defines it).
-/// @param version  the image's version of the block
-/// @param bytes    the old block
-/// @param size     its bytes
-/// @param dst      the destinations
-/// @param store    false: only answer
-/// @return false
+// G5: the engine's default: no older block migrates (a game that keeps older layouts defines it; documented in
+// capsule/save/save.h)
 CAPSULE_WEAK bool capsule::save::migrate_game_block(uint16_t version, const uint8_t* bytes, uint32_t size,
                                                     const Sources& dst, bool store)
 {
@@ -2292,6 +2285,8 @@ CAPSULE_WEAK bool capsule::save::migrate_game_block(uint16_t version, const uint
    return false;
 }
 
+/// The engine's default: no game block (a game with one defines game_block_bytes()).
+/// @return 0
 CAPSULE_WEAK uint32_t capsule::save::game_block_bytes()
 {
    return 0;
