@@ -42,8 +42,9 @@
 ///       (capsule/script/field_effects.h) are saved like any other; after a load the effects that do not
 ///       persist are stopped (their variables cleared).
 ///     - Game (N3): the game's version of its block (2 bytes), the block's bytes (4), then the block as the game gave
-///       it (capsule::save::GameBlock). Loading copies it when its version and size are the destination's, else the
-///       read is refused (OtherShape: the game migrates its own blocks before it asks again);
+///       it (capsule::save::GameBlock). Loading copies it when its version and size are the destination's; else
+///       (D-36 §3.1 G5) the game may migrate it (migrate_game_block(): its own older layouts; the default refuses,
+///       and the read is refused with OtherShape);
 ///     - Clock (M6a K1): capsule::clock::Saved (kClockBytes, little-endian; M6a K4: version 2 adds the last events
 ///       day, and a version-1 section loads with none). Loading copies it; the game then calls
 ///       clock::resume(). An image without it (a world that had no clock) loads Saved{} (the economy clock at 0);
@@ -152,6 +153,10 @@ enum class Section : uint8_t
 /// Number of sections.
 inline constexpr int kSectionCount = static_cast<int>(Section::NUM_SECTIONS);
 static_assert(kSectionCount <= kMaxSections, "the section table holds every section");
+// G5: a read loads the sections in this order; a migrated Game block may write the sections' destinations before it
+static_assert(Section::Game > Section::Bag && Section::Game > Section::Party && Section::Game > Section::Boxes &&
+                 Section::Game > Section::Script && Section::Game > Section::Nursery,
+              "the Game section loads after the destinations a migrated block may write");
 
 /// N3: the game's own block of the image (a game keeps state the engine's sections do not hold, e.g. its own party
 /// and boxes): its bytes as they are, with the game's version of their layout. Its size is game_block_bytes().
@@ -207,6 +212,7 @@ struct Notes
    uint16_t dropped_vars;     ///< Non-zero variables and non-empty name slots a remap dropped (C7).
    uint8_t dropped_stats;     ///< G2: non-zero statistics this build does not hold (renamed or removed since).
    uint16_t dropped_dex;      ///< G3: seen or caught entries past this build's dex (a build with fewer entries).
+   uint8_t migrated_game;     ///< G5: 1 when the game's block came from another version or size (migrate_game_block()).
 };
 
 /// Room the caller lends a read for the sections past the built-in stage (C7; GBA: the storage boxes, about the
@@ -267,6 +273,21 @@ inline Status load(const Sources& dst, Notes* notes = nullptr, const Stage& stag
    }
    return st;
 }
+
+/// D-36 §3.1 G5: migrates the game's block from an image whose Game section has another version or size than the
+/// destination's (the game knows its own older layouts; the engine's weak default refuses every one, so such an image
+/// is refused as before). read() calls it twice, keeping its all-or-nothing rule: first with `store` false (answer
+/// only: nothing may be written), then, once every section loads, with `store` true (write `dst.game` and any other
+/// destination the old block held, e.g. a party or boxes kept in the block before they had sections of their own).
+/// The Game section loads after the Bag, Party, Boxes, Script and Nursery sections, so what a migration writes into
+/// those destinations stands; the Clock, Plots, Stats and Dex sections load after it.
+/// @param version  the image's version of the block
+/// @param bytes    the old block (staged; size bytes)
+/// @param size     its bytes
+/// @param dst      the read's destinations (dst.game: the block to write, of this build's version and size)
+/// @param store    false: only answer; true: write the destinations
+/// @return true when the block migrates (false: the read is refused with OtherShape)
+bool migrate_game_block(uint16_t version, const uint8_t* bytes, uint32_t size, const Sources& dst, bool store);
 
 /// The sequence number of the newest valid copy (serial-number arithmetic: see the file comment).
 /// @param out  its sequence (unchanged when there is none)
