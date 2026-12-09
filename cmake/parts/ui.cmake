@@ -1,7 +1,7 @@
 # N3 (D-32, engine B2 core): the ui module (include/capsule/ui/: menus, lists, grids, the pad's key repeat, a list's
 # scroll arrows) joins the engine library; its tests (tests/ui_tests.cpp on the software video model, the text box
-# menu and arrow image formats in tests/test_ui_formats.py, the save image's Game section in tests/save_game_tests.cpp)
-# and the menu sandbox (apps/sandbox_menu). Included from CMakeLists.txt after the engine library and the tests.
+# menu and arrow image formats in tests/test_ui_formats.py, the save image's Game section in tests/save_game_tests.cpp
+# and, D-36 §3.1 G5, its migration in tests/save_game_migration_tests.cpp) and the menu sandbox (apps/sandbox_menu). Included from CMakeLists.txt after the engine library and the tests.
 
 set(CAPSULE_UI_SOURCES
    ${CAPSULE_ROOT}/src/ui/keys.cpp
@@ -43,6 +43,10 @@ if(CAPSULE_ENGINE_TESTS AND CAPSULE_PLATFORM STREQUAL "headless")
    add_executable(capsule_save_game_tests ${CAPSULE_ROOT}/tests/save_game_tests.cpp)
    target_link_libraries(capsule_save_game_tests PRIVATE capsule_engine)
    add_test(NAME save_game_tests COMMAND capsule_save_game_tests)
+   # D-36 §3.1 G5: a game's older block through its migration (tests/save_game_migration_tests.cpp)
+   add_executable(capsule_save_game_migration_tests ${CAPSULE_ROOT}/tests/save_game_migration_tests.cpp)
+   target_link_libraries(capsule_save_game_migration_tests PRIVATE capsule_engine)
+   add_test(NAME save_game_migration_tests COMMAND capsule_save_game_migration_tests)
 endif()
 
 if(NOT CAPSULE_PLATFORM STREQUAL "headless" AND CAPSULE_ENGINE_TESTS AND CAPSULE_TEST_APPS)

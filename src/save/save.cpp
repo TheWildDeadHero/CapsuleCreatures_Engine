@@ -848,18 +848,31 @@ void encode_game(Sink& s, const GameBlock& g)
    }
 }
 
-/// Loads (or only checks) the game's block.
-/// @param s      the source over the section
-/// @param g      the destination
+/// Loads (or only checks) the game's block; G5: one of another version or size through the game's migration.
+/// @param s      the source over the section (staged)
+/// @param dst    the destinations (dst.game: the block)
 /// @param store  copy it (else only checked)
-/// @return Ok, or OtherShape (another version or size than the destination's)
-Status decode_game(Source& s, const GameBlock& g, bool store)
+/// @param notes  what migrating changed, or nullptr
+/// @return Ok, or OtherShape (another version or size than the destination's, and the game does not migrate it)
+Status decode_game(Source& s, const Sources& dst, bool store, Notes* notes)
 {
+   const GameBlock& g = dst.game;
    const uint32_t version = next_le(s, kU16Bytes);
    const uint32_t size = next_le(s, kU32Bytes);
    if (version != g.version || size != g.size)
    {
-      return Status::OtherShape;
+      // the old block is read in place from the stage (read() stages every section it loads)
+      const bool staged = s.mem != nullptr && s.left >= size;
+      if (!staged || !migrate_game_block(static_cast<uint16_t>(version), s.mem + s.at, size, dst, store))
+      {
+         return Status::OtherShape;
+      }
+      skip(s, size);
+      if (store && notes != nullptr)
+      {
+         notes->migrated_game = 1;
+      }
+      return Status::Ok;
    }
    for (uint32_t b = 0; b < size; ++b)
    {
@@ -1801,7 +1814,7 @@ Status decode(Source& s, Section id, const Sources& dst, bool store, Notes* note
    case Section::Nursery:
       return decode_nursery(s, store ? dst.nursery : nullptr, store ? notes : nullptr);
    case Section::Game:
-      return decode_game(s, dst.game, store);
+      return decode_game(s, dst, store, notes);
    case Section::Clock:
       return decode_clock(s, store ? dst.clock : nullptr, version);
    case Section::Plots:
@@ -2258,6 +2271,19 @@ Status newest(uint32_t& out)
 }
 
 } // namespace capsule::save
+
+// G5: the engine's default: no older block migrates (a game that keeps older layouts defines it; documented in
+// capsule/save/save.h)
+CAPSULE_WEAK bool capsule::save::migrate_game_block(uint16_t version, const uint8_t* bytes, uint32_t size,
+                                                    const Sources& dst, bool store)
+{
+   static_cast<void>(version);
+   static_cast<void>(bytes);
+   static_cast<void>(size);
+   static_cast<void>(dst);
+   static_cast<void>(store);
+   return false;
+}
 
 /// The engine's default: no game block (a game with one defines game_block_bytes()).
 /// @return 0
