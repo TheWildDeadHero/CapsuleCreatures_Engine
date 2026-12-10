@@ -1055,7 +1055,7 @@ if(CAPSULE_ENGINE_TESTS AND CAPSULE_PLATFORM MATCHES "^(desktop|headless)$")
             ${CAPSULE_ROOT}/tools/sequence_compiler.py ${CAPSULE_ROOT}/tests/data/maps/scripts/scripts.json
       DEPFILE ${CAPSULE_GENERATED_DIR}/test_map_scripts.d
       COMMENT "Compiling test world scripts")
-   add_executable(capsule_map_tests
+   set(CAPSULE_MAP_TESTS_SOURCES
       tests/map_tests.cpp
       src/asset/asset.cpp
       ${CAPSULE_TEST_RNG_SOURCES}
@@ -1092,8 +1092,19 @@ if(CAPSULE_ENGINE_TESTS AND CAPSULE_PLATFORM MATCHES "^(desktop|headless)$")
       ${CAPSULE_GENERATED_DIR}/test_world_ids.h
       ${CAPSULE_GENERATED_DIR}/test_map_scripts.cpp
       ${CAPSULE_GENERATED_DIR}/test_map_script_ids.h)
+   add_executable(capsule_map_tests ${CAPSULE_MAP_TESTS_SOURCES})
    target_include_directories(capsule_map_tests PRIVATE include ${CAPSULE_GENERATED_DIR})
    target_link_libraries(capsule_map_tests PRIVATE capsule_options)
+   # D-36 §3.2 F0: the same program with the field's stage trace compiled in (capsule/overworld/trace.h); its
+   # recorded stages are compared with tests/data/overworld_trace_expected.txt
+   add_executable(capsule_overworld_trace_tests ${CAPSULE_MAP_TESTS_SOURCES})
+   target_include_directories(capsule_overworld_trace_tests PRIVATE include ${CAPSULE_GENERATED_DIR})
+   target_link_libraries(capsule_overworld_trace_tests PRIVATE capsule_options)
+   target_compile_definitions(capsule_overworld_trace_tests PRIVATE CAPSULE_FIELD_TRACE)
+   add_test(NAME overworld_trace_tests
+            COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/field_trace.py check
+                    ${CAPSULE_ROOT}/tests/data/overworld_trace_expected.txt -- $<TARGET_FILE:capsule_overworld_trace_tests>)
+   add_test(NAME field_trace_tool_tests COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_field_trace.py)
    add_test(NAME map_tests COMMAND capsule_map_tests)
    add_test(NAME map_compiler_tests
             COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_map_compiler.py)

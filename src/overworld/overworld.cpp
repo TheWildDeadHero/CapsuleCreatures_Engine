@@ -20,6 +20,7 @@
 #include "capsule/hal/video.h"
 #include "capsule/map/map.h"
 #include "capsule/overworld/locations.h"
+#include "capsule/overworld/trace.h"
 #include "capsule/script/port.h"
 #include "capsule/script/script.h"
 #include "capsule/seq/presenter.h"
@@ -1110,31 +1111,40 @@ void update(const field::Intent& intent)
       reset();
    }   // update() before start()
    ++g.frame;
+   CAPSULE_FIELD_MARK("script_frame");
    script::frame();
+   CAPSULE_FIELD_MARK("timer");
    tick_timer();
    if (g.trans.phase != Phase::None)
    {
+      CAPSULE_FIELD_MARK("transition");
       update_transition();
       if (g.trans.phase != Phase::Preview)
       {
+         CAPSULE_FIELD_MARK("text_layer");
          text::layer::update();
       }
+      CAPSULE_FIELD_END_FRAME();
       return;
    }
    if (script::running(g.main))
    {
+      CAPSULE_FIELD_MARK("script");
       script::update(g.main);
       if (g.trans.phase == Phase::None)
       {
+         CAPSULE_FIELD_MARK("field_held");
          field::update(field::Intent{});   // the walker stands; objects' scripted walks go on
          if (!script::running(g.main))
          {
+            CAPSULE_FIELD_MARK("release");
             field::release();
          }
       }
    }
    else
    {
+      CAPSULE_FIELD_MARK("field");
       field::update(intent);
       field::FieldEvent e{};
       if (field::take_event(&e))
@@ -1142,10 +1152,12 @@ void update(const field::Intent& intent)
          g.last = e.source;
          if (e.what == field::Request::Warp)
          {
+            CAPSULE_FIELD_MARK("event_warp");
             begin(e.map, e.x, e.y, script::kKeepFacing, e.transition, e.at_x, e.at_y);
          }
          else if (e.what == field::Request::Script)
          {
+            CAPSULE_FIELD_MARK("event_script");
             run_main(e.script, e.object);
          }
       }
@@ -1155,26 +1167,36 @@ void update(const field::Intent& intent)
          uint16_t expiry = script::kNoExpiryScript;
          if (!field::locked() && expired_message(expiry))
          {
+            CAPSULE_FIELD_MARK("expiry");
             field::lock();   // F1: a timed field effect ended: its expiry message, as a trigger's script runs
             run_main(expiry, field::kNoObject);
          }
          else if (!field::locked() && script::poll_triggers(fired))
          {
+            CAPSULE_FIELD_MARK("trigger");
             field::lock();
             run_main(static_cast<uint16_t>(fired), field::kNoObject);
          }
       }
    }
+   CAPSULE_FIELD_MARK("field_effects");
    count_field_effects();
    if (g.trans.phase == Phase::None)
    {
+      CAPSULE_FIELD_MARK("parallel");
       update_parallel();
+      CAPSULE_FIELD_MARK("screen");
       update_screen();
+      CAPSULE_FIELD_MARK("darkness");
       apply_darkness();
+      CAPSULE_FIELD_MARK("banner");
       update_banner();
+      CAPSULE_FIELD_MARK("timer_draw");
       update_timer();
    }
+   CAPSULE_FIELD_MARK("text_layer");
    text::layer::update();
+   CAPSULE_FIELD_END_FRAME();
 }
 
 void warp(uint16_t map, int x, int y, uint8_t facing, uint8_t transition)
