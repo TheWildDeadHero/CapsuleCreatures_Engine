@@ -20,6 +20,7 @@
 #include "capsule/hal/video.h"
 #include "capsule/map/map.h"
 #include "capsule/overworld/locations.h"
+#include "capsule/overworld/stages.h"
 #include "capsule/overworld/trace.h"
 #include "capsule/script/port.h"
 #include "capsule/script/script.h"
@@ -1111,93 +1112,140 @@ void update(const field::Intent& intent)
       reset();
    }   // update() before start()
    ++g.frame;
-   CAPSULE_FIELD_MARK("script_frame");
-   script::frame();
-   CAPSULE_FIELD_MARK("timer");
-   tick_timer();
-   if (g.trans.phase != Phase::None)
-   {
-      CAPSULE_FIELD_MARK("transition");
-      update_transition();
-      if (g.trans.phase != Phase::Preview)
-      {
-         CAPSULE_FIELD_MARK("text_layer");
-         text::layer::update();
-      }
-      CAPSULE_FIELD_END_FRAME();
-      return;
-   }
-   if (script::running(g.main))
-   {
-      CAPSULE_FIELD_MARK("script");
-      script::update(g.main);
-      if (g.trans.phase == Phase::None)
-      {
-         CAPSULE_FIELD_MARK("field_held");
-         field::update(field::Intent{});   // the walker stands; objects' scripted walks go on
-         if (!script::running(g.main))
-         {
-            CAPSULE_FIELD_MARK("release");
-            field::release();
-         }
-      }
-   }
-   else
-   {
-      CAPSULE_FIELD_MARK("field");
-      field::update(intent);
-      field::FieldEvent e{};
-      if (field::take_event(&e))
-      {
-         g.last = e.source;
-         if (e.what == field::Request::Warp)
-         {
-            CAPSULE_FIELD_MARK("event_warp");
-            begin(e.map, e.x, e.y, script::kKeepFacing, e.transition, e.at_x, e.at_y);
-         }
-         else if (e.what == field::Request::Script)
-         {
-            CAPSULE_FIELD_MARK("event_script");
-            run_main(e.script, e.object);
-         }
-      }
-      else if (!field::has_event())
-      {
-         script::ScriptId fired{};
-         uint16_t expiry = script::kNoExpiryScript;
-         if (!field::locked() && expired_message(expiry))
-         {
-            CAPSULE_FIELD_MARK("expiry");
-            field::lock();   // F1: a timed field effect ended: its expiry message, as a trigger's script runs
-            run_main(expiry, field::kNoObject);
-         }
-         else if (!field::locked() && script::poll_triggers(fired))
-         {
-            CAPSULE_FIELD_MARK("trigger");
-            field::lock();
-            run_main(static_cast<uint16_t>(fired), field::kNoObject);
-         }
-      }
-   }
-   CAPSULE_FIELD_MARK("field_effects");
-   count_field_effects();
-   if (g.trans.phase == Phase::None)
-   {
-      CAPSULE_FIELD_MARK("parallel");
-      update_parallel();
-      CAPSULE_FIELD_MARK("screen");
-      update_screen();
-      CAPSULE_FIELD_MARK("darkness");
-      apply_darkness();
-      CAPSULE_FIELD_MARK("banner");
-      update_banner();
-      CAPSULE_FIELD_MARK("timer_draw");
-      update_timer();
-   }
-   CAPSULE_FIELD_MARK("text_layer");
-   text::layer::update();
-   CAPSULE_FIELD_END_FRAME();
+   run_frame(intent);   // the game's field profile (capsule.field/1), else the engine's default order
 }
+
+// D-36 §3.2 F1: the stages a field profile orders (capsule/overworld/stages.h), each as update() ran it before
+namespace stage
+{
+
+void script_frame()
+{
+   capsule::script::frame();
+}
+
+void timer()
+{
+   tick_timer();
+}
+
+void transition()
+{
+   update_transition();
+}
+
+void text_layer()
+{
+   text::layer::update();
+}
+
+void script()
+{
+   capsule::script::update(g.main);
+}
+
+void field_held()
+{
+   capsule::field::update(capsule::field::Intent{});   // the walker stands; objects' scripted walks go on
+}
+
+void release()
+{
+   capsule::field::release();
+}
+
+void field(const capsule::field::Intent& intent)
+{
+   capsule::field::update(intent);
+}
+
+void take_event()
+{
+   capsule::field::FieldEvent e{};
+   if (capsule::field::take_event(&e))
+   {
+      g.last = e.source;
+      if (e.what == capsule::field::Request::Warp)
+      {
+         CAPSULE_FIELD_MARK("event_warp");
+         begin(e.map, e.x, e.y, capsule::script::kKeepFacing, e.transition, e.at_x, e.at_y);
+      }
+      else if (e.what == capsule::field::Request::Script)
+      {
+         CAPSULE_FIELD_MARK("event_script");
+         run_main(e.script, e.object);
+      }
+   }
+   else if (!capsule::field::has_event())
+   {
+      capsule::script::ScriptId fired{};
+      uint16_t expiry = capsule::script::kNoExpiryScript;
+      if (!capsule::field::locked() && expired_message(expiry))
+      {
+         CAPSULE_FIELD_MARK("expiry");
+         capsule::field::lock();   // F1: a timed field effect ended: its expiry message, as a trigger's script runs
+         run_main(expiry, capsule::field::kNoObject);
+      }
+      else if (!capsule::field::locked() && capsule::script::poll_triggers(fired))
+      {
+         CAPSULE_FIELD_MARK("trigger");
+         capsule::field::lock();
+         run_main(static_cast<uint16_t>(fired), capsule::field::kNoObject);
+      }
+   }
+}
+
+void field_effects()
+{
+   count_field_effects();
+}
+
+void parallel()
+{
+   update_parallel();
+}
+
+void screen()
+{
+   update_screen();
+}
+
+void darkness()
+{
+   apply_darkness();
+}
+
+void banner()
+{
+   update_banner();
+}
+
+void timer_draw()
+{
+   update_timer();
+}
+
+bool transitioning()
+{
+   return g.trans.phase != Phase::None;
+}
+
+bool previewing()
+{
+   return g.trans.phase == Phase::Preview;
+}
+
+bool script_running()
+{
+   return capsule::script::running(g.main);
+}
+
+bool field_locked()
+{
+   return capsule::field::locked();
+}
+
+}   // namespace stage
 
 void warp(uint16_t map, int x, int y, uint8_t facing, uint8_t transition)
 {

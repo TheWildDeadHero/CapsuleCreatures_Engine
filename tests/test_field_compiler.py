@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""!Tests for tools/field_compiler.py (D-36 §3.2 F1, the field profile): the engine's default profile, the generated
+code of a small profile with hooks and choices, and each refusal."""
+from __future__ import annotations
+
+import copy
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+from typing import Any
+
+## The engine's root.
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import field_compiler as fc  # noqa: E402
+
+## The engine's default profile.
+DEFAULT = ROOT / "src" / "overworld" / "field_default.json"
+## A small profile: a game condition that ends the frame, a hook, the field and its event.
+SMALL: dict[str, Any] = {
+   "schema": fc.SCHEMA,
+   "frame": [
+      {"first": [{"when": "hook_if:paused", "do": ["end"]},
+                 {"when": "!script_running", "do": ["hook:tick", "field", "take_event"]},
+                 {"else": ["script"]}]},
+      "text_layer",
+   ],
+}
+
+
+def with_frame(frame: list[Any]) -> dict[str, Any]:
+   """!A profile with another frame.
+   @param frame  its items
+   @return the profile"""
+   data = copy.deepcopy(SMALL)
+   data["frame"] = frame
+   return data
+
+
+class FieldCompilerTests(unittest.TestCase):
+   """!The profile's checks and its generated code."""
+
+   def test_default(self) -> None:
+      """!The engine's default reads, names no hook, and its frame is weak."""
+      profile = fc.load(DEFAULT)
+      self.assertEqual(profile.hooks, {})
+      self.assertTrue(profile.uses_intent)
+      code = fc.emit_cpp(DEFAULT.name, profile, weak=True, hooks_header=None)
+      self.assertIn("[[gnu::weak]] void run_frame(const capsule::field::Intent& intent)", code)
+      self.assertIn("stage::field(intent);", code)
+      self.assertNotIn("CAPSULE_FIELD_MARK(\"take_event\")", code)   # it marks its own outcome
+
+   def test_small(self) -> None:
+      """!Choices, a negated condition, a game condition, a hook and an end."""
+      profile = fc.check_profile(SMALL, "small")
+      self.assertEqual(profile.hooks, {"paused": True, "tick": False})
+      code = fc.emit_cpp("small.json", profile, weak=False, hooks_header="small_hooks.h")
+      self.assertIn("#include \"small_hooks.h\"", code)
+      self.assertIn("if (hooks::paused())", code)
+      self.assertIn("else if (!stage::script_running())", code)
+      self.assertIn("CAPSULE_FIELD_MARK(\"tick\");\n      hooks::tick();", code)
+      self.assertIn("CAPSULE_FIELD_END_FRAME();\n      return;", code)
+      self.assertNotIn("weak", code)
+      hooks = fc.emit_hooks("small.json", profile)
+      self.assertIn("bool paused();", hooks)
+      self.assertIn("void tick();", hooks)
+      no_intent = fc.check_profile(with_frame(["text_layer"]), "plain")
+      self.assertIn("(void)intent;", fc.emit_cpp("plain.json", no_intent, weak=False, hooks_header=None))
+
+   def test_refusals(self) -> None:
+      """!Each rule is refused with its place."""
+      cases = [
+         (with_frame(["walk"]), "unknown stage 'walk'"),
+         (with_frame(["end", "text_layer"]), "\"end\" is the last item"),
+         (with_frame([{"first": [{"else": []}, {"when": "previewing", "do": []}]}]), "\"else\" is the last"),
+         (with_frame([{"first": []}]), "a non-empty list of branches"),
+         (with_frame([{"first": [{"when": "sunny", "do": []}]}]), "unknown condition 'sunny'"),
+         (with_frame(["release"]), "\"release\" runs only inside"),
+         (with_frame([{"first": [{"when": "!script_running", "do": ["release"]}]}]), "\"release\" runs only"),
+         (with_frame(["hook:Bad"]), "not a lower-case identifier"),
+         (with_frame(["hook:x", {"first": [{"when": "hook_if:x", "do": []}]}]), "both as a hook and as a condition"),
+         (with_frame([{"first": [{"when": "previewing"}]}]), "{\"when\": ..., \"do\": [...]}"),
+         (with_frame([3]), "a stage, \"hook:NAME\""),
+         ({"schema": "other", "frame": []}, "schema is not"),
+         ({"schema": fc.SCHEMA}, "no \"frame\""),
+         ({"schema": fc.SCHEMA, "frame": [], "order": []}, "unknown keys"),
+      ]
+      for data, message in cases:
+         with self.subTest(message=message):
+            with self.assertRaises(fc.FieldError) as caught:
+               fc.check_profile(data, "test")
+            self.assertIn(message, str(caught.exception))
+      released = with_frame([{"first": [{"when": "script_running", "do": [
+         {"first": [{"when": "!script_running", "do": ["release"]}]}]}]}])
+      fc.check_profile(released, "nested")   # an outer script branch allows it
+
+   def test_command(self) -> None:
+      """!The command writes both files, and refuses hooks without --hooks."""
+      with tempfile.TemporaryDirectory() as folder:
+         root = Path(folder)
+         source = root / "small.json"
+         source.write_text(json.dumps(SMALL), encoding="utf-8")
+         err = io.StringIO()
+         with redirect_stderr(err):
+            self.assertEqual(fc.main([str(source), str(root / "out.cpp")]), fc.EXIT_ERROR)
+         self.assertIn("pass --hooks", err.getvalue())
+         self.assertEqual(fc.main([str(source), str(root / "out.cpp"), "--hooks", str(root / "hooks.h")]),
+                          fc.EXIT_OK)
+         self.assertIn("run_frame", (root / "out.cpp").read_text(encoding="utf-8"))
+         self.assertIn("paused", (root / "hooks.h").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+   unittest.main()

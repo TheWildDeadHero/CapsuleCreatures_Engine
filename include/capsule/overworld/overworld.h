@@ -16,6 +16,8 @@
 ///   location banner;
 /// - types text (text::layer::update()).
 /// Encounters stay with the game: field::take_encounter() after update().
+/// That order is the engine's default field profile: a game may order the frame's stages, with hooks of its own, in
+/// a `capsule.field/1` profile (D-36 §3.2; capsule/overworld/stages.h, docs/DATA_FORMATS.md).
 ///
 /// Warps and transitions: entering a map whose location (overworld::
 /// kLocations) differs from the last one shows its banner after the

@@ -236,6 +236,7 @@ include(cmake/parts/rng.cmake)      # CAPSULE_RNG_SOURCES, CAPSULE_TEST_RNG_SOUR
 include(cmake/parts/battle.cmake)   # CAPSULE_BATTLE_SOURCES, CAPSULE_BATTLE_COMPILER_DEPENDS
 include(cmake/parts/inventory.cmake)   # CAPSULE_INVENTORY_SOURCES (bag, item use, save image)
 include(cmake/parts/growth.cmake)   # CAPSULE_GROWTH_SOURCES, capsule_growth_defaults()
+include(cmake/parts/overworld.cmake)   # CAPSULE_OVERWORLD_SOURCES (the runner and its default field profile)
 include(cmake/capsule_battle.cmake)  # capsule_battle_data(), capsule_battle_library(), capsule_battle_test()
 
 # Engine core + this platform's HAL.
@@ -267,7 +268,7 @@ add_library(capsule_engine STATIC
    src/map/map.cpp
    src/map/world_empty.cpp
    src/monster/monster.cpp
-   src/overworld/overworld.cpp
+   ${CAPSULE_OVERWORLD_SOURCES}
    src/overworld/locations_empty.cpp
    src/script/script.cpp
    src/script/script_dispatch_all.cpp
@@ -752,6 +753,19 @@ function(capsule_game dir)
       target_sources(${target} PRIVATE ${gen}/inventory.cpp ${gen}/inventory_ids.h)
    endif()
 
+   # D-36 §3.2 F1: the project's field profile (capsule.field/1, tools/field_compiler.py): its run_frame() replaces
+   # the engine's default (cmake/parts/overworld.cmake) at link; field_hooks.h declares the hooks the game defines
+   capsule_project_get(field_profile "${json}" field)
+   if(field_profile)
+      add_custom_command(
+         OUTPUT  ${gen}/field_frame.cpp ${gen}/field_hooks.h
+         COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/field_compiler.py ${dir}/${field_profile}
+               ${gen}/field_frame.cpp --hooks ${gen}/field_hooks.h
+         DEPENDS ${CAPSULE_FIELD_COMPILER_DEPENDS} ${dir}/${field_profile}
+         COMMENT "Compiling the field profile of ${name}")
+      target_sources(${target} PRIVATE ${gen}/field_frame.cpp ${gen}/field_hooks.h)
+   endif()
+
    # D-36 §3.1 G3: the project's dex ("dex": {"entries": N}): its seen and caught sets (capsule/dex/dex.h), saved in
    # the image's Dex section; without it the engine's default (none, src/save/save.cpp)
    capsule_project_get(dex_entries "${json}" dex entries)
@@ -1069,7 +1083,7 @@ if(CAPSULE_ENGINE_TESTS AND CAPSULE_PLATFORM MATCHES "^(desktop|headless)$")
       src/gfx/palette.cpp
       src/gfx/sprites.cpp
       src/map/map.cpp
-      src/overworld/overworld.cpp
+      ${CAPSULE_OVERWORLD_SOURCES}
       src/script/script.cpp
       src/script/script_dispatch_all.cpp
       src/script/script_battle_none.cpp
@@ -1105,6 +1119,35 @@ if(CAPSULE_ENGINE_TESTS AND CAPSULE_PLATFORM MATCHES "^(desktop|headless)$")
             COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/field_trace.py check
                     ${CAPSULE_ROOT}/tests/data/overworld_trace_expected.txt -- $<TARGET_FILE:capsule_overworld_trace_tests>)
    add_test(NAME field_trace_tool_tests COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_field_trace.py)
+   # D-36 §3.2 F1: a game's field profile (tests/data/field_profiles/reordered.json) in place of the default frame, on
+   # the same world; its hooks are tests/field_profile_tests.cpp's; the trace shows the profile's order
+   add_custom_command(
+      OUTPUT  ${CAPSULE_GENERATED_DIR}/field_profiles/reordered_frame.cpp
+              ${CAPSULE_GENERATED_DIR}/field_profiles/reordered_hooks.h
+      COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/field_compiler.py
+            ${CAPSULE_ROOT}/tests/data/field_profiles/reordered.json
+            ${CAPSULE_GENERATED_DIR}/field_profiles/reordered_frame.cpp
+            --hooks ${CAPSULE_GENERATED_DIR}/field_profiles/reordered_hooks.h
+      DEPENDS ${CAPSULE_FIELD_COMPILER_DEPENDS} ${CAPSULE_ROOT}/tests/data/field_profiles/reordered.json
+      COMMENT "Compiling the test field profile")
+   # The engine library (this platform's ports) with the runner compiled here too, so its own marks are traced, and
+   # the VRAM queue (a game's runtime source); the test world's sources as the map tests compile them
+   add_executable(capsule_field_profile_tests tests/field_profile_tests.cpp ${CAPSULE_ROOT}/src/overworld/overworld.cpp
+      ${CAPSULE_ROOT}/src/hal/common/vram_queue.cpp
+      ${CAPSULE_GENERATED_DIR}/test_assets.cpp ${CAPSULE_GENERATED_DIR}/test_world.cpp
+      ${CAPSULE_GENERATED_DIR}/test_world_ids.h ${CAPSULE_GENERATED_DIR}/test_map_scripts.cpp
+      ${CAPSULE_GENERATED_DIR}/test_map_script_ids.h
+      ${CAPSULE_GENERATED_DIR}/field_profiles/reordered_frame.cpp
+      ${CAPSULE_GENERATED_DIR}/field_profiles/reordered_hooks.h)
+   target_include_directories(capsule_field_profile_tests PRIVATE include ${CAPSULE_GENERATED_DIR}
+      ${CAPSULE_GENERATED_DIR}/field_profiles)
+   target_link_libraries(capsule_field_profile_tests PRIVATE capsule_engine)
+   target_compile_definitions(capsule_field_profile_tests PRIVATE CAPSULE_FIELD_TRACE)
+   add_test(NAME field_profile_tests
+            COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/field_trace.py check
+                    ${CAPSULE_ROOT}/tests/data/field_profiles/reordered_trace_expected.txt
+                    -- $<TARGET_FILE:capsule_field_profile_tests>)
+   add_test(NAME field_compiler_tests COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_field_compiler.py)
    add_test(NAME map_tests COMMAND capsule_map_tests)
    add_test(NAME map_compiler_tests
             COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_map_compiler.py)

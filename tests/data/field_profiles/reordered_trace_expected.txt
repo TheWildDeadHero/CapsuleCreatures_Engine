@@ -1,0 +1,7 @@
+# start
+1 timer before_field field event_script field_effects parallel screen darkness banner timer_draw script_frame text_layer
+1 timer script field_held release field_effects parallel screen darkness banner timer_draw script_frame text_layer
+# frozen
+20 timer frozen_frame
+# walk
+40 timer before_field field field_effects parallel screen darkness banner timer_draw script_frame text_layer
