@@ -89,6 +89,12 @@ runs them together with the toolkit's checks.
 | `tools/ci/code_map.py` | `build` writes `CODE_MAP.md` (the generated map of every source file); `check` fails when it is out of date |
 | `Doxyfile` | the API reference (`cmake --build --preset <any> --target docs`); fails on anything undocumented |
 
+**The field's stage trace** (D-36 §3.2): a field host marks each stage of its frame with `CAPSULE_FIELD_MARK`
+(`capsule/overworld/trace.h`), which compiles to nothing unless `CAPSULE_FIELD_TRACE` is defined. Test programs built
+with it write the stages, frame by frame, to the file the environment variable `CAPSULE_FIELD_TRACE` names;
+`tools/field_trace.py check EXPECTED -- PROGRAM ...` runs one and compares its trace with a committed one (`--update`
+re-records it after a reviewed change). The engine's runner is checked by `overworld_trace_tests`.
+
 The CI jobs (`.github/workflows/build.yml`):
 
 | Job | What it builds and runs |

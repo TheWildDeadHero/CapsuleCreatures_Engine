@@ -41,6 +41,7 @@
 #include "capsule/map/map.h"
 #include "capsule/overworld/locations.h"
 #include "capsule/overworld/overworld.h"
+#include "capsule/overworld/trace.h"
 #include "capsule/script/field_actions.h"
 #include "capsule/script/port.h"
 #include "capsule/script/script.h"
@@ -1928,8 +1929,10 @@ int main()
    encounters();
    events();
    objects();
+   CAPSULE_FIELD_SECTION("eventing");   // the runner's scenarios (overworld_trace_tests records their stages)
    eventing();
    field_rules();
+   CAPSULE_FIELD_SECTION("field_actions");
    field_actions();
    fixed_tiles();
    walls();

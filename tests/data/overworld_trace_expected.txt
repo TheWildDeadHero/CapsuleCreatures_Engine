@@ -1,0 +1,35 @@
+# eventing
+1 script_frame timer field event_script field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer script field_held release field_effects parallel screen darkness banner timer_draw text_layer
+181 script_frame timer field field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer field event_script field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer script field_held release field_effects parallel screen darkness banner timer_draw text_layer
+17 script_frame timer field field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer field event_script field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer script field_held release field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer field event_script field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer script field_held release field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer field event_script field_effects parallel screen darkness banner timer_draw text_layer
+64 script_frame timer script field_held field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer script field_held release field_effects parallel screen darkness banner timer_draw text_layer
+165 script_frame timer field field_effects parallel screen darkness banner timer_draw text_layer
+23 script_frame timer transition text_layer
+21 script_frame timer transition
+25 script_frame timer transition text_layer
+15 script_frame timer field field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer field event_warp field_effects text_layer
+96 script_frame timer transition text_layer
+4 script_frame timer field field_effects parallel screen darkness banner timer_draw text_layer
+5 script_frame timer transition text_layer
+# field_actions
+1 script_frame timer field field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer script field_held release field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer field field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer script field_held release field_effects parallel screen darkness banner timer_draw text_layer
+2 script_frame timer field field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer script field_held release field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer script field_held field_effects parallel screen darkness banner timer_draw text_layer
+2 script_frame timer script field_held release field_effects parallel screen darkness banner timer_draw text_layer
+1 script_frame timer script field_effects text_layer
+48 script_frame timer transition text_layer
+1 script_frame timer script field_held release field_effects parallel screen darkness banner timer_draw text_layer
