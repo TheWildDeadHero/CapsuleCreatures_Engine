@@ -53,7 +53,7 @@ add_executable(capsule_doors_overrides_tests
    src/gfx/palette.cpp
    src/gfx/sprites.cpp
    src/map/map.cpp
-   src/overworld/overworld.cpp
+   ${CAPSULE_OVERWORLD_SOURCES}
    src/script/script.cpp
    src/script/script_dispatch_all.cpp
    src/script/script_battle_none.cpp

@@ -504,3 +504,32 @@ key.
   this: a game's overworld scene calls `overworld::start()` once and
   `overworld::update(intent)` each frame, and takes encounters with
   `field::take_encounter()`.
+
+### The field profile (D-36 §3.2)
+
+A project may name a **field profile**, `"field": "reference/field.json"` in its `capsule.project/1`: the order of
+the overworld runner's frame (`tools/field_compiler.py` documents every rule). Without one the runner keeps its own
+order, the engine's default profile (`src/overworld/field_default.json`).
+
+```json
+{"schema": "capsule.field/1",
+ "frame": ["timer",
+           {"first": [{"when": "hook_if:paused", "do": ["hook:paused_frame", "end"]},
+                      {"when": "transitioning", "do": ["transition", "text_layer", "end"]},
+                      {"when": "script_running", "do": ["script"]},
+                      {"else": ["hook:before_field", "field", "take_event"]}]},
+           "field_effects", "script_frame", "text_layer"]}
+```
+
+- **Items**, run in order each frame: a **stage** of the engine (`script_frame`, `timer`, `transition`,
+  `text_layer`, `script`, `field_held`, `release`, `field`, `take_event`, `field_effects`, `parallel`, `screen`,
+  `darkness`, `banner`, `timer_draw`: `capsule/overworld/stages.h`), a **hook** (`"hook:NAME"`, a function of the
+  game's), `"end"` (the frame ends: the last item of its list) or a **choice** (`{"first": [...]}`: the first branch
+  whose `when` holds runs, else the last branch's `else`).
+- **Conditions:** `transitioning`, `previewing`, `script_running`, `field_locked`, or `"hook_if:NAME"` (a game
+  function answering true or false); a leading `!` negates one. `release` runs only inside a branch when
+  `script_running`.
+- **Hooks** are declared in the generated `field_hooks.h` (namespace `capsule::overworld::hooks`) and defined by the
+  game's own code: a hook it does not define is a link error.
+- The compiler writes `run_frame()` as straight-line C++ (no table at run time); each stage and hook marks its name
+  in the field's stage trace (`capsule/overworld/trace.h`).

@@ -1,0 +1,25 @@
+{
+ "schema": "capsule.field/1",
+ "editor": {
+  "notes": "A test profile (tests/field_profile_tests.cpp): the default order changed. A game condition ends the frame before anything else runs; a hook runs before the field; the message box and menus run last but one."
+ },
+ "frame": [
+  "timer",
+  {"first": [
+   {"when": "hook_if:frozen", "do": ["hook:frozen_frame", "end"]},
+   {"when": "transitioning", "do": ["transition", "text_layer", "end"]},
+   {"when": "script_running", "do": [
+    "script",
+    {"first": [{"when": "!transitioning", "do": [
+     "field_held",
+     {"first": [{"when": "!script_running", "do": ["release"]}]}
+    ]}]}
+   ]},
+   {"else": ["hook:before_field", "field", "take_event"]}
+  ]},
+  "field_effects",
+  {"first": [{"when": "!transitioning", "do": ["parallel", "screen", "darkness", "banner", "timer_draw"]}]},
+  "script_frame",
+  "text_layer"
+ ]
+}

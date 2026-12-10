@@ -1,0 +1,28 @@
+{
+ "schema": "capsule.field/1",
+ "editor": {
+  "notes": "The engine's default field profile (D-36 §3.2 F1): the overworld runner's own order. A transition takes the frame; else a running script (then, unless it started a transition, the held field and the release when it ended); else the field with input and its event. Then the field effects, the screen's own stages outside a transition, and the text layer."
+ },
+ "frame": [
+  "script_frame",
+  "timer",
+  {"first": [
+   {"when": "transitioning", "do": [
+    "transition",
+    {"first": [{"when": "!previewing", "do": ["text_layer"]}]},
+    "end"
+   ]},
+   {"when": "script_running", "do": [
+    "script",
+    {"first": [{"when": "!transitioning", "do": [
+     "field_held",
+     {"first": [{"when": "!script_running", "do": ["release"]}]}
+    ]}]}
+   ]},
+   {"else": ["field", "take_event"]}
+  ]},
+  "field_effects",
+  {"first": [{"when": "!transitioning", "do": ["parallel", "screen", "darkness", "banner", "timer_draw"]}]},
+  "text_layer"
+ ]
+}
