@@ -54,8 +54,9 @@ EXIT_ERROR = 1
 FILE_KEYS = frozenset({"schema", "frame", "fade", "warp", "editor"})
 ## The fade styles (capsule::overworld::fade::Kind).
 FADE_STYLES = ("linear", "stepped")
-## A linear fade's keys; a stepped fade's.
+## A linear fade's keys.
 LINEAR_KEYS = frozenset({"style", "frames"})
+## A stepped fade's keys.
 STEPPED_KEYS = frozenset({"style", "delta", "alternate", "hold", "from_shown", "first_at_once"})
 ## A fade coefficient's largest value (the colour: capsule::gfx::palette::kFadeFull).
 FADE_FULL = 16

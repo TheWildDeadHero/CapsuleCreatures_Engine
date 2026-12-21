@@ -16,6 +16,7 @@
 #include "capsule/overworld/overworld.h"
 #include "capsule/overworld/trace.h"
 #include "capsule/script/script.h"
+#include "capsule/text/placeholder.h"
 
 #include "warps_hooks.h"
 #include "test_world_ids.h"
@@ -278,6 +279,7 @@ int main()
    gfx::palette::reset();
    gfx::sprites::reset();
    script::clear_all();
+   text::set_field_resolver(script::placeholder_text);   // the garden's name holds a name slot
    fade_styles();
    warps();
    std::printf("field_warp_tests: %d checks, %d failed\n", g_checks, g_failures);
