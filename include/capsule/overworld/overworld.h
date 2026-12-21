@@ -73,7 +73,7 @@ void update(const field::Intent& intent);
 void warp(uint16_t map, int x, int y, uint8_t facing, uint8_t transition);
 
 /// Moves the player through a door (D-36 §3.2 F2): the door at a cell opens, the walker walks in, it closes, then
-/// the warp goes on as warp() does. A door that cannot open (none at the cell) is a plain warp.
+/// the warp goes on as warp() does. F2c: where no door is bound to the cell the walker still walks in (no animation).
 /// @param map         index into map::kWorld.maps
 /// @param x           cell column
 /// @param y           cell row
@@ -82,6 +82,31 @@ void warp(uint16_t map, int x, int y, uint8_t facing, uint8_t transition);
 /// @param door_x      the door's cell column
 /// @param door_y      its row
 void warp_through_door(uint16_t map, int x, int y, uint8_t facing, uint8_t transition, int door_x, int door_y);
+
+/// Moves the player to a map with the screen already covered (D-36 §3.2 F2c: a white-out): the destination loads at
+/// once and fades in from black with the profile's fade. The fade rules do not apply.
+/// @param map     index into map::kWorld.maps
+/// @param x       cell column
+/// @param y       cell row
+/// @param facing  field::Direction, or script::kKeepFacing
+void warp_arrive(uint16_t map, int x, int y, uint8_t facing);
+
+/// How the walker leaves the cell it arrives on, once the map shows (D-36 §3.2 F2c).
+enum class ArrivalExit : uint8_t
+{
+   None,   ///< It stands.
+   Door,   ///< Out of a door: shown open with the walker hidden until the map shows, then a step out, the door closes.
+   Step,   ///< One step forward (an arrival with no door to show).
+};
+
+/// Sets the arrival's exit, for the profile's arrive_with hook (the game's own load: the runner does not look at the
+/// landing cell then). The runner's own load sets it from the cell's door.
+/// @param exit  the exit
+void set_arrival_exit(ArrivalExit exit);
+
+/// Whether the warp is covered and counting its load frames (D-36 §3.2 F2c: the game's frame asks).
+/// @return true from the first covered frame the load counts until the destination loads
+bool warp_loading();
 
 /// One frame of the warp under way (D-36 §3.2 F2), for a game that runs its own frame instead of update(): its
 /// phases, hooks and fades as the field profile says. Nothing when no warp runs (transitioning() is false).

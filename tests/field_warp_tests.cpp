@@ -5,9 +5,13 @@
 /// - garden to plaza: the world's fade rule (grounds to square) makes it white; the leaving hook; the covered screen
 ///   waiting for `ready`; three load frames with a hook on the second; the game's own load; the arrival hook; a slow
 ///   fade-in of 4 a frame;
-/// - plaza to the small map (no kind): black, the game's own exit (`exiting`) instead of the fade-in.
+/// - plaza to the small map (no kind): black, the game's own exit (`exiting`) instead of the fade-in;
+/// - F2c: the field runs under the warp (`field_runs`: a step started before it ends during the fade); a white
+///   warp stays white with no rule and under a black one (plaza to garden); a door warp walks in where no door is
+///   bound; the game's load asks for a step out (set_arrival_exit()); a warp that starts covered (warp_arrive()).
 /// Built with the field's stage trace: ctest field_warp_tests compares it with
 /// tests/data/field_profiles/warps_trace_expected.txt.
+#include "capsule/field/doors.h"
 #include "capsule/field/field.h"
 #include "capsule/gfx/palette.h"
 #include "capsule/gfx/sprites.h"
@@ -43,6 +47,7 @@ constexpr uint8_t kHalfway = 8;        ///< A coefficient shown before a fade-ou
 constexpr uint8_t kLinearFrames = 4;   ///< The linear fade tested.
 constexpr uint8_t kDelay = 2;          ///< A stepped fade's delay tested.
 constexpr uint8_t kBigDelta = 4;       ///< Its step.
+constexpr int kStepFrames = 20;        ///< Frames a one-cell walk surely takes at most (16 pixels, 1 a frame).
 
 bool g_ready = false;        ///< hooks::ready().
 bool g_slow = false;         ///< hooks::slow().
@@ -54,6 +59,8 @@ int g_arrived = 0;           ///< hooks::arrived() calls.
 uint16_t g_destination = 0;  ///< The map load_destination() enters.
 int g_destination_x = 0;     ///< Its column.
 int g_destination_y = 0;     ///< Its row.
+bool g_step_exit = false;    ///< load_destination() asks for a step out (F2c).
+bool g_step_clear = false;   ///< The step out's cell was clear when the map loaded.
 int g_failures = 0;          ///< Failed checks.
 int g_checks = 0;            ///< Checks run.
 
@@ -133,7 +140,34 @@ void fade_styles()
    overworld::fade::begin(linear, true, overworld::fade::kBlack, 0);
    check(run_fade(c, kCalls) == kLinearFrames, "linear: done after its frames");
    check(c[0] == 4 && c[1] == 8 && c[3] == kFull, "linear: even steps");
+
+   // F2c: reset() with the coefficient a game's screen shows: a stepped fade-out from the shown starts there
+   overworld::fade::reset(kHalfway);
+   check(overworld::fade::coefficient() == kHalfway && !overworld::fade::active(), "reset: keeps the shown");
+   overworld::fade::begin(stepped, true, overworld::fade::kBlack, 0);
+   check(overworld::fade::coefficient() == kHalfway, "reset: a fade-out from the shown starts there");
    overworld::fade::reset();
+}
+
+/// A direction the walker can step to from where it stands.
+/// @return a field::Direction, or field::kNoDirection
+uint8_t clear_direction()
+{
+   for (uint8_t d = 0; d < field::NUM_DIRECTIONS; ++d)
+   {
+      if (field::walker_path_clear(d, 1))
+      {
+         return d;
+      }
+   }
+   return field::kNoDirection;
+}
+
+/// Whether the first BG colour shows white (the screen faded to white).
+/// @return true when it does
+bool shows_white()
+{
+   return gfx::palette::visible(false, 0) == overworld::fade::kWhite;
 }
 
 /// Runs the runner until a condition, at most kMostFrames frames.
@@ -173,8 +207,10 @@ void warps()
       overworld::update(field::Intent{});
    }
    check(g_loads == 0 && g_second == 0, "the covered screen waits for ready");
+   check(!overworld::warp_loading(), "not loading while the covered screen waits");
    g_ready = true;
    overworld::update(field::Intent{});
+   check(overworld::warp_loading(), "loading from the first covered frame counted");
    overworld::update(field::Intent{});
    check(g_second == 1 && g_loads == 0, "the second covered frame's hook");
    overworld::update(field::Intent{});
@@ -200,6 +236,77 @@ void warps()
    const int exit = run_until([] { return !overworld::transitioning(); });
    check(exit >= kExitFrames && exit <= kExitFrames + 1, "the warp ends with the game's exit");
    check(g_exit_left == 0, "the exit ran to its end");
+}
+
+/// D-36 §3.2 F2c: the field under the warp, white warps, a door with none bound, a step out, a covered start.
+void game_frame_warps()
+{
+   // Small to plaza, white with no rule: a step started before it ends under the fade (field_runs)
+   CAPSULE_FIELD_SECTION("field_runs");
+   g_destination = world_ids::MAP_PLAZA;
+   g_destination_x = kPlazaX;
+   g_destination_y = kPlazaY;
+   const uint8_t d = clear_direction();
+   check(d != field::kNoDirection, "the walker has a clear step");
+   field::move_walker(d, 1);
+   overworld::warp(world_ids::MAP_PLAZA, kPlazaX, kPlazaY, field::DIR_DOWN,
+                   static_cast<uint8_t>(script::Transition::White));
+   for (int i = 0; i < kStepFrames; ++i)
+   {
+      overworld::update(field::Intent{});
+   }
+   check(!field::walker_moving() && overworld::fade::active(), "the step ended while the fade runs");
+   run_until([] { return overworld::warp_loading(); });
+   check(shows_white(), "a white warp with no rule fades out white");
+   run_until([] { return g_loads == 3; });
+   check(shows_white(), "and fades in from white");
+   run_until([] { return !overworld::transitioning(); });
+
+   // Plaza (square) to garden (grounds): the black rule keeps a white warp white
+   CAPSULE_FIELD_SECTION("white_stays");
+   g_destination = world_ids::MAP_GARDEN;
+   g_destination_x = kGardenX;
+   g_destination_y = kGardenY;
+   overworld::warp(world_ids::MAP_GARDEN, kGardenX, kGardenY, field::DIR_DOWN,
+                   static_cast<uint8_t>(script::Transition::White));
+   run_until([] { return overworld::warp_loading(); });
+   check(shows_white(), "a black rule leaves a white warp white");
+   run_until([] { return !overworld::transitioning(); });
+
+   // Garden to plaza through the cell above, no door bound to it (the profile walks up into doors): the walker
+   // walks in; the game's load asks for a step out
+   CAPSULE_FIELD_SECTION("door_step");
+   const field::Walker& w = field::walker();
+   const int door_x = w.x;
+   const int door_y = w.y - 1;
+   check(field::walker_path_clear(field::DIR_UP, 1), "the cell above is clear");
+   check(field::doors::at(door_x, door_y) == nullptr, "no door is bound to the cell");
+   g_destination = world_ids::MAP_PLAZA;
+   g_destination_x = kPlazaX;
+   g_destination_y = kPlazaY;
+   g_step_exit = true;
+   overworld::warp_through_door(world_ids::MAP_PLAZA, kPlazaX, kPlazaY, field::DIR_DOWN,
+                                static_cast<uint8_t>(script::Transition::Fade), door_x, door_y);
+   run_until([] { return overworld::warp_loading(); });
+   check(field::walker().x == door_x && field::walker().y == door_y, "the walker walked into the cell");
+   run_until([] { return !overworld::transitioning(); });
+   g_step_exit = false;
+   check(field::walker().x == kPlazaX && field::walker().y == kPlazaY + (g_step_clear ? 1 : 0),
+         "the walker stepped out of the landing (forward, down)");
+
+   // Covered: the white-out's warp loads at once and fades in from black
+   CAPSULE_FIELD_SECTION("covered");
+   g_destination = world_ids::MAP_GARDEN;
+   g_destination_x = kGardenX;
+   g_destination_y = kGardenY;
+   overworld::fade::show(overworld::fade::kBlack, kFull);
+   const int loads = g_loads;
+   overworld::warp_arrive(world_ids::MAP_GARDEN, kGardenX, kGardenY, field::DIR_DOWN);
+   check(g_loads == loads + 1, "the destination loads at once");
+   check(overworld::fade::active() && overworld::fade::coefficient() == kFull && !shows_white(),
+         "it fades in from black");
+   run_until([] { return !overworld::transitioning(); });
+   check(overworld::fade::coefficient() == 0, "and ends uncovered");
 }
 
 }   // namespace
@@ -233,6 +340,11 @@ void load_destination()
    ++g_loads;
    field::enter(g_destination, g_destination_x, g_destination_y, field::DIR_DOWN);
    g_exit_left = g_destination == world_ids::MAP_SMALL ? kExitFrames : 0;
+   if (g_step_exit)
+   {
+      overworld::set_arrival_exit(overworld::ArrivalExit::Step);   // F2c: the walker steps out once it shows
+      g_step_clear = field::walker_path_clear(field::DIR_DOWN, 1);
+   }
 }
 
 /// The destination shows.
@@ -282,6 +394,7 @@ int main()
    text::set_field_resolver(script::placeholder_text);   // the garden's name holds a name slot
    fade_styles();
    warps();
+   game_frame_warps();
    std::printf("field_warp_tests: %d checks, %d failed\n", g_checks, g_failures);
    return g_failures == 0 ? 0 : 1;
 }

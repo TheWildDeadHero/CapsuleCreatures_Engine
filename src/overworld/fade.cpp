@@ -176,9 +176,10 @@ void show(hal::video::Color color, uint8_t coef)
    apply(coef);
 }
 
-void reset()
+void reset(uint8_t shown)
 {
    g = Run{};
+   g.coef = shown;   // D-36 §3.2 F2c: what the screen shows (a fade-out from_shown starts there)
 }
 
 }   // namespace capsule::overworld::fade

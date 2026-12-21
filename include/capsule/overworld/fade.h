@@ -82,7 +82,9 @@ uint8_t coefficient();
 /// @param coef   0-16
 void show(hal::video::Color color, uint8_t coef);
 
-/// Forgets the fade and the coefficient shown (a new game; tests).
-void reset();
+/// Forgets the fade (a new game; tests). D-36 §3.2 F2c: the coefficient the screen shows is @p shown (a game's
+/// screen left covered: the next fade-out from the shown coefficient starts there); the palettes are not touched.
+/// @param shown  0 (none) to 16 (the colour)
+void reset(uint8_t shown = 0);
 
 }   // namespace capsule::overworld::fade

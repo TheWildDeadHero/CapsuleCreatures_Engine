@@ -125,6 +125,14 @@ struct Trans
    bool game_exit;         ///< D-36 §3.2 F2: the game's own exit runs (the profile's exit_hook).
    uint8_t covered;        ///< D-36 §3.2 F2: frames covered so far (load_frames).
    uint8_t slow_coef;      ///< D-36 §3.2 F2: the slow fade-in's coefficient.
+   bool exit_step;         ///< D-36 §3.2 F2c: the walker steps out (forward, no door) once the map shows.
+};
+
+/// D-36 §3.2 F2c: how a warp starts.
+enum class Start : uint8_t
+{
+   Leave,     ///< The old map is covered first (a door, then the leaving transition).
+   Covered,   ///< The screen is covered already: the destination loads at once (warp_arrive()).
 };
 
 /// The name banner.
@@ -735,6 +743,17 @@ void swap()
    arrive();
 }
 
+/// The warp is over (after its exit walk, if any): the banner shows when the location changed.
+void end_warp()
+{
+   Trans& t = g.trans;
+   t.phase = Phase::None;
+   if (t.banner != map::kNoLocation)
+   {
+      show_banner(t.banner);
+   }
+}
+
 /// Ends the transition (and shows the banner when the location changed).
 void finish()
 {
@@ -748,12 +767,18 @@ void finish()
       show_transition(Transition::None, 0, false);
    }
    apply_darkness();   // F2: no lit frame between the transition and the dark map
-   const asset::Door* d = t.exit_door ? field::doors::at(t.x, t.y) : nullptr;
-   t.exit_door = false;
-   if (d != nullptr)
+   if (t.exit_door)
    {   // DS1: the walker shows and walks out of the door it arrived at; the door closes after it
+      const asset::Door* d = field::doors::at(t.x, t.y);
+      const bool down = profile::warp().exit_door_down || d == nullptr;   // F2c: a game's door exit with no door
       field::show_walker(true);
-      field::move_walker(profile::warp().exit_door_down ? static_cast<uint8_t>(field::DIR_DOWN) : d->exit, 1);
+      field::move_walker(down ? static_cast<uint8_t>(field::DIR_DOWN) : d->exit, 1);
+      t.phase = Phase::DoorExit;
+      return;
+   }
+   if (t.exit_step)
+   {   // D-36 §3.2 F2c: the game's load asked for one step forward (an arrival without a door to show)
+      field::move_walker(field::walker().facing, 1);
       t.phase = Phase::DoorExit;
       return;
    }
@@ -885,6 +910,13 @@ void update_door()
       CAPSULE_FIELD_MARK("warp_exit_walk");
       if (!field::walker_moving())
       {
+         if (t.exit_step)
+         {
+            t.exit_step = false;   // F2c: no door to close
+            end_warp();
+            break;
+         }
+         t.exit_door = false;
          field::doors::close(t.x, t.y);
          t.phase = Phase::DoorShut;
       }
@@ -893,11 +925,7 @@ void update_door()
       CAPSULE_FIELD_MARK("warp_exit_close");
       if (!field::doors::busy())
       {
-         t.phase = Phase::None;
-         if (t.banner != map::kNoLocation)
-         {
-            show_banner(t.banner);
-         }
+         end_warp();
       }
       break;
    default:
@@ -905,10 +933,22 @@ void update_door()
    }
 }
 
+/// Whether a phase is one of the door phases (update_door() runs the field in them; they are Phase's last).
+/// @param phase  the phase
+/// @return true for DoorOpen to DoorShut
+bool door_phase(Phase phase)
+{
+   return phase >= Phase::DoorOpen;
+}
+
 /// Advances the transition one frame.
 void update_transition()
 {
    Trans& t = g.trans;
+   if (profile::warp().field_runs && !door_phase(t.phase))
+   {
+      field::update(field::Intent{});   // D-36 §3.2 F2c: the field runs idle under the fades, as at the doors
+   }
    switch (t.phase)
    {
    case Phase::Out:
@@ -1139,8 +1179,10 @@ void record_escape(uint16_t to)
 /// @param transition  Transition, or kTransitionDefault
 /// @param door_x      DS1: the cell of the warp the walker takes (a door there opens first), or kNoDoorCell
 /// @param door_y      its row
+/// @param walk_in_always  D-36 §3.2 F2c: the walker walks in where no door is bound to the door cell (a game's)
+/// @param start           F2c: Start::Covered loads the destination at once (the screen is covered already)
 void begin(uint16_t map, int x, int y, uint8_t facing, uint8_t transition, int16_t door_x = kNoDoorCell,
-           int16_t door_y = 0)
+           int16_t door_y = 0, bool walk_in_always = false, Start start = Start::Leave)
 {
    ENGINE_ASSERT(map < map::kWorld.map_count);
    if (map >= map::kWorld.map_count)
@@ -1158,17 +1200,25 @@ void begin(uint16_t map, int x, int y, uint8_t facing, uint8_t transition, int16
       kind = static_cast<uint8_t>(Transition::Fade);
    }
    t.kind = static_cast<Transition>(kind);
-   // D-36 §3.2 F2: the world's fade rules may turn a black fade white, leaving or arriving
-   t.white_in = false;
+   // D-36 §3.2 F2: the world's fade rules may turn a black fade white, leaving or arriving (F2c: never a white
+   // one black; a warp that starts covered fades in from black, as the screen it arrives on is)
+   const bool white = t.kind == Transition::White;
+   t.white_in = white;
    t.in_kind = t.kind;
    const uint16_t from = shown_map();
    const map::FadeRule* rule = map::fade_rule(from == kNoMap ? map::kNoMapKind : map::kWorld.maps[from].kind,
                                               map::kWorld.maps[map].kind);
-   if (rule != nullptr && (t.kind == Transition::Fade || t.kind == Transition::White))
+   if (start == Start::Covered)
    {
-      t.kind = rule->white_out ? Transition::White : Transition::Fade;
-      t.white_in = rule->white_in;
-      t.in_kind = rule->white_in ? Transition::White : Transition::Fade;
+      t.kind = Transition::Fade;
+      t.white_in = false;
+      t.in_kind = Transition::Fade;
+   }
+   else if (rule != nullptr && (t.kind == Transition::Fade || white))
+   {
+      t.kind = white || rule->white_out ? Transition::White : Transition::Fade;
+      t.white_in = white || rule->white_in;
+      t.in_kind = t.white_in ? Transition::White : Transition::Fade;
    }
    t.stepped = fade::profile_style().kind == fade::Kind::Stepped &&
       (t.kind == Transition::Fade || t.kind == Transition::White);
@@ -1181,11 +1231,23 @@ void begin(uint16_t map, int x, int y, uint8_t facing, uint8_t transition, int16
    t.facing = facing;
    t.t = 0;
    t.exit_door = false;
+   t.exit_step = false;
    t.door_x = kNoDoorCell;
    g.screen.pan_x = g.screen.pan_tx = 0;
    g.screen.pan_y = g.screen.pan_ty = 0;
-   if (door_x != kNoDoorCell && field::doors::open(door_x, door_y))
-   {   // DS1: the door opens, the walker walks in, it closes; then the transition
+   if (start == Start::Covered)
+   {   // F2c: the game covered the screen: the destination loads now
+      swap();
+      if (t.phase == Phase::None)
+      {
+         finish();
+      }
+      return;
+   }
+   const bool opened = door_x != kNoDoorCell && field::doors::open(door_x, door_y);
+   if (opened || (door_x != kNoDoorCell && walk_in_always))
+   {   // DS1: the door opens, the walker walks in, it closes; then the transition (F2c: a game's door warp walks
+      // in even where no door is bound to the cell, without its animation)
       t.door_x = door_x;
       t.door_y = door_y;
       t.phase = Phase::DoorOpen;
@@ -1416,7 +1478,29 @@ void warp(uint16_t map, int x, int y, uint8_t facing, uint8_t transition)
 
 void warp_through_door(uint16_t map, int x, int y, uint8_t facing, uint8_t transition, int door_x, int door_y)
 {
-   begin(map, x, y, facing, transition, static_cast<int16_t>(door_x), static_cast<int16_t>(door_y));
+   begin(map, x, y, facing, transition, static_cast<int16_t>(door_x), static_cast<int16_t>(door_y), true);
+}
+
+void warp_arrive(uint16_t map, int x, int y, uint8_t facing)
+{
+   begin(map, x, y, facing, static_cast<uint8_t>(Transition::Fade), kNoDoorCell, 0, false, Start::Covered);
+}
+
+void set_arrival_exit(ArrivalExit exit)
+{
+   Trans& t = g.trans;
+   t.exit_door = exit == ArrivalExit::Door;
+   t.exit_step = exit == ArrivalExit::Step;
+   if (t.exit_door)
+   {
+      static_cast<void>(field::doors::set_open(t.x, t.y));   // shown open where a door is bound to the cell
+      field::show_walker(false);   // hidden behind it until the map shows
+   }
+}
+
+bool warp_loading()
+{
+   return g.trans.phase == Phase::Covered && g.trans.covered > 0;
 }
 
 void step_warp()

@@ -66,6 +66,7 @@ struct Warp
    bool exit_door_down = false;    ///< A door is left by walking down (else the door's own exit direction).
    bool arrive_by_game = false;    ///< The game loads the destination itself (arrive_with: a hook).
    bool frame_steps_fade = false;  ///< The frame's "fade" stage steps the fade (else the warp steps it).
+   bool field_runs = false;        ///< F2c: the field runs (idle) in every phase of the warp, not only at doors.
    uint8_t load_frames = 0;        ///< Frames the screen stays covered before the destination loads.
    uint8_t slow_fade_step = 0;     ///< The coefficient's step of a slow fade-in (fade_in).
 };

@@ -12,3 +12,27 @@
 1 script_frame timer transition warp_covered second_load_frame text_layer fade
 1 script_frame timer transition warp_covered load_destination arrived text_layer fade
 3 script_frame timer transition warp_in text_layer fade
+# field_runs
+1 leaving script_frame timer transition warp_out text_layer fade
+22 script_frame timer transition warp_out text_layer fade
+1 script_frame timer transition warp_covered second_load_frame text_layer fade
+1 script_frame timer transition warp_covered load_destination arrived text_layer fade
+22 script_frame timer transition warp_in text_layer fade
+# white_stays
+1 leaving script_frame timer transition warp_out text_layer fade
+22 script_frame timer transition warp_out text_layer fade
+1 script_frame timer transition warp_covered second_load_frame text_layer fade
+1 script_frame timer transition warp_covered load_destination arrived text_layer fade
+22 script_frame timer transition warp_in text_layer fade
+# door_step
+1 script_frame timer transition warp_door_open text_layer fade
+16 script_frame timer transition warp_door_enter text_layer fade
+1 script_frame timer transition warp_door_close leaving text_layer fade
+22 script_frame timer transition warp_out text_layer fade
+1 script_frame timer transition warp_covered second_load_frame text_layer fade
+1 script_frame timer transition warp_covered load_destination arrived text_layer fade
+22 script_frame timer transition warp_in text_layer fade
+16 script_frame timer transition warp_exit_walk text_layer fade
+# covered
+1 load_destination arrived script_frame timer transition warp_in text_layer fade
+22 script_frame timer transition warp_in text_layer fade

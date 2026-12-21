@@ -1,7 +1,7 @@
 {
  "schema": "capsule.field/1",
  "editor": {
-  "notes": "A test profile (tests/field_warp_tests.cpp): the engine's default frame with a fade stage, a stepped fade, and every warp field with its hooks."
+  "notes": "A test profile (tests/field_warp_tests.cpp): the engine's default frame with a fade stage, a stepped fade, and every warp field with its hooks (F2c: the field runs under the warp)."
  },
  "frame": [
   "script_frame",
@@ -38,6 +38,7 @@
   "arrive": ["hook:arrived"],
   "fade_in": {"when": "hook_if:slow", "step": 4},
   "exit_door": "walk_down",
-  "exit_hook": "hook_if:exiting"
+  "exit_hook": "hook_if:exiting",
+  "field_runs": true
  }
 }

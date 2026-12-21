@@ -106,7 +106,7 @@ class FieldCompilerTests(unittest.TestCase):
       self.assertIsNone(default.fade)
       code = fc.emit_cpp("small.json", default, weak=True, hooks_header="small_hooks.h")
       self.assertIn("static constexpr Style kStyle{Kind::Linear, 0, 0, false, 0, false, false};", code)
-      self.assertIn("static constexpr Warp kWarp{false, false, false, false, 0, 0};", code)
+      self.assertIn("static constexpr Warp kWarp{false, false, false, false, false, 0, 0};", code)
       self.assertIn("[[gnu::weak]] bool profile::warp_covered_ready()", code)
       self.assertNotIn("script::world::fade", code)
       data = copy.deepcopy(SMALL)
@@ -116,14 +116,14 @@ class FieldCompilerTests(unittest.TestCase):
       data["warp"] = {"door_enter": "walk_up", "leave": ["hook:music_out"], "covered_until": ["hook_if:stopped"],
                       "load_frames": 5, "on_load_frame": {"4": "hook:lag"}, "arrive_with": "hook:load",
                       "arrive": ["hook:music_in"], "fade_in": {"when": "hook_if:weather", "step": 1},
-                      "exit_door": "walk_down", "exit_hook": "hook_if:spinning"}
+                      "exit_door": "walk_down", "exit_hook": "hook_if:spinning", "field_runs": True}
       profile = fc.check_profile(data, "full")
       self.assertTrue(profile.steps_fade)
       self.assertEqual(set(profile.hooks), {"paused", "tick", "music_out", "stopped", "lag", "load", "music_in",
                                             "weather", "spinning"})
       code = fc.emit_cpp("full.json", profile, weak=False, hooks_header="full_hooks.h")
       self.assertIn("kStyle{Kind::Stepped, 0, 2, true, 4, true, true}", code)
-      self.assertIn("kWarp{true, true, true, true, 5, 1}", code)
+      self.assertIn("kWarp{true, true, true, true, true, 5, 1}", code)
       self.assertIn("return hooks::stopped();", code)
       self.assertIn("   if (frame == 4)\n   {\n      CAPSULE_FIELD_MARK(\"lag\");\n      hooks::lag();", code)
       self.assertIn("return hooks::weather();", code)
@@ -145,6 +145,7 @@ class FieldCompilerTests(unittest.TestCase):
          (None, {"load_frames": 2, "on_load_frame": {"3": "hook:x"}}, "a covered frame, 1 to load_frames (2)"),
          (None, {"fade_in": {"when": "hook_if:x"}}, "fade_in"),
          (None, {"arrive_with": "hook_if:x"}, "\"hook:NAME\""),
+         (None, {"field_runs": 1}, "field_runs: true or false"),
       ]
       for fade, warp, message in cases:
          bad = copy.deepcopy(SMALL)

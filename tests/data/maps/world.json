@@ -338,6 +338,10 @@
    "to": "square",
    "out": "white",
    "in": "white"
+  },
+  {
+   "from": "square",
+   "to": "grounds"
   }
  ]
 }
