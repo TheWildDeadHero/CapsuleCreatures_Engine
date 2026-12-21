@@ -625,6 +625,25 @@ CAPSULE_POD(ObjectView, 4);
 ///@{
 inline constexpr int16_t kDoorAnyCell = -32768;   ///< DoorBinding::x of a metatile binding.
 
+/// @name Map kinds and fade rules (D-36 §3.2 F2)
+/// A world may name kinds of maps (a town, a cave, the inside of a building: tools/map_compiler.py map_kinds), one
+/// per map, and rules saying which warps between kinds fade to white instead of black (World::fade_rules; the
+/// overworld runner's warps read them through fade_rule()).
+///@{
+inline constexpr uint8_t kNoMapKind = 0;       ///< A map of no kind (Map::kind).
+inline constexpr uint8_t kAnyMapKind = 0xFF;   ///< A fade rule's side that matches every kind.
+inline constexpr int kMaxMapKinds = 254;       ///< Kinds a world names (1 to 254; 0 none, 255 any).
+///@}
+
+/// One fade rule of the world (ROM): a warp from a map of kind `from` to one of kind `to` fades as it says.
+struct FadeRule
+{
+   uint8_t from;      ///< The kind left, or kAnyMapKind.
+   uint8_t to;        ///< The kind entered, or kAnyMapKind.
+   bool white_out;    ///< Leaving fades to white (else black).
+   bool white_in;     ///< Arriving fades in from white (else black).
+};
+
 /// One door binding (ROM).
 struct DoorBinding
 {
@@ -687,6 +706,7 @@ struct Map
    const AnimTarget* anim_targets = nullptr;   ///< DS1: its animations' more targets, or nullptr.
    const DoorBinding* doors = nullptr;   ///< DS1: its door bindings (cell bindings first), or nullptr.
    uint8_t door_count = 0;   ///< DS1: door bindings.
+   uint8_t kind = kNoMapKind;   ///< D-36 §3.2 F2: its kind (the world's map_kinds[kind - 1]), or kNoMapKind.
 };
 
 /// Whether a map spawns its objects by the walker's view (I3).
@@ -886,6 +906,8 @@ struct World
    uint16_t spotter_script = kNoEventCondition;
    uint8_t spotter_positions = kDefaultSpotPositions;   ///< C1b: positions a group fills (1 to kMaxSpotPositions).
    SpotOrder spotter_order = SpotOrder::Nearest;        ///< C1b: the order a group's spotters approach in.
+   const FadeRule* fade_rules = nullptr;   ///< D-36 §3.2 F2: the fade rules, first match wins, or nullptr.
+   uint8_t fade_rule_count = 0;            ///< D-36 §3.2 F2: rules.
 };
 
 /// The build's world, generated at build time.
@@ -895,6 +917,12 @@ extern const World kWorld;
 /// @param key  key_v1("map:NAME")
 /// @return the map, or nullptr
 const Map* find(AssetKey key);
+
+/// The fade rule of a warp between two kinds of map (D-36 §3.2 F2): the world's first rule that matches.
+/// @param from  the kind left (Map::kind)
+/// @param to    the kind entered
+/// @return the rule, or nullptr (the warp fades black)
+const FadeRule* fade_rule(uint8_t from, uint8_t to);
 
 /// @name Cell queries (any map; border-aware)
 ///@{

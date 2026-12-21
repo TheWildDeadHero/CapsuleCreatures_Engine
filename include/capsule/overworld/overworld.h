@@ -72,6 +72,21 @@ void update(const field::Intent& intent);
 /// @param transition  script::Transition, or script::kTransitionDefault
 void warp(uint16_t map, int x, int y, uint8_t facing, uint8_t transition);
 
+/// Moves the player through a door (D-36 §3.2 F2): the door at a cell opens, the walker walks in, it closes, then
+/// the warp goes on as warp() does. A door that cannot open (none at the cell) is a plain warp.
+/// @param map         index into map::kWorld.maps
+/// @param x           cell column
+/// @param y           cell row
+/// @param facing      field::Direction, or script::kKeepFacing
+/// @param transition  script::Transition, or script::kTransitionDefault
+/// @param door_x      the door's cell column
+/// @param door_y      its row
+void warp_through_door(uint16_t map, int x, int y, uint8_t facing, uint8_t transition, int door_x, int door_y);
+
+/// One frame of the warp under way (D-36 §3.2 F2), for a game that runs its own frame instead of update(): its
+/// phases, hooks and fades as the field profile says. Nothing when no warp runs (transitioning() is false).
+void step_warp();
+
 /// Starts a script in the main context, as a field request does (F2: a party menu's field action, the game's
 /// own menus): the field locks until it ends.
 /// @param script  ScriptId

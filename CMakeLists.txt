@@ -1148,6 +1148,32 @@ if(CAPSULE_ENGINE_TESTS AND CAPSULE_PLATFORM MATCHES "^(desktop|headless)$")
                     ${CAPSULE_ROOT}/tests/data/field_profiles/reordered_trace_expected.txt
                     -- $<TARGET_FILE:capsule_field_profile_tests>)
    add_test(NAME field_compiler_tests COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_field_compiler.py)
+   # D-36 §3.2 F2: the profile's fade and warp (tests/data/field_profiles/warps.json) on the same world, its hooks
+   # tests/field_warp_tests.cpp's; the fade styles call by call; the trace shows the warp's phases and hooks
+   add_custom_command(
+      OUTPUT  ${CAPSULE_GENERATED_DIR}/field_profiles/warps_frame.cpp
+              ${CAPSULE_GENERATED_DIR}/field_profiles/warps_hooks.h
+      COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/field_compiler.py
+            ${CAPSULE_ROOT}/tests/data/field_profiles/warps.json
+            ${CAPSULE_GENERATED_DIR}/field_profiles/warps_frame.cpp
+            --hooks ${CAPSULE_GENERATED_DIR}/field_profiles/warps_hooks.h
+      DEPENDS ${CAPSULE_FIELD_COMPILER_DEPENDS} ${CAPSULE_ROOT}/tests/data/field_profiles/warps.json
+      COMMENT "Compiling the test warp profile")
+   add_executable(capsule_field_warp_tests tests/field_warp_tests.cpp ${CAPSULE_ROOT}/src/overworld/overworld.cpp
+      ${CAPSULE_ROOT}/src/overworld/fade.cpp ${CAPSULE_ROOT}/src/hal/common/vram_queue.cpp
+      ${CAPSULE_GENERATED_DIR}/test_assets.cpp ${CAPSULE_GENERATED_DIR}/test_world.cpp
+      ${CAPSULE_GENERATED_DIR}/test_world_ids.h ${CAPSULE_GENERATED_DIR}/test_map_scripts.cpp
+      ${CAPSULE_GENERATED_DIR}/test_map_script_ids.h
+      ${CAPSULE_GENERATED_DIR}/field_profiles/warps_frame.cpp
+      ${CAPSULE_GENERATED_DIR}/field_profiles/warps_hooks.h)
+   target_include_directories(capsule_field_warp_tests PRIVATE include ${CAPSULE_GENERATED_DIR}
+      ${CAPSULE_GENERATED_DIR}/field_profiles)
+   target_link_libraries(capsule_field_warp_tests PRIVATE capsule_engine)
+   target_compile_definitions(capsule_field_warp_tests PRIVATE CAPSULE_FIELD_TRACE)
+   add_test(NAME field_warp_tests
+            COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/field_trace.py check
+                    ${CAPSULE_ROOT}/tests/data/field_profiles/warps_trace_expected.txt
+                    -- $<TARGET_FILE:capsule_field_warp_tests>)
    add_test(NAME map_tests COMMAND capsule_map_tests)
    add_test(NAME map_compiler_tests
             COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_map_compiler.py)

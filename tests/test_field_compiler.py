@@ -99,6 +99,64 @@ class FieldCompilerTests(unittest.TestCase):
          {"first": [{"when": "!script_running", "do": ["release"]}]}]}]}])
       fc.check_profile(released, "nested")   # an outer script branch allows it
 
+   def test_fade_and_warp(self) -> None:
+      """!D-36 §3.2 F2: the fade style and the warp's phases: defaults, the generated functions, the script fade
+      op's definition, and each refusal."""
+      default = fc.check_profile(SMALL, "small")
+      self.assertIsNone(default.fade)
+      code = fc.emit_cpp("small.json", default, weak=True, hooks_header="small_hooks.h")
+      self.assertIn("static constexpr Style kStyle{Kind::Linear, 0, 0, false, 0, false, false};", code)
+      self.assertIn("static constexpr Warp kWarp{false, false, false, false, 0, 0};", code)
+      self.assertIn("[[gnu::weak]] bool profile::warp_covered_ready()", code)
+      self.assertNotIn("script::world::fade", code)
+      data = copy.deepcopy(SMALL)
+      data["frame"].append("fade")
+      data["fade"] = {"style": "stepped", "delta": 2, "alternate": True, "hold": 4, "from_shown": True,
+                      "first_at_once": True}
+      data["warp"] = {"door_enter": "walk_up", "leave": ["hook:music_out"], "covered_until": ["hook_if:stopped"],
+                      "load_frames": 5, "on_load_frame": {"4": "hook:lag"}, "arrive_with": "hook:load",
+                      "arrive": ["hook:music_in"], "fade_in": {"when": "hook_if:weather", "step": 1},
+                      "exit_door": "walk_down", "exit_hook": "hook_if:spinning"}
+      profile = fc.check_profile(data, "full")
+      self.assertTrue(profile.steps_fade)
+      self.assertEqual(set(profile.hooks), {"paused", "tick", "music_out", "stopped", "lag", "load", "music_in",
+                                            "weather", "spinning"})
+      code = fc.emit_cpp("full.json", profile, weak=False, hooks_header="full_hooks.h")
+      self.assertIn("kStyle{Kind::Stepped, 0, 2, true, 4, true, true}", code)
+      self.assertIn("kWarp{true, true, true, true, 5, 1}", code)
+      self.assertIn("return hooks::stopped();", code)
+      self.assertIn("   if (frame == 4)\n   {\n      CAPSULE_FIELD_MARK(\"lag\");\n      hooks::lag();", code)
+      self.assertIn("return hooks::weather();", code)
+      self.assertIn("return hooks::spinning();", code)
+      self.assertIn("void capsule::script::world::fade(FadeOp kind, uint8_t speed, uint8_t flags)", code)
+      linear = with_frame(["text_layer"])
+      linear["fade"] = {"style": "linear", "frames": 12}
+      self.assertIn("kStyle{Kind::Linear, 12,", fc.emit_cpp("l.json", fc.check_profile(linear, "l"), False, None))
+      cases = [
+         ({"style": "slow"}, None, "style is one of"),
+         ({"style": "linear", "delta": 2}, None, "unknown keys ['delta'] for a linear fade"),
+         ({"style": "stepped"}, None, "needs \"delta\""),
+         ({"style": "stepped", "delta": 17}, None, "delta: a whole number from 1 to 16"),
+         ({"style": "stepped", "delta": 2, "alternate": 1}, None, "alternate: true or false"),
+         (None, {"door_enter": "jump"}, "\"toward\" or \"walk_up\""),
+         (None, {"speed": 1}, "unknown keys ['speed']"),
+         (None, {"leave": ["music"]}, "\"hook:NAME\""),
+         (None, {"covered_until": ["hook:x"]}, "\"hook_if:NAME\""),
+         (None, {"load_frames": 2, "on_load_frame": {"3": "hook:x"}}, "a covered frame, 1 to load_frames (2)"),
+         (None, {"fade_in": {"when": "hook_if:x"}}, "fade_in"),
+         (None, {"arrive_with": "hook_if:x"}, "\"hook:NAME\""),
+      ]
+      for fade, warp, message in cases:
+         bad = copy.deepcopy(SMALL)
+         if fade is not None:
+            bad["fade"] = fade
+         if warp is not None:
+            bad["warp"] = warp
+         with self.subTest(message=message):
+            with self.assertRaises(fc.FieldError) as caught:
+               fc.check_profile(bad, "test")
+            self.assertIn(message, str(caught.exception))
+
    def test_command(self) -> None:
       """!The command writes both files, and refuses hooks without --hooks."""
       with tempfile.TemporaryDirectory() as folder:

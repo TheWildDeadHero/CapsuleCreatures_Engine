@@ -1431,6 +1431,11 @@ STATS_HELD_CHANGES = {name: STATS_HELD for name in (
    "test_script.cpp", "test_script_ids.h", "sandbox_map/scripts.cpp", "sandbox_map/script_ids.h")}
 RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
                          for name, why in STATS_HELD_CHANGES.items()})
+## Why the test world changed in D-36 §3.2 F2 (map kinds and fade rules).
+MAP_KINDS = ("The test world names two map kinds (the plaza a square, the garden grounds) and a fade rule between "
+             "them: the plaza's and the garden's Map initializers end with their kind, and the World with kFadeRules")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {"test_world.cpp": MAP_KINDS}.items()})
 
 def sequence_symbol(name: str) -> str:
    """Symbol CMakeLists.txt gives a test sequence: kSeq + the CamelCased file name.

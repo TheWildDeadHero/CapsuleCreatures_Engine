@@ -1,0 +1,14 @@
+# start
+# to_plaza
+1 leaving script_frame timer transition warp_out text_layer fade
+22 script_frame timer transition warp_out text_layer fade
+5 script_frame timer transition warp_covered text_layer fade
+1 script_frame timer transition warp_covered second_load_frame text_layer fade
+1 script_frame timer transition warp_covered load_destination arrived text_layer fade
+4 script_frame timer transition warp_in text_layer fade
+# to_small
+1 leaving script_frame timer transition warp_out text_layer fade
+22 script_frame timer transition warp_out text_layer fade
+1 script_frame timer transition warp_covered second_load_frame text_layer fade
+1 script_frame timer transition warp_covered load_destination arrived text_layer fade
+3 script_frame timer transition warp_in text_layer fade

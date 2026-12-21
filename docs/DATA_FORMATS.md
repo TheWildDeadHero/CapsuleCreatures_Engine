@@ -523,7 +523,7 @@ order, the engine's default profile (`src/overworld/field_default.json`).
 
 - **Items**, run in order each frame: a **stage** of the engine (`script_frame`, `timer`, `transition`,
   `text_layer`, `script`, `field_held`, `release`, `field`, `take_event`, `field_effects`, `parallel`, `screen`,
-  `darkness`, `banner`, `timer_draw`: `capsule/overworld/stages.h`), a **hook** (`"hook:NAME"`, a function of the
+  `darkness`, `banner`, `timer_draw`, `fade`: `capsule/overworld/stages.h`), a **hook** (`"hook:NAME"`, a function of the
   game's), `"end"` (the frame ends: the last item of its list) or a **choice** (`{"first": [...]}`: the first branch
   whose `when` holds runs, else the last branch's `else`).
 - **Conditions:** `transitioning`, `previewing`, `script_running`, `field_locked`, or `"hook_if:NAME"` (a game
@@ -533,3 +533,23 @@ order, the engine's default profile (`src/overworld/field_default.json`).
   game's own code: a hook it does not define is a link error.
 - The compiler writes `run_frame()` as straight-line C++ (no table at run time); each stage and hook marks its name
   in the field's stage trace (`capsule/overworld/trace.h`).
+- **The fade** (`"fade"`, D-36 §3.2 F2; `capsule/overworld/fade.h`): `{"style": "linear", "frames": N}` (the
+  runner's own: even steps) or `{"style": "stepped", "delta": N, "alternate": B, "hold": N, "from_shown": B,
+  "first_at_once": B}` (a handheld palette fade: steps of `delta`, two calls a step with `alternate`, the last step
+  held `hold` calls, a fade-out from the coefficient shown with `from_shown`, the first call at once with
+  `first_at_once`). A stepped style makes the warps' fade and white transitions use it, and makes the script fade op
+  the runner's: the game then defines no `world::fade()` of its own. A `fade` stage in the frame steps it; without
+  one the warp steps it.
+- **The warp** (`"warp"`, D-36 §3.2 F2), every key optional (the runner's own warp without them):
+  - `door_enter`: `"toward"` (the door's cell) or `"walk_up"`; `exit_door`: `"door_data"` (the door's exit
+    direction) or `"walk_down"`;
+  - `leave`: hooks run as the leaving fade starts; `covered_until`: `hook_if:` conditions the covered screen waits
+    for, besides the fade; `load_frames`: frames covered before the destination loads; `on_load_frame`:
+    `{"N": "hook:NAME"}` for covered frame N;
+  - `arrive_with`: `"engine"` or a hook that loads the destination itself; `arrive`: hooks once it shows;
+  - `fade_in`: `{"when": "hook_if:NAME", "step": N}`, a slow fade-in of N a frame; `exit_hook`: a `hook_if:` the
+    warp waits for instead of its fade-in (the game's own exit: a spin, a fall).
+  - The warp's phases mark themselves in the stage trace (`warp_out`, `warp_covered`, `warp_preview`, `warp_in`,
+    `warp_door_open`, `warp_door_enter`, `warp_door_close`, `warp_exit_walk`, `warp_exit_close`).
+- **A game whose frame is its own** can still run the profile's warp: `overworld::warp()` or
+  `overworld::warp_through_door()` to start one, `overworld::step_warp()` once a frame.

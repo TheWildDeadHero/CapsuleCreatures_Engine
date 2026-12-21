@@ -438,6 +438,19 @@ void tick_target(const TileAnimation& a, uint16_t first, uint8_t& timer, uint8_t
 
 } // namespace
 
+const FadeRule* fade_rule(uint8_t from, uint8_t to)
+{
+   for (uint8_t i = 0; i < kWorld.fade_rule_count; ++i)
+   {
+      const FadeRule& r = kWorld.fade_rules[i];
+      if ((r.from == kAnyMapKind || r.from == from) && (r.to == kAnyMapKind || r.to == to))
+      {
+         return &r;
+      }
+   }
+   return nullptr;
+}
+
 const Map* find(AssetKey key)
 {
    int lo = 0;

@@ -327,5 +327,17 @@
    "lit": 16,
    "brightness": 16
   }
+ ],
+ "map_kinds": [
+  "square",
+  "grounds"
+ ],
+ "fade_rules": [
+  {
+   "from": "grounds",
+   "to": "square",
+   "out": "white",
+   "in": "white"
+  }
  ]
 }

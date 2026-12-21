@@ -19,6 +19,7 @@
 #include "capsule/hal/input.h"
 #include "capsule/hal/video.h"
 #include "capsule/map/map.h"
+#include "capsule/overworld/fade.h"
 #include "capsule/overworld/locations.h"
 #include "capsule/overworld/stages.h"
 #include "capsule/overworld/trace.h"
@@ -89,6 +90,7 @@ enum class Phase : uint8_t
 {
    None,      ///< No transition.
    Out,       ///< Covering the old map.
+   Covered,   ///< D-36 §3.2 F2: covered, waiting for the profile's load (covered_until, load_frames).
    Preview,   ///< Playing the location preview (the map is hidden).
    In,        ///< Uncovering the new map.
    DoorOpen,  ///< DS1: the warp's door opens.
@@ -116,6 +118,13 @@ struct Trans
    int16_t door_x;         ///< DS1: the door it leaves through (its anchor), or kNoDoorCell.
    int16_t door_y;         ///< Its row.
    bool exit_door;         ///< DS1: the landing cell is a door (the walker walks out once the map shows).
+   bool stepped;           ///< D-36 §3.2 F2: the fades are the profile's stepped fade (overworld::fade).
+   bool white_in;          ///< D-36 §3.2 F2: arriving fades in from white (a fade rule).
+   Transition in_kind;     ///< D-36 §3.2 F2: how the arrival uncovers (the kind, or a fade rule's colour).
+   bool slow;              ///< D-36 §3.2 F2: the arrival fades in slowly (the profile's fade_in).
+   bool game_exit;         ///< D-36 §3.2 F2: the game's own exit runs (the profile's exit_hook).
+   uint8_t covered;        ///< D-36 §3.2 F2: frames covered so far (load_frames).
+   uint8_t slow_coef;      ///< D-36 §3.2 F2: the slow fade-in's coefficient.
 };
 
 /// The name banner.
@@ -652,21 +661,46 @@ void enter_darkness(uint16_t map)
 void arrive()
 {
    Trans& t = g.trans;
-   const uint8_t facing = t.facing < field::NUM_DIRECTIONS ? t.facing : field::walker().facing;
-   field::enter(t.map, t.x, t.y, facing);
-   enter_darkness(t.map);
-   field::reload_walker_sprite();
-   // DS1: arriving on a door: it shows open, the walker hidden behind it until the map shows
-   t.exit_door = field::doors::set_open(t.x, t.y);
-   if (t.exit_door)
+   if (profile::warp().arrive_by_game)
    {
-      field::show_walker(false);
+      profile::warp_arrive_game();   // D-36 §3.2 F2: the game loads the destination and places the walker itself
    }
+   else
+   {
+      const uint8_t facing = t.facing < field::NUM_DIRECTIONS ? t.facing : field::walker().facing;
+      field::enter(t.map, t.x, t.y, facing);
+      enter_darkness(t.map);
+      field::reload_walker_sprite();
+      // DS1: arriving on a door: it shows open, the walker hidden behind it until the map shows
+      t.exit_door = field::doors::set_open(t.x, t.y);
+      if (t.exit_door)
+      {
+         field::show_walker(false);
+      }
+   }
+   profile::warp_arrived();
+   t.game_exit = profile::warp_exit_running();
    t.phase = t.kind == Transition::None ? Phase::None : Phase::In;
    t.t = kTransitionFrames;
-   if (t.phase == Phase::In)
+   if (t.phase != Phase::In)
    {
-      show_transition(t.kind, kLevelCovered, false);
+      return;
+   }
+   if (!t.stepped)
+   {
+      show_transition(t.in_kind, kLevelCovered, false);
+      return;
+   }
+   const video::Color color = t.white_in ? kWhite : kBlack;
+   t.slow = profile::warp_slow_fade_in();
+   if (t.slow)
+   {
+      t.slow_coef = gfx::palette::kFadeFull;   // the game's slow fade-in, stepped by the warp
+      fade::show(color, t.slow_coef);
+   }
+   else
+   {
+      fade::begin(false, color, 0);
    }
 }
 
@@ -705,14 +739,21 @@ void swap()
 void finish()
 {
    Trans& t = g.trans;
-   show_transition(Transition::None, 0, false);
+   if (t.stepped)
+   {
+      g.fade_coef = kNoFade;   // D-36 §3.2 F2: the fade module set the palettes; the next effect sets them again
+   }
+   else
+   {
+      show_transition(Transition::None, 0, false);
+   }
    apply_darkness();   // F2: no lit frame between the transition and the dark map
    const asset::Door* d = t.exit_door ? field::doors::at(t.x, t.y) : nullptr;
    t.exit_door = false;
    if (d != nullptr)
    {   // DS1: the walker shows and walks out of the door it arrived at; the door closes after it
       field::show_walker(true);
-      field::move_walker(d->exit, 1);
+      field::move_walker(profile::warp().exit_door_down ? static_cast<uint8_t>(field::DIR_DOWN) : d->exit, 1);
       t.phase = Phase::DoorExit;
       return;
    }
@@ -740,6 +781,61 @@ uint8_t toward(int x, int y)
    return field::kNoDirection;
 }
 
+/// D-36 §3.2 F2: the leaving fade starts (the profile's leave hooks; a stepped fade begins at once).
+void start_out()
+{
+   Trans& t = g.trans;
+   t.phase = Phase::Out;
+   t.t = 0;
+   profile::warp_leave();
+   if (t.stepped)
+   {
+      fade::begin(true, t.kind == Transition::White ? kWhite : kBlack, 0);
+   }
+}
+
+/// D-36 §3.2 F2: one covered frame: the profile's covered_until conditions, then load_frames frames (their
+/// on_load_frame hooks), then the destination (with load_frames 0 and no condition: at once, as before).
+void cover()
+{
+   Trans& t = g.trans;
+   if (t.covered == 0 && !profile::warp_covered_ready())
+   {
+      return;
+   }
+   if (t.covered < UINT8_MAX)
+   {
+      ++t.covered;
+   }
+   profile::warp_load_frame(t.covered);
+   if (t.covered >= profile::warp().load_frames)
+   {
+      swap();
+   }
+}
+
+/// D-36 §3.2 F2: one frame of a stepped fade-in (or the profile's slow fade-in); the warp ends once it is done.
+void update_fade_in()
+{
+   Trans& t = g.trans;
+   bool done = !fade::active();   // seen before this frame's fade call
+   if (t.slow)
+   {
+      const uint8_t step = profile::warp().slow_fade_step;
+      t.slow_coef = static_cast<uint8_t>(t.slow_coef > step ? t.slow_coef - step : 0);
+      fade::show(t.white_in ? kWhite : kBlack, t.slow_coef);
+      done = t.slow_coef == 0;
+   }
+   else if (!done && !profile::warp().frame_steps_fade)
+   {
+      fade::step();
+   }
+   if (done)
+   {
+      finish();
+   }
+}
+
 /// DS1: one frame of a door phase of the warp (the field runs on: the doors animate in field::update()).
 void update_door()
 {
@@ -748,9 +844,11 @@ void update_door()
    switch (t.phase)
    {
    case Phase::DoorOpen:
+      CAPSULE_FIELD_MARK("warp_door_open");
       if (!field::doors::busy())
       {
-         const uint8_t d = toward(t.door_x, t.door_y);
+         // D-36 §3.2 F2: the profile's door_enter (walk_up), else toward the door's cell
+         const uint8_t d = profile::warp().door_walk_up ? static_cast<uint8_t>(field::DIR_UP) : toward(t.door_x, t.door_y);
          if (d != field::kNoDirection)
          {
             field::move_walker(d, 1);
@@ -759,6 +857,7 @@ void update_door()
       }
       break;
    case Phase::DoorEnter:
+      CAPSULE_FIELD_MARK("warp_door_enter");
       if (!field::walker_moving())
       {
          field::show_walker(false);
@@ -767,10 +866,11 @@ void update_door()
       }
       break;
    case Phase::DoorClose:
+      CAPSULE_FIELD_MARK("warp_door_close");
       if (!field::doors::busy())
       {
          t.door_x = kNoDoorCell;
-         t.phase = Phase::Out;
+         start_out();
          if (t.kind == Transition::None)
          {
             swap();
@@ -782,6 +882,7 @@ void update_door()
       }
       break;
    case Phase::DoorExit:
+      CAPSULE_FIELD_MARK("warp_exit_walk");
       if (!field::walker_moving())
       {
          field::doors::close(t.x, t.y);
@@ -789,6 +890,7 @@ void update_door()
       }
       break;
    case Phase::DoorShut:
+      CAPSULE_FIELD_MARK("warp_exit_close");
       if (!field::doors::busy())
       {
          t.phase = Phase::None;
@@ -810,14 +912,38 @@ void update_transition()
    switch (t.phase)
    {
    case Phase::Out:
-      ++t.t;
-      show_transition(t.kind, kLevelCovered * t.t / kTransitionFrames, true);
-      if (t.t >= kTransitionFrames)
+      CAPSULE_FIELD_MARK("warp_out");
+      if (t.stepped)
       {
-         swap();
+         // The covered check sees the fade done before this frame's fade call (D-36 §3.2 F2)
+         if (fade::active())
+         {
+            if (!profile::warp().frame_steps_fade)
+            {
+               fade::step();
+            }
+            break;
+         }
       }
+      else
+      {
+         ++t.t;
+         show_transition(t.kind, kLevelCovered * t.t / kTransitionFrames, true);
+         if (t.t < kTransitionFrames)
+         {
+            break;
+         }
+      }
+      t.phase = Phase::Covered;
+      t.covered = 0;
+      cover();
+      break;
+   case Phase::Covered:
+      CAPSULE_FIELD_MARK("warp_covered");
+      cover();
       break;
    case Phase::Preview:
+      CAPSULE_FIELD_MARK("warp_preview");
       if constexpr (!exclude::kSeq)   // never entered without the sequence module (D-36 package 3)
       {
          const hal::input::KeyBits now = hal::input::held();
@@ -839,11 +965,25 @@ void update_transition()
       }
       break;
    case Phase::In:
+      CAPSULE_FIELD_MARK("warp_in");
+      if (t.game_exit)
+      {
+         if (!profile::warp_exit_running())
+         {
+            finish();   // D-36 §3.2 F2: the game's own exit ends the warp
+         }
+         break;
+      }
+      if (t.stepped)
+      {
+         update_fade_in();
+         break;
+      }
       if (t.t > 0)
       {
          --t.t;
       }
-      show_transition(t.kind, kLevelCovered * t.t / kTransitionFrames, false);
+      show_transition(t.in_kind, kLevelCovered * t.t / kTransitionFrames, false);
       if (t.t == 0)
       {
          finish();
@@ -1018,6 +1158,23 @@ void begin(uint16_t map, int x, int y, uint8_t facing, uint8_t transition, int16
       kind = static_cast<uint8_t>(Transition::Fade);
    }
    t.kind = static_cast<Transition>(kind);
+   // D-36 §3.2 F2: the world's fade rules may turn a black fade white, leaving or arriving
+   t.white_in = false;
+   t.in_kind = t.kind;
+   const uint16_t from = shown_map();
+   const map::FadeRule* rule = map::fade_rule(from == kNoMap ? map::kNoMapKind : map::kWorld.maps[from].kind,
+                                              map::kWorld.maps[map].kind);
+   if (rule != nullptr && (t.kind == Transition::Fade || t.kind == Transition::White))
+   {
+      t.kind = rule->white_out ? Transition::White : Transition::Fade;
+      t.white_in = rule->white_in;
+      t.in_kind = rule->white_in ? Transition::White : Transition::Fade;
+   }
+   t.stepped = fade::profile_style().kind == fade::Kind::Stepped &&
+      (t.kind == Transition::Fade || t.kind == Transition::White);
+   t.slow = false;
+   t.game_exit = false;
+   t.covered = 0;
    t.map = map;
    t.x = static_cast<int16_t>(x);
    t.y = static_cast<int16_t>(y);
@@ -1043,7 +1200,7 @@ void begin(uint16_t map, int x, int y, uint8_t facing, uint8_t transition, int16
       }
       return;
    }
-   t.phase = Phase::Out;
+   start_out();
 }
 
 }   // namespace
@@ -1225,6 +1382,11 @@ void timer_draw()
    update_timer();
 }
 
+void fade()
+{
+   capsule::overworld::fade::step();
+}
+
 bool transitioning()
 {
    return g.trans.phase != Phase::None;
@@ -1250,6 +1412,19 @@ bool field_locked()
 void warp(uint16_t map, int x, int y, uint8_t facing, uint8_t transition)
 {
    begin(map, x, y, facing, transition);
+}
+
+void warp_through_door(uint16_t map, int x, int y, uint8_t facing, uint8_t transition, int door_x, int door_y)
+{
+   begin(map, x, y, facing, transition, static_cast<int16_t>(door_x), static_cast<int16_t>(door_y));
+}
+
+void step_warp()
+{
+   if (g.trans.phase != Phase::None)
+   {
+      update_transition();
+   }
 }
 
 bool can_run_script()
