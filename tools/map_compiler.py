@@ -63,6 +63,12 @@ World (`capsule.world/1`):
     tags maps may carry (dark, cave, outdoors: up to 16). Field actions of
     the battle manifest's structure target behaviors, object kinds and map
     tags by name (the script compiler resolves them).
+  - map_kinds (optional, D-36 §3.2 F2): names of the kinds of map
+    (a town, a cave, a building's inside: up to 254); a map names its
+    one kind as "kind". fade_rules (optional): [{"from": kind, "to":
+    kind, "out": "black" | "white", "in": "black" | "white"}, ...], from
+    and to optional (any kind); a warp between two kinds fades as the
+    first rule that matches says, else black (the overworld runner).
   - flight_points (optional): up to 32 {"name", "label", "map", "x",
     "y", "facing"} places a flight menu lists once recorded (the script
     compiler gives each an implicit permanent flag flight_<name>; scripts:
@@ -200,6 +206,8 @@ Map (`capsule.map/2`, C-01b):
     default levels DEFAULT_DARKNESS_LEVELS apply.
   - tags (optional): world map_tags the map carries (field actions'
     menu targets: a light action on dark maps, an escape action in caves).
+  - kind (optional, D-36 §3.2 F2): one of the world's map_kinds (its
+    warps' fade colours, the world's fade_rules).
   - escape_point (optional, default false): the map is outdoors: a warp
     from it to a map without escape_point records the escape point (where
     the walker stood before the warp; scripts' `escape;` returns there).
@@ -414,6 +422,16 @@ DEFAULT_DARKNESS_LEVELS = [{"lit": 72, "brightness": 6}, {"lit": 56, "brightness
                            {"lit": 40, "brightness": 13}, {"lit": 24, "brightness": 16}]
 ## Map tags of a world (capsule::map::kMaxMapTags: a 16-bit mask).
 MAX_MAP_TAGS = 16
+## Map kinds a world names (capsule::map::kMaxMapKinds; 0 is no kind, 255 any kind in a fade rule).
+MAX_MAP_KINDS = 254
+## Most fade rules a world has (World::fade_rule_count, a u8).
+MAX_FADE_RULES = 255
+## A fade rule's side that matches every kind (capsule::map::kAnyMapKind).
+ANY_MAP_KIND = 0xFF
+## A fade rule's colours.
+FADE_COLORS = ("black", "white")
+## A fade rule's keys.
+FADE_RULE_KEYS = frozenset({"from", "to", "out", "in"})
 ## Object kinds of a world (an 8-bit kind, 0 = none).
 MAX_OBJECT_KINDS = obc.MAX_KINDS
 ## Flight points of a world (capsule::script::kMaxFlightPoints).
@@ -534,7 +552,8 @@ KEYS = {
              "start",
              "map_groups", "battle", "encounter_methods", "encounter_conditions", "encounter_tables", "scripts",
              "step_hooks", "transition", "banner_styles", "locations", "object_kinds", "map_tags", "flight_points",
-             "darkness_levels", "draw_order", "doors", "interactions", "spotters", "clock", "plots"},
+             "darkness_levels", "draw_order", "doors", "interactions", "spotters", "clock", "plots",
+             "map_kinds", "fade_rules"},
    "spotters": {"script", "positions", "order"},
    "clock": {"periods", "start", "wait", "seasons"},
    "clock_start": {"hour", "weekday"},
@@ -566,7 +585,7 @@ KEYS = {
    "anim_target": {"tiles", "offset", "phase"},
    "fixed_anim_target": {"at", "offset", "phase"},
    "map": {"schema", "id", "tilesets", "layers", "metatiles", "behaviors", "chunks", "border", "backdrop",
-           "encounters", "area", "events", "objects", "location", "can_run", "darkness", "tags", "escape_point",
+           "encounters", "area", "events", "objects", "location", "can_run", "darkness", "tags", "kind", "escape_point",
            "object_view", "stacked_objects", "unpainted_events", "override_sets"},
    "override_set": {"name", "persist", "cells"},
    "persist": {"flag", "var", "value"},
@@ -1087,7 +1106,8 @@ def compile_fixed_tileset(ts: Tileset, m: Mapping[str, Any], base: Path, where: 
 
 def compile_map(name: str, path: str | Path, tilesets: Mapping[str, Tileset], behaviors: Sequence[str] | None = None,
                 where_prefix: str = "map", sources: Sources | None = None,
-                tags: Sequence[str] = (), darkest: int = MAX_DARKNESS) -> dict[str, Any]:
+                tags: Sequence[str] = (), darkest: int = MAX_DARKNESS,
+                kinds: Sequence[str] = ()) -> dict[str, Any]:
    """!Compiles one map against the world's tilesets.
    @param name          map name
    @param path          manifest file
@@ -1097,6 +1117,7 @@ def compile_map(name: str, path: str | Path, tilesets: Mapping[str, Tileset], be
    @param sources       in-memory manifests (see load_json()), or None
    @param tags          the world's map tags (the map's "tags" name them)
    @param darkest       the world's darkest level (len(darkness_levels()); the map's "darkness" goes up to it)
+   @param kinds         the world's map kinds (the map's "kind" names one)
    @return dict of everything emit() needs
    """
    where = f"{where_prefix} {name!r}"
@@ -1322,6 +1343,7 @@ def compile_map(name: str, path: str | Path, tilesets: Mapping[str, Tileset], be
    if not isinstance(can_run, bool):
       raise ManifestError(f"{where}: can_run must be true or false")
    darkness, tag_mask, escape = map_field_rules(m, tags, where, darkest)
+   kind = map_kind(m, kinds, where)
    view = object_view(m, where)
    sets = compile_override_sets(m, names, len(layers), {(c[0], c[1]) for c in chunks}, where)
    if pals is None:
@@ -1335,7 +1357,7 @@ def compile_map(name: str, path: str | Path, tilesets: Mapping[str, Tileset], be
            "border_w": bwid, "border_h": bhei, "phase": (px_, py_), "anims": anims, "backdrop": backdrop,
            "dictionary": names, "behavior_dictionary": bnames,
            "flags": (0 if can_run else MAP_NO_RUN) | (MAP_ESCAPE_POINT if escape else 0),
-           "darkness": darkness, "tags": tag_mask, "object_view": view, "override_sets": sets}
+           "darkness": darkness, "tags": tag_mask, "kind": kind, "object_view": view, "override_sets": sets}
 
 
 def compile_override_sets(m: Mapping[str, Any], dictionary: Sequence[str], layer_count: int,
@@ -1714,6 +1736,61 @@ def object_kinds(w: Mapping[str, Any]) -> list[str]:
    @return names
    """
    return name_list(w, "object_kinds", MAX_OBJECT_KINDS)
+
+
+def map_kinds(w: Mapping[str, Any]) -> list[str]:
+   """!The world's map kinds (Map::kind = index + 1; D-36 §3.2 F2).
+   @param w  the world manifest
+   @return names
+   """
+   return name_list(w, "map_kinds", MAX_MAP_KINDS)
+
+
+def map_kind(m: Mapping[str, Any], kinds: Sequence[str], where: str) -> int:
+   """!A map's kind, checked.
+   @param m      the map manifest
+   @param kinds  the world's map kinds
+   @param where  location for messages
+   @return its number (index + 1), or 0 without one
+   """
+   raw = m.get("kind")
+   if raw is None:
+      return 0
+   if raw not in kinds:
+      raise ManifestError(f"{where}: kind {raw!r} is not one of the world's map_kinds "
+                          f"({', '.join(kinds) or 'none declared'})")
+   return list(kinds).index(raw) + 1
+
+
+def fade_rules(w: Mapping[str, Any]) -> list[dict[str, Any]]:
+   """!The world's fade rules (D-36 §3.2 F2), checked.
+   @param w  the world manifest
+   @return [{"from", "to" (kind numbers or ANY_MAP_KIND), "white_out", "white_in", "text"}], in order
+   """
+   kinds = map_kinds(w)
+   raw = w.get("fade_rules", [])
+   if not isinstance(raw, list) or len(raw) > MAX_FADE_RULES:
+      raise ManifestError(f"world: fade_rules must be a list of at most {MAX_FADE_RULES} rules")
+   out = []
+   for i, r in enumerate(raw):
+      where = f"world fade rule {i}"
+      if not isinstance(r, dict) or not set(r) <= FADE_RULE_KEYS:
+         raise ManifestError(f"{where}: an object with {', '.join(sorted(FADE_RULE_KEYS))}")
+      sides = {}
+      for side in ("from", "to"):
+         name = r.get(side)
+         if name is not None and name not in kinds:
+            raise ManifestError(f"{where}: {side} {name!r} is not one of the world's map_kinds")
+         sides[side] = ANY_MAP_KIND if name is None else kinds.index(name) + 1
+      colors = {}
+      for side in ("out", "in"):
+         c = r.get(side, FADE_COLORS[0])
+         if c not in FADE_COLORS:
+            raise ManifestError(f"{where}: {side} must be one of {', '.join(FADE_COLORS)}")
+         colors[side] = c == "white"
+      out.append({"from": sides["from"], "to": sides["to"], "white_out": colors["out"], "white_in": colors["in"],
+                  "text": f"{r.get('from', 'any')} -> {r.get('to', 'any')}"})
+   return out
 
 
 def map_tags(w: Mapping[str, Any]) -> list[str]:
@@ -2096,7 +2173,7 @@ def compile_world(path: str | Path, deps: list[Path] | None = None, sources: Sou
       p = (base / rel).resolve()
       deps.append(p)
       maps.append(compile_map(n, p, tilesets, [bname for _mask, _kind, _dir, bname in behs], sources=sources,
-                              tags=map_tags(w), darkest=len(darkness)))
+                              tags=map_tags(w), darkest=len(darkness), kinds=map_kinds(w)))
    if not maps:
       raise ManifestError("world: needs at least one map")
    if len({mp["key"] for mp in maps}) != len(maps):
@@ -2154,7 +2231,7 @@ def compile_world(path: str | Path, deps: list[Path] | None = None, sources: Sou
    sets = resolve_override_sets(maps, world_events["names"])
    return {"behaviors": behs, "behavior_walls": walls, "classes": classes, "vehicles": vehicles,
            "elevations": elevations, "maps": maps,
-           "start": start, "darkness_levels": darkness,
+           "start": start, "darkness_levels": darkness, "fade_rules": fade_rules(w),
            "tilesets": tilesets, "encounters": encounters, "events": world_events,
            "map_names": list(map_paths), "locations": locations, "draw_order": draw_order, "doors": doors,
            "override_sets": sets, "interactions": interactions, "spotters": spotters, "clock": clock,
@@ -2781,6 +2858,16 @@ def emit_world_ds1(L: list[str], world: Mapping[str, Any]) -> str:
       fields += [(str(spotters["script"]), "kNoEventCondition"),
                  (str(spotters["positions"]), str(DEFAULT_SPOT_POSITIONS)),
                  (order, f"SpotOrder::{SPOT_ORDERS[0].capitalize()}")]
+   else:
+      fields += [("kNoEventCondition", "kNoEventCondition"), (str(DEFAULT_SPOT_POSITIONS), str(DEFAULT_SPOT_POSITIONS)),
+                 (f"SpotOrder::{SPOT_ORDERS[0].capitalize()}", f"SpotOrder::{SPOT_ORDERS[0].capitalize()}")]
+   rules = world.get("fade_rules", [])   # D-36 §3.2 F2
+   if rules:
+      L.append("const FadeRule kFadeRules[] = {")
+      L.extend(f"    {{{r['from']}, {r['to']}, {str(r['white_out']).lower()}, {str(r['white_in']).lower()}}},"
+               f"   // {r['text']}" for r in rules)
+      L.append("};")
+      fields += [("kFadeRules", "nullptr"), (str(len(rules)), "0")]
    while fields and fields[-1][0] == fields[-1][1]:
       fields.pop()
    return "".join(f", {value}" for value, _ in fields)
@@ -2873,7 +2960,8 @@ def map_trailer(mp: Mapping[str, Any]) -> str:
              (f"0x{mp.get('tags', 0):04X}", bool(mp.get("tags"))),
              ("{" + ", ".join(str(n) for n in view) + "}", any(view)),   # the object view
              (targets, targets != "nullptr"),   # the animations' more targets
-             (doors, door_count > 0), (str(door_count), door_count > 0)]   # the door bindings
+             (doors, door_count > 0), (str(door_count), door_count > 0),   # the door bindings
+             (str(mp.get("kind", 0)), bool(mp.get("kind")))]   # D-36 §3.2 F2: its kind
    last = max((k for k, (_text, used) in enumerate(fields) if used), default=-1)
    return "".join(", " + text for text, _used in fields[:last + 1])
 

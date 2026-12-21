@@ -1,0 +1,43 @@
+{
+ "schema": "capsule.field/1",
+ "editor": {
+  "notes": "A test profile (tests/field_warp_tests.cpp): the engine's default frame with a fade stage, a stepped fade, and every warp field with its hooks."
+ },
+ "frame": [
+  "script_frame",
+  "timer",
+  {"first": [
+   {"when": "transitioning", "do": [
+    "transition",
+    {"first": [{"when": "!previewing", "do": ["text_layer"]}]},
+    "fade",
+    "end"
+   ]},
+   {"when": "script_running", "do": [
+    "script",
+    {"first": [{"when": "!transitioning", "do": [
+     "field_held",
+     {"first": [{"when": "!script_running", "do": ["release"]}]}
+    ]}]}
+   ]},
+   {"else": ["field", "take_event"]}
+  ]},
+  "field_effects",
+  {"first": [{"when": "!transitioning", "do": ["parallel", "screen", "darkness", "banner", "timer_draw"]}]},
+  "fade",
+  "text_layer"
+ ],
+ "fade": {"style": "stepped", "delta": 2, "alternate": true, "hold": 4, "from_shown": true, "first_at_once": true},
+ "warp": {
+  "door_enter": "walk_up",
+  "leave": ["hook:leaving"],
+  "covered_until": ["hook_if:ready"],
+  "load_frames": 3,
+  "on_load_frame": {"2": "hook:second_load_frame"},
+  "arrive_with": "hook:load_destination",
+  "arrive": ["hook:arrived"],
+  "fade_in": {"when": "hook_if:slow", "step": 4},
+  "exit_door": "walk_down",
+  "exit_hook": "hook_if:exiting"
+ }
+}

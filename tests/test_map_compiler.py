@@ -399,7 +399,7 @@ class MapCompilerTests(unittest.TestCase):
       src = mc.emit("world.json", w)
       self.assertIn("{1, 2, 0, kVehicleCanRun},   // foot", src)
       self.assertIn("{2, 2, 12, 0},   // swim", src)
-      self.assertIn("{0, 1, 1, 0, 0}, kVehicleClasses, kDarknessLevels, 3};", src)
+      self.assertIn("{0, 1, 1, 0, 0}, kVehicleClasses, kDarknessLevels, 3", src)
       # A class's passable list narrows what the behaviors allow: swim only on water.
       raw = self.s.load("world.json")
       raw["vehicle_classes"][1]["passable"] = ["water"]
@@ -431,6 +431,46 @@ class MapCompilerTests(unittest.TestCase):
          self.s.save("world.json", bad)
          with self.subTest(fragment=fragment):
             self.fails(fragment)
+
+   def test_map_kinds_and_fade_rules(self) -> None:
+      """!D-36 §3.2 F2: a map names one of the world's kinds; the fade rules name kinds (or any) and colours, in
+      order; both are emitted only when set; unknown kinds and colours fail."""
+      w = self.s.compile()   # the fixture: the plaza a square, the garden grounds, one rule between them
+      kinds = {mp["name"]: mp["kind"] for mp in w["maps"]}
+      self.assertEqual((kinds["plaza"], kinds["garden"], kinds["field"]), (1, 2, 0))
+      self.assertEqual([(r["from"], r["to"], r["white_out"], r["white_in"]) for r in w["fade_rules"]],
+                       [(2, 1, True, True)])
+      raw = self.s.load("world.json")
+      del raw["fade_rules"]
+      self.s.save("world.json", raw)
+      self.assertNotIn("kFadeRules", mc.emit("world.json", self.s.compile()))
+      raw["map_kinds"] = ["square", "grounds", "outdoors", "cave"]
+      raw["fade_rules"] = [{"from": "cave", "to": "outdoors", "out": "white", "in": "white"},
+                           {"to": "cave", "in": "white"}]
+      self.s.save("world.json", raw)
+      mp = self.s.load("maps/field.json")
+      mp["kind"] = "cave"
+      self.s.save("maps/field.json", mp)
+      w = self.s.compile()
+      self.assertEqual({m["name"]: m["kind"] for m in w["maps"]}["field"], 4)   # now a cave
+      self.assertEqual([(r["from"], r["to"], r["white_out"], r["white_in"]) for r in w["fade_rules"]],
+                       [(4, 3, True, True), (mc.ANY_MAP_KIND, 4, False, True)])
+      src = mc.emit("world.json", w)
+      self.assertIn("{4, 3, true, true},   // cave -> outdoors", src)
+      self.assertIn("{255, 4, false, true},   // any -> cave", src)
+      self.assertIn("kFadeRules, 2};", src)
+      self.assertIn(", 4},   // field", src)   # the map's kind, last of its initializer
+      for rules, fragment in (([{"from": "sea"}], "'sea' is not one of"), ([{"out": "grey"}], "out must be one of"),
+                              ([{"to": "cave", "speed": 1}], "an object with"), ("cave", "a list of at most")):
+         raw["fade_rules"] = rules
+         self.s.save("world.json", raw)
+         with self.subTest(fragment=fragment):
+            self.fails(fragment)
+      raw["fade_rules"] = []
+      self.s.save("world.json", raw)
+      mp["kind"] = "sea"
+      self.s.save("maps/field.json", mp)
+      self.fails("kind 'sea' is not one of the world's map_kinds")
 
    def test_can_run(self) -> None:
       """!A map's can_run: false sets kMapNoRun; it defaults to true; other values fail."""

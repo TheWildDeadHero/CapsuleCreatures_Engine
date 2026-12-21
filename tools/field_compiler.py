@@ -15,12 +15,23 @@ A project names a `capsule.field/1` file as `"field"` in its `capsule.project/1`
     `{"when": CONDITION, "do": [ITEM, ...]}`, or, last, `{"else": [ITEM, ...]}`. A condition is one of CONDITIONS,
     or `"hook_if:NAME"` (a game function `bool capsule::overworld::hooks::NAME()`), either one negated by a leading
     `!`;
+- `fade` (optional, D-36 §3.2 F2): the screen fade's style (capsule/overworld/fade.h): `{"style": "linear",
+  "frames": N}` or `{"style": "stepped", "delta": N, "alternate": B, "hold": N, "from_shown": B, "first_at_once":
+  B}`. A profile with one also makes the script fade op the runner's (capsule::script::world::fade() and fading()
+  are defined here, so the game defines neither);
+- `warp` (optional, D-36 §3.2 F2): the warp's phases, every key optional (WARP_KEYS; without one the runner's own
+  warp): `door_enter` ("toward" | "walk_up"), `leave` (hooks run as the leaving fade starts), `covered_until`
+  (`hook_if:` conditions the covered screen waits for, besides the fade), `load_frames` (frames covered before the
+  load), `on_load_frame` ({"N": hook}), `arrive_with` ("engine" | a hook: the game loads the destination),
+  `arrive` (hooks once it shows), `fade_in` ({"when": `hook_if:`, "step": N}: a slow fade-in), `exit_door`
+  ("door_data" | "walk_down"), `exit_hook` (a `hook_if:` the warp waits for at its end: the game's own exit);
 - `editor` (optional): notes for the studio.
 
 The output defines capsule::overworld::run_frame() as straight-line C++ (no table is walked at run time); each stage
 and hook marks its name in the field's stage trace (capsule/overworld/trace.h) unless the stage marks its own
-outcome. --hooks writes the hooks' declarations, which the game's definitions include; --weak makes the definition
-weak (the engine's default, replaced by a game's own profile at link).
+outcome. It also defines the profile's fade style and warp functions (capsule/overworld/stages.h namespace profile,
+capsule/overworld/fade.h profile_style()). --hooks writes the hooks' declarations, which the game's definitions
+include; --weak makes the definitions weak (the engine's default, replaced by a game's own profile at link).
 """
 from __future__ import annotations
 
@@ -40,7 +51,23 @@ EXIT_OK = 0
 ## Exit status: the file is not a valid profile.
 EXIT_ERROR = 1
 ## The keys of the file.
-FILE_KEYS = frozenset({"schema", "frame", "editor"})
+FILE_KEYS = frozenset({"schema", "frame", "fade", "warp", "editor"})
+## The fade styles (capsule::overworld::fade::Kind).
+FADE_STYLES = ("linear", "stepped")
+## A linear fade's keys; a stepped fade's.
+LINEAR_KEYS = frozenset({"style", "frames"})
+STEPPED_KEYS = frozenset({"style", "delta", "alternate", "hold", "from_shown", "first_at_once"})
+## A fade coefficient's largest value (the colour: capsule::gfx::palette::kFadeFull).
+FADE_FULL = 16
+## Largest frame count, hold and step (the generated fields are u8).
+U8_LIMIT = 255
+## The warp's keys.
+WARP_KEYS = frozenset({"door_enter", "leave", "covered_until", "load_frames", "on_load_frame", "arrive_with",
+                       "arrive", "fade_in", "exit_door", "exit_hook"})
+## The warp's choices: key -> (the default, the other).
+WARP_CHOICES = {"door_enter": ("toward", "walk_up"), "exit_door": ("door_data", "walk_down")}
+## arrive_with's default (the runner loads the destination).
+ARRIVE_ENGINE = "engine"
 ## A hook's prefix.
 HOOK_PREFIX = "hook:"
 ## A game condition's prefix.
@@ -86,6 +113,7 @@ STAGES: dict[str, Stage] = {
    "darkness": Stage(),
    "banner": Stage(),
    "timer_draw": Stage(),
+   "fade": Stage(),
 }
 ## The engine's conditions (capsule/overworld/stages.h, namespace stage).
 CONDITIONS = frozenset({"transitioning", "previewing", "script_running", "field_locked"})
@@ -105,6 +133,12 @@ class Profile:
    hooks: dict[str, bool]
    ## Some stage takes the frame's input.
    uses_intent: bool = False
+   ## The frame has a "fade" stage.
+   steps_fade: bool = False
+   ## The fade style (None: the engine's linear default).
+   fade: dict[str, Any] | None = None
+   ## The warp, normalized (every key present).
+   warp: dict[str, Any] | None = None
 
 
 def _hook_name(text: str, prefix: str, where: str) -> str:
@@ -173,6 +207,7 @@ def _check_items(items: Any, profile: Profile, where: str, path: frozenset[str])
             if item == "release" and RELEASE_NEEDS not in path:
                raise FieldError(f"{here}: \"release\" runs only inside a branch when \"{RELEASE_NEEDS}\"")
             profile.uses_intent = profile.uses_intent or STAGES[item].takes_intent
+            profile.steps_fade = profile.steps_fade or item == "fade"
          else:
             raise FieldError(f"{here}: unknown stage {item!r}")
       elif isinstance(item, dict) and set(item) == {FIRST}:
@@ -222,7 +257,124 @@ def check_profile(data: Any, where: str) -> Profile:
       raise FieldError(f"{where}: no \"frame\"")
    profile = Profile(frame=data["frame"], hooks={})
    _check_items(data["frame"], profile, f"{where}: frame", frozenset())
+   if "fade" in data:
+      profile.fade = _check_fade(data["fade"], f"{where}: fade")
+   profile.warp = _check_warp(data.get("warp", {}), profile, f"{where}: warp")
    return profile
+
+
+def _number(value: Any, low: int, high: int, where: str) -> int:
+   """!A whole number in a range.
+   @param value  as read
+   @param low    smallest
+   @param high   largest
+   @param where  its place, for errors
+   @return it
+   @throws FieldError otherwise"""
+   if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+      raise FieldError(f"{where}: a whole number from {low} to {high}")
+   return value
+
+
+def _flag(value: Any, where: str) -> bool:
+   """!A true / false value.
+   @param value  as read
+   @param where  its place, for errors
+   @return it
+   @throws FieldError otherwise"""
+   if not isinstance(value, bool):
+      raise FieldError(f"{where}: true or false")
+   return value
+
+
+def _check_fade(raw: Any, where: str) -> dict[str, Any]:
+   """!Checks the fade style.
+   @param raw    as read
+   @param where  its place, for errors
+   @return {"style", "frames", "delta", "alternate", "hold", "from_shown", "first_at_once"}
+   @throws FieldError on a rule broken"""
+   if not isinstance(raw, dict) or raw.get("style") not in FADE_STYLES:
+      raise FieldError(f"{where}: an object whose style is one of {', '.join(FADE_STYLES)}")
+   allowed = LINEAR_KEYS if raw["style"] == FADE_STYLES[0] else STEPPED_KEYS
+   unknown = set(raw) - allowed
+   if unknown:
+      raise FieldError(f"{where}: unknown keys {sorted(unknown)} for a {raw['style']} fade")
+   out = {"style": raw["style"], "frames": 0, "delta": 0, "alternate": False, "hold": 0, "from_shown": False,
+          "first_at_once": False}
+   if raw["style"] == FADE_STYLES[0]:
+      out["frames"] = _number(raw.get("frames", 0), 0, U8_LIMIT, f"{where}.frames")
+      return out
+   if "delta" not in raw:
+      raise FieldError(f"{where}: a stepped fade needs \"delta\"")
+   out["delta"] = _number(raw["delta"], 1, FADE_FULL, f"{where}.delta")
+   out["hold"] = _number(raw.get("hold", 0), 0, U8_LIMIT, f"{where}.hold")
+   for key in ("alternate", "from_shown", "first_at_once"):
+      out[key] = _flag(raw.get(key, False), f"{where}.{key}")
+   return out
+
+
+def _warp_hook(text: Any, profile: Profile, condition: bool, where: str) -> str:
+   """!A hook the warp names.
+   @param text       as read: "hook:NAME", or "hook_if:NAME" for a condition
+   @param profile    the profile under check
+   @param condition  a condition is wanted
+   @param where      its place, for errors
+   @return the hook's name
+   @throws FieldError otherwise"""
+   prefix = HOOK_IF_PREFIX if condition else HOOK_PREFIX
+   if not isinstance(text, str) or not text.startswith(prefix):
+      raise FieldError(f"{where}: \"{prefix}NAME\"")
+   name = _hook_name(text, prefix, where)
+   _note_hook(profile, name, condition, where)
+   return name
+
+
+def _check_warp(raw: Any, profile: Profile, where: str) -> dict[str, Any]:
+   """!Checks the warp's phases.
+   @param raw      as read ({} without one)
+   @param profile  the profile under check (its hooks)
+   @param where    its place, for errors
+   @return every key of WARP_KEYS, normalized (hooks by name)
+   @throws FieldError on a rule broken"""
+   if not isinstance(raw, dict):
+      raise FieldError(f"{where}: an object")
+   unknown = set(raw) - WARP_KEYS
+   if unknown:
+      raise FieldError(f"{where}: unknown keys {sorted(unknown)}")
+   out: dict[str, Any] = {}
+   for key, (default, other) in WARP_CHOICES.items():
+      value = raw.get(key, default)
+      if value not in (default, other):
+         raise FieldError(f"{where}.{key}: \"{default}\" or \"{other}\"")
+      out[key] = value
+   for key, condition in (("leave", False), ("covered_until", True), ("arrive", False)):
+      items = raw.get(key, [])
+      if not isinstance(items, list):
+         raise FieldError(f"{where}.{key}: a list")
+      out[key] = [_warp_hook(h, profile, condition, f"{where}.{key}[{i}]") for i, h in enumerate(items)]
+   out["load_frames"] = _number(raw.get("load_frames", 0), 0, U8_LIMIT, f"{where}.load_frames")
+   frames = raw.get("on_load_frame", {})
+   if not isinstance(frames, dict):
+      raise FieldError(f"{where}.on_load_frame: an object of frame numbers")
+   out["on_load_frame"] = {}
+   for key, hook in frames.items():
+      here = f"{where}.on_load_frame[{key}]"
+      if not key.isdigit() or not 1 <= int(key) <= out["load_frames"]:
+         raise FieldError(f"{here}: a covered frame, 1 to load_frames ({out['load_frames']})")
+      out["on_load_frame"][int(key)] = _warp_hook(hook, profile, False, here)
+   arrive_with = raw.get("arrive_with", ARRIVE_ENGINE)
+   out["arrive_with"] = None if arrive_with == ARRIVE_ENGINE else \
+      _warp_hook(arrive_with, profile, False, f"{where}.arrive_with")
+   fade_in = raw.get("fade_in")
+   out["fade_in"] = None
+   if fade_in is not None:
+      if not isinstance(fade_in, dict) or set(fade_in) != {"when", "step"}:
+         raise FieldError(f"{where}.fade_in: {{\"when\": \"hook_if:NAME\", \"step\": N}}")
+      out["fade_in"] = (_warp_hook(fade_in["when"], profile, True, f"{where}.fade_in.when"),
+                        _number(fade_in["step"], 1, FADE_FULL, f"{where}.fade_in.step"))
+   exit_hook = raw.get("exit_hook")
+   out["exit_hook"] = None if exit_hook is None else _warp_hook(exit_hook, profile, True, f"{where}.exit_hook")
+   return out
 
 
 def load(path: Path) -> Profile:
@@ -294,9 +446,12 @@ def emit_cpp(source: str, profile: Profile, weak: bool, hooks_header: str | None
       "/// @file",
       f"/// Generated by tools/field_compiler.py from {source} (capsule.field/1): the overworld runner's frame.",
       "/// Do not edit.",
+      "#include \"capsule/overworld/fade.h\"",
       "#include \"capsule/overworld/stages.h\"",
       "#include \"capsule/overworld/trace.h\"",
    ]
+   if profile.fade is not None:
+      lines.append("#include \"capsule/script/port.h\"")
    if hooks_header is not None:
       lines.append(f"#include \"{hooks_header}\"")
    lines += ["", "namespace capsule::overworld", "{", ""]
@@ -307,8 +462,98 @@ def emit_cpp(source: str, profile: Profile, weak: bool, hooks_header: str | None
       lines.append(f"{INDENT}(void)intent;   // no stage of this profile takes the input")
    _emit_items(profile.frame, 1, lines)
    lines.append(f"{INDENT}CAPSULE_FIELD_END_FRAME();")
-   lines += ["}", "", "}   // namespace capsule::overworld", ""]
+   lines += ["}", ""]
+   _emit_fade(profile, attribute, lines)
+   _emit_warp(profile, attribute, lines)
+   lines += ["}   // namespace capsule::overworld", ""]
+   if profile.fade is not None:
+      _emit_script_fade(lines)
    return "\n".join(lines)
+
+
+def _cpp_bool(value: bool) -> str:
+   """!A C++ boolean literal.
+   @param value  the value
+   @return "true" or "false"
+   """
+   return "true" if value else "false"
+
+
+def _emit_fade(profile: Profile, attribute: str, out: list[str]) -> None:
+   """!The fade style (fade::profile_style()).
+   @param profile    the checked profile
+   @param attribute  the definitions' attribute ("[[gnu::weak]] " or "")
+   @param out        the lines written so far
+   @return None"""
+   f = profile.fade or {"style": FADE_STYLES[0], "frames": 0, "delta": 0, "alternate": False, "hold": 0,
+                        "from_shown": False, "first_at_once": False}
+   kind = "Linear" if f["style"] == FADE_STYLES[0] else "Stepped"
+   out += [f"{attribute}const fade::Style& fade::profile_style()", "{",
+           f"{INDENT}static constexpr Style kStyle{{Kind::{kind}, {f['frames']}, {f['delta']}, "
+           f"{_cpp_bool(f['alternate'])}, {f['hold']}, {_cpp_bool(f['from_shown'])}, "
+           f"{_cpp_bool(f['first_at_once'])}}};",
+           f"{INDENT}return kStyle;", "}", ""]
+
+
+def _emit_calls(names: Sequence[str]) -> list[str]:
+   """!Calls of stage hooks, each marked in the trace.
+   @param names  the hooks
+   @return the lines (indented once)"""
+   lines: list[str] = []
+   for name in names:
+      lines += [f"{INDENT}CAPSULE_FIELD_MARK(\"{name}\");", f"{INDENT}hooks::{name}();"]
+   return lines
+
+
+def _emit_warp(profile: Profile, attribute: str, out: list[str]) -> None:
+   """!The warp's choices and hook bridges (namespace profile).
+   @param profile    the checked profile
+   @param attribute  the definitions' attribute
+   @param out        the lines written so far
+   @return None"""
+   w = profile.warp
+   assert w is not None
+   slow = w["fade_in"]
+   out += [f"{attribute}const profile::Warp& profile::warp()", "{",
+           f"{INDENT}static constexpr Warp kWarp{{{_cpp_bool(w['door_enter'] != WARP_CHOICES['door_enter'][0])}, "
+           f"{_cpp_bool(w['exit_door'] != WARP_CHOICES['exit_door'][0])}, {_cpp_bool(w['arrive_with'] is not None)}, "
+           f"{_cpp_bool(profile.steps_fade)}, {w['load_frames']}, {slow[1] if slow else 0}}};",
+           f"{INDENT}return kWarp;", "}", ""]
+   out += [f"{attribute}void profile::warp_leave()", "{"] + _emit_calls(w["leave"]) + ["}", ""]
+   ready = " && ".join(f"hooks::{n}()" for n in w["covered_until"]) or "true"
+   out += [f"{attribute}bool profile::warp_covered_ready()", "{", f"{INDENT}return {ready};", "}", ""]
+   out += [f"{attribute}void profile::warp_load_frame(uint8_t frame)", "{"]
+   if not w["on_load_frame"]:
+      out.append(f"{INDENT}(void)frame;")
+   for n, name in sorted(w["on_load_frame"].items()):
+      inner = INDENT + INDENT   # inside the if
+      out += [f"{INDENT}if (frame == {n})", f"{INDENT}{{", f"{inner}CAPSULE_FIELD_MARK(\"{name}\");",
+              f"{inner}hooks::{name}();", f"{INDENT}}}"]
+   out += ["}", ""]
+   out += [f"{attribute}void profile::warp_arrive_game()", "{"] + \
+      _emit_calls([w["arrive_with"]] if w["arrive_with"] else []) + ["}", ""]
+   out += [f"{attribute}void profile::warp_arrived()", "{"] + _emit_calls(w["arrive"]) + ["}", ""]
+   slow_test = f"hooks::{slow[0]}()" if slow else "false"
+   out += [f"{attribute}bool profile::warp_slow_fade_in()", "{", f"{INDENT}return {slow_test};", "}", ""]
+   exit_test = f"hooks::{w['exit_hook']}()" if w["exit_hook"] else "false"
+   out += [f"{attribute}bool profile::warp_exit_running()", "{", f"{INDENT}return {exit_test};", "}", ""]
+
+
+def _emit_script_fade(out: list[str]) -> None:
+   """!The script fade op through the runner's fade (a profile with a fade style).
+   @param out  the lines written so far
+   @return None"""
+   out += ["/// The script fade op (fadescreen, fadescreenspeed): the runner's fade in the profile's style.",
+           "void capsule::script::world::fade(FadeOp kind, uint8_t speed, uint8_t flags)", "{",
+           f"{INDENT}(void)flags;",
+           f"{INDENT}const bool out = kind == FadeOp::ToBlack || kind == FadeOp::ToWhite;",
+           f"{INDENT}const bool white = kind == FadeOp::ToWhite || kind == FadeOp::FromWhite;",
+           f"{INDENT}capsule::overworld::fade::begin(out, white ? capsule::overworld::fade::kWhite : "
+           "capsule::overworld::fade::kBlack, speed);",
+           "}", "",
+           "/// The script's wait for the fade.",
+           "bool capsule::script::world::fading()", "{",
+           f"{INDENT}return capsule::overworld::fade::active();", "}", ""]
 
 
 def emit_hooks(source: str, profile: Profile) -> str:

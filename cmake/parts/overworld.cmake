@@ -12,4 +12,5 @@ add_custom_command(
 ## The runner and its default frame (the engine library and every test program that compiles the runner itself).
 set(CAPSULE_OVERWORLD_SOURCES
    ${CAPSULE_ROOT}/src/overworld/overworld.cpp
+   ${CAPSULE_ROOT}/src/overworld/fade.cpp
    ${CAPSULE_GENERATED_DIR}/field_frame_default.cpp)

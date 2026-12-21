@@ -105,7 +105,7 @@
     "test_sequence/seq_title_song_end.inc": "600eb52706bd4b3d275c64849c40dbf64228b913bfad2ed1f97bdf0e2a3f9ae4",
     "test_sequence/seq_title_timeout.inc": "795a418ba782a368b6d89d6dad3bd31581382da7c5e09b1e76cdb2e12221aa72",
     "test_text/font.cpp": "6f3ae43cce8023ce144ee11df20229f07503ce530c168d211ce4e719e2c1dfe0",
-    "test_world.cpp": "06ebc7578a5b9b505616c373c523b8ee6296cf5ce74ef8399cd1781344aa37ac",
+    "test_world.cpp": "bcc71f2a5f56155411e90d67c9c2d24f2d832bb0b4c6c6ad3e7f3761777615ac",
     "test_world_ids.h": "6ba4c744b1b51f40b40f018ce79afac5c6c57e053e9cf58d86f605c4204fbe70",
     "transfer/test_transfer.cpp": "73b85442d24bd69504b32f84edcbc85a44aec30cc9c876499f3527c1b4638f64",
     "transfer/transfer_cases.h": "dfc4753583a8bc2592a3c61ea27c29f6196af979ddf03c7dd6ea1728a31460ad",
