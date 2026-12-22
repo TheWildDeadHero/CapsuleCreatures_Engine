@@ -548,8 +548,14 @@ order, the engine's default profile (`src/overworld/field_default.json`).
     `{"N": "hook:NAME"}` for covered frame N;
   - `arrive_with`: `"engine"` or a hook that loads the destination itself; `arrive`: hooks once it shows;
   - `fade_in`: `{"when": "hook_if:NAME", "step": N}`, a slow fade-in of N a frame; `exit_hook`: a `hook_if:` the
-    warp waits for instead of its fade-in (the game's own exit: a spin, a fall).
+    warp waits for instead of its fade-in (the game's own exit: a spin, a fall); `field_runs`: true runs the field
+    (idle) in every phase of the warp, not only at its doors (D-36 §3.2 F2c: a handheld's field tasks under the fade).
   - The warp's phases mark themselves in the stage trace (`warp_out`, `warp_covered`, `warp_preview`, `warp_in`,
     `warp_door_open`, `warp_door_enter`, `warp_door_close`, `warp_exit_walk`, `warp_exit_close`).
 - **A game whose frame is its own** can still run the profile's warp: `overworld::warp()` or
-  `overworld::warp_through_door()` to start one, `overworld::step_warp()` once a frame.
+  `overworld::warp_through_door()` to start one, `overworld::step_warp()` once a frame. D-36 §3.2 F2c:
+  `warp_through_door()` walks in even where no door is bound to the cell; `overworld::warp_arrive()` starts one
+  with the screen already covered (it loads at once and fades in from black); the game's own load
+  (`arrive_with`) names how the walker leaves the landing cell with `overworld::set_arrival_exit()` (a door or one
+  step forward); `overworld::warp_loading()` says when the covered frames count.
+- **The fade rules** only ever turn a warp's fade white (D-36 §3.2 F2c): a white transition stays white.

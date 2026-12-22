@@ -435,11 +435,11 @@ class MapCompilerTests(unittest.TestCase):
    def test_map_kinds_and_fade_rules(self) -> None:
       """!D-36 §3.2 F2: a map names one of the world's kinds; the fade rules name kinds (or any) and colours, in
       order; both are emitted only when set; unknown kinds and colours fail."""
-      w = self.s.compile()   # the fixture: the plaza a square, the garden grounds, one rule between them
+      w = self.s.compile()   # the fixture: the plaza a square, the garden grounds, a white rule and a black one
       kinds = {mp["name"]: mp["kind"] for mp in w["maps"]}
       self.assertEqual((kinds["plaza"], kinds["garden"], kinds["field"]), (1, 2, 0))
       self.assertEqual([(r["from"], r["to"], r["white_out"], r["white_in"]) for r in w["fade_rules"]],
-                       [(2, 1, True, True)])
+                       [(2, 1, True, True), (1, 2, False, False)])
       raw = self.s.load("world.json")
       del raw["fade_rules"]
       self.s.save("world.json", raw)

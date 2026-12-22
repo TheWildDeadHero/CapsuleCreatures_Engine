@@ -1436,6 +1436,10 @@ MAP_KINDS = ("The test world names two map kinds (the plaza a square, the garden
              "them: the plaza's and the garden's Map initializers end with their kind, and the World with kFadeRules")
 RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
                          for name, why in {"test_world.cpp": MAP_KINDS}.items()})
+## Why the test world changed in D-36 §3.2 F2c (a black fade rule, for a white warp that stays white).
+BLACK_RULE = "The test world's second fade rule, square to grounds, black both ways: kFadeRules has two entries"
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {"test_world.cpp": BLACK_RULE}.items()})
 
 def sequence_symbol(name: str) -> str:
    """Symbol CMakeLists.txt gives a test sequence: kSeq + the CamelCased file name.

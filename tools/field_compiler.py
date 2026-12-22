@@ -64,7 +64,7 @@ FADE_FULL = 16
 U8_LIMIT = 255
 ## The warp's keys.
 WARP_KEYS = frozenset({"door_enter", "leave", "covered_until", "load_frames", "on_load_frame", "arrive_with",
-                       "arrive", "fade_in", "exit_door", "exit_hook"})
+                       "arrive", "fade_in", "exit_door", "exit_hook", "field_runs"})
 ## The warp's choices: key -> (the default, the other).
 WARP_CHOICES = {"door_enter": ("toward", "walk_up"), "exit_door": ("door_data", "walk_down")}
 ## arrive_with's default (the runner loads the destination).
@@ -375,6 +375,7 @@ def _check_warp(raw: Any, profile: Profile, where: str) -> dict[str, Any]:
                         _number(fade_in["step"], 1, FADE_FULL, f"{where}.fade_in.step"))
    exit_hook = raw.get("exit_hook")
    out["exit_hook"] = None if exit_hook is None else _warp_hook(exit_hook, profile, True, f"{where}.exit_hook")
+   out["field_runs"] = _flag(raw.get("field_runs", False), f"{where}.field_runs")   # F2c: the field runs idle
    return out
 
 
@@ -518,7 +519,8 @@ def _emit_warp(profile: Profile, attribute: str, out: list[str]) -> None:
    out += [f"{attribute}const profile::Warp& profile::warp()", "{",
            f"{INDENT}static constexpr Warp kWarp{{{_cpp_bool(w['door_enter'] != WARP_CHOICES['door_enter'][0])}, "
            f"{_cpp_bool(w['exit_door'] != WARP_CHOICES['exit_door'][0])}, {_cpp_bool(w['arrive_with'] is not None)}, "
-           f"{_cpp_bool(profile.steps_fade)}, {w['load_frames']}, {slow[1] if slow else 0}}};",
+           f"{_cpp_bool(profile.steps_fade)}, {_cpp_bool(w['field_runs'])}, {w['load_frames']}, "
+           f"{slow[1] if slow else 0}}};",
            f"{INDENT}return kWarp;", "}", ""]
    out += [f"{attribute}void profile::warp_leave()", "{"] + _emit_calls(w["leave"]) + ["}", ""]
    ready = " && ".join(f"hooks::{n}()" for n in w["covered_until"]) or "true"
