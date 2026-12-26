@@ -5,6 +5,14 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Bestiary** (`capsule/bestiary/bestiary.h`, `capsule.bestiary/1`, [Bestiary](docs/DATA_FORMATS.md#bestiary-d-45)):
+  a game's entries with the parameters its manifest declares (numbers, texts, choices, flags, species, areas and
+  lists; constant or kept per game in the save image's new Bestiary section), any number of dexes with their own
+  numbering, and the habitat: the areas where each entry's species appears in the world's encounter tables, with
+  their methods and conditions, then per-entry overrides. Compiler `tools/bestiary_compiler.py` (run by
+  `capsule_game()` for a project's `"bestiary"`; the bestiary gives the dex its count); the Dex statement reads it
+  (`dex param`, `dex area`, `dex number`); sandbox `apps/sandbox_bestiary`; the map sample carries the Starter's
+  bestiary.
 - **Connectors** (`tools/connectors.py`, [Connectors](docs/CONNECTORS.md)): plugins (API 3) add typed data blocks
   to the project, world, maps, cells, layers, battle entries and assets, check them with hooks and write code or
   data the game links. `capsule_game()` runs them before the other compilers; the map, battle and asset compilers

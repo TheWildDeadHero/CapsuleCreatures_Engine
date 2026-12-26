@@ -844,7 +844,8 @@ int32_t poll();
 
 /// C21: the species records (the Dex statement). G3: the defaults (src/script/script_dex.cpp) answer from the
 /// engine's records (capsule/dex/dex.h: every entry for both counts, the id as the entry); "regional", "complete"
-/// and the national mode are the game's own rules (0 and nothing by default).
+/// and the national mode are the game's own rules (0 and nothing by default). D-45: param(), in_area() and number()
+/// answer from the project's bestiary (capsule/bestiary/bestiary.h; 0 without one).
 namespace capsule::script::dex
 {
 
@@ -871,6 +872,25 @@ int32_t national();
 
 /// Turns national mode on.
 void enable_national();
+
+/// D-45: a bestiary entry's parameter (`dex param`; default: capsule::bestiary::number(), a number, choice, flags,
+/// species or area parameter, ROM or save).
+/// @param entry  the bestiary entry (1 to its entries)
+/// @param id     the parameter (bestiary_ids.h BESTIARY_PARAM_...)
+/// @return its value, or 0 (no such entry or parameter)
+int32_t param(int32_t entry, int32_t id);
+
+/// D-45: whether a bestiary entry's habitat lists an area (`dex area`; default: capsule::bestiary::in_area()).
+/// @param entry  the bestiary entry
+/// @param area   the area (bestiary_ids.h BESTIARY_AREA_...)
+/// @return 1 or 0
+int32_t in_area(int32_t entry, int32_t area);
+
+/// D-45: a bestiary entry's number in a dex (`dex number`; default: capsule::bestiary::number_in()).
+/// @param dex    the dex (bestiary_ids.h BESTIARY_DEX_...)
+/// @param entry  the bestiary entry
+/// @return its number, or 0 (not in that dex)
+int32_t number(int32_t dex, int32_t entry);
 
 } // namespace capsule::script::dex
 

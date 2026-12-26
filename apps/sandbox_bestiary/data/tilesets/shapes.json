@@ -1,0 +1,59 @@
+{
+ "schema": "capsule.tileset/2",
+ "id": "shapes",
+ "editor": {
+  "notes": "The bestiary sandbox's tiles (simple shapes: flat colours)."
+ },
+ "sheets": [
+  {
+   "name": "t",
+   "palette": [
+    "#208020",
+    "#2040c0",
+    "#604020"
+   ],
+   "size": [
+    16,
+    8
+   ],
+   "shapes": [
+    {
+     "shape": "rect",
+     "x": 0,
+     "y": 0,
+     "w": 8,
+     "h": 8,
+     "color": 1
+    },
+    {
+     "shape": "rect",
+     "x": 8,
+     "y": 0,
+     "w": 8,
+     "h": 8,
+     "color": 2
+    }
+   ]
+  }
+ ],
+ "metatiles": [
+  {
+   "name": "grass",
+   "tiles": [
+    "t:0",
+    "t:0",
+    "t:0",
+    "t:0"
+   ]
+  },
+  {
+   "name": "water",
+   "tiles": [
+    "t:1",
+    "t:1",
+    "t:1",
+    "t:1"
+   ]
+  }
+ ]
+}

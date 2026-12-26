@@ -799,11 +799,15 @@ class DexStatements(unittest.TestCase):
       self.assertEqual(self.code("dex complete regional -> var(v);")[1:3], bytes([kind("complete"), 1]))
       self.assertEqual(self.code("dex national -> var(v);")[1], kind("national"))
       self.assertEqual(self.code("dex enable national;"), bytes([op["Dex"], kind("enable national"), 0]) + end)
+      # D-45: the bestiary kinds: two operands after the result
+      for word in ("param", "area", "number"):
+         self.assertEqual(self.code(f"dex {word} 3 9 -> var(v);"),
+                          bytes([op["Dex"], kind(word), 0]) + var + bytes([c["kOpConst8"], 3, c["kOpConst8"], 9]) + end)
 
    def test_refusals(self) -> None:
       """No result, a result for enable, an unknown kind, regional on one species."""
       for body in ("dex seen;", "dex enable national -> var(v);", "dex hatched -> var(v);",
-                   "dex seen species 1 regional -> var(v);"):
+                   "dex seen species 1 regional -> var(v);", "dex param 3 -> var(v);", "dex area 1 2;"):
          self.assertTrue(errors(compile_text(f"var v : u16;\nscript s {{ {body} }}")), body)
 
 

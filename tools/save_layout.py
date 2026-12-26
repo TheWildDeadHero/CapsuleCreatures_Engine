@@ -25,6 +25,9 @@ Sections (most bytes; each section carries its own shape, so a save survives man
     value); absent unless the scripts manifest has stats without a variable (--scripts);
   - Dex (G3): 2 (entry count), then the seen set and the caught set (one bit per entry, rounded up to bytes each);
     absent unless the project declares a dex (--dex N: project.json "dex": {"entries": N}).
+  - Bestiary (D-45): 3 (entry count, save parameter count), 5 per save parameter (its key, its width byte), then
+    each save parameter's value per entry (tools/bestiary_compiler.py save_section_bytes(), save_payload());
+    absent unless the project's bestiary declares save parameters (--bestiary bestiary.json).
 The image adds a 32-byte header and 12 bytes per section in its table (G2: format version 3, up to 12 sections;
 version 2 images, up to 8, still read).
 
@@ -41,8 +44,8 @@ Script save shapes (C7): with --scripts, a game that keeps a save history must h
 sub-bank's shape (tools/save_shape.py unrecorded()); the build fails otherwise.
 
 Usage:
-  save_layout.py battle.json [--scripts scripts.json] [--world world.json] [--dex N] [--platform P] [--single-copy]
-                 [--out report.txt]
+  save_layout.py battle.json [--scripts scripts.json] [--world world.json] [--dex N] [--bestiary bestiary.json]
+                 [--platform P] [--single-copy] [--out report.txt]
 prints (and writes) the report; exit status 1 when the image is over the medium, the medium keeps fewer than two
 copies without --single-copy, a script save shape is not recorded in the game's save history, or a manifest is
 invalid.
@@ -57,6 +60,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import battle_compiler as bc  # noqa: E402
+import bestiary_compiler  # noqa: E402
 import build_settings  # noqa: E402
 import save_shape  # noqa: E402
 
@@ -92,10 +96,10 @@ SUB_BANK_HEAD_BYTES = 7
 ## Bits per byte of the storage's used bits (capsule::storage::kUsedBitsPerByte).
 USED_BITS_PER_BYTE = 8
 ## Section names in id order (capsule::save::Section).
-SECTIONS = ("bag", "party", "boxes", "script", "nursery", "game", "clock", "plots", "stats", "dex")
+SECTIONS = ("bag", "party", "boxes", "script", "nursery", "game", "clock", "plots", "stats", "dex", "bestiary")
 ## Each section's version (src/save/save.cpp k*Version).
 SECTION_VERSIONS = {"bag": 2, "party": 1, "boxes": 1, "script": 1, "nursery": 1, "game": 1, "clock": 2, "plots": 1,
-                    "stats": 1, "dex": 1}
+                    "stats": 1, "dex": 1, "bestiary": 1}
 ## M6a K1: the Clock section's bytes (capsule::save::kClockBytes).
 CLOCK_BYTES = 18
 ## M6a K2: the Plots section's head (capsule::save::kPlotsHeadBytes: the record count).
@@ -190,7 +194,7 @@ def script_bytes(banks: Sequence[Mapping[str, Any]]) -> int:
 
 def sections_of(compiled: Mapping[str, Any], banks: Sequence[Mapping[str, Any]] = (),
                 game_bytes: int = 0, clock: bool = False, plots: int = 0, stats: int = 0,
-                dex: int = 0) -> dict[str, int]:
+                dex: int = 0, bestiary: int = 0) -> dict[str, int]:
    """!The most bytes of each section of a compiled battle and its scripts.
    @param compiled    bc.compile_battle() result
    @param banks       script_banks() result
@@ -199,9 +203,10 @@ def sections_of(compiled: Mapping[str, Any], banks: Sequence[Mapping[str, Any]] 
    @param plots       M6a K2: the world's plot places the engine keeps records for (0: none)
    @param stats       G2: the statistics the engine holds (held_stats(); 0: none)
    @param dex         G3: the project's dex entries (0: none)
+   @param bestiary    D-45: the bestiary's save section bytes (bestiary_compiler.save_section_bytes(); 0: none)
    @return {section: bytes} in id order (0: no such section; "game" only with a game block, "clock" only with a
            clock, "plots" only with engine plot records, "stats" only with held statistics, "dex" only with a
-           dex)
+           dex, "bestiary" only with save parameters)
    """
    inv = compiled["inventory"]
    lay = compiled["layout"]
@@ -220,6 +225,8 @@ def sections_of(compiled: Mapping[str, Any], banks: Sequence[Mapping[str, Any]] 
       out["stats"] = STATS_HEAD_BYTES + stats * STAT_ENTRY_BYTES
    if dex:
       out["dex"] = DEX_HEAD_BYTES + DEX_SETS * dex_set_bytes(dex)
+   if bestiary:
+      out["bestiary"] = bestiary
    return out
 
 
@@ -310,7 +317,8 @@ def medium(platform: str) -> tuple[str, int, int]:
 
 
 def layout(battle: str | Path, scripts: str | Path | None = None, platform: str | None = None,
-           single_copy: bool = False, world: str | Path | None = None, dex: int = 0) -> dict[str, Any]:
+           single_copy: bool = False, world: str | Path | None = None, dex: int = 0,
+           bestiary: str | Path | None = None) -> dict[str, Any]:
    """!The save image of a game for one save platform.
    @param battle       the battle manifest
    @param scripts      the scripts manifest, or None
@@ -318,11 +326,12 @@ def layout(battle: str | Path, scripts: str | Path | None = None, platform: str 
    @param single_copy  the game opts in to one copy
    @param world        M6a K1: the world manifest (its clock; M6a K2: its plots), or None
    @param dex          G3: the project's dex entries (0: none)
+   @param bestiary     D-45: the project's bestiary manifest (its save parameters), or None
    @return {"sections": {name: bytes}, "image": bytes, "budget": the medium's bytes, "unit": its erase unit,
            "slot": a copy's slot, "copies": copies it holds, "platform": name, "single_copy", "unrecorded": the
            script sub-banks whose save shape the game's save history lacks (C7), "ok": the image fits, enough
            copies do and every shape is recorded}
-   @throws bc.ManifestError for an invalid manifest
+   @throws bc.ManifestError for an invalid manifest (bestiary_compiler.ManifestError for an invalid bestiary)
    """
    name = platform or build_settings.DEFAULT_PLATFORM
    engine, budget, unit = medium(name)
@@ -331,7 +340,9 @@ def layout(battle: str | Path, scripts: str | Path | None = None, platform: str 
    banks = save_shape.shapes(comp) if comp is not None else []
    unrecorded = save_shape.unrecorded(comp, comp.save_history) if comp is not None else []
    sections = sections_of(compiled, banks, clock=world_has_clock(world), plots=world_plot_places(world),
-                          stats=len(held_stats(comp)), dex=dex)
+                          stats=len(held_stats(comp)), dex=dex,
+                          bestiary=bestiary_compiler.save_section_bytes(bestiary_compiler.save_layout(bestiary))
+                          if bestiary is not None else 0)
    size = image_bytes(sections)
    copies = copies_of(size, budget, unit)
    needed = 1 if single_copy else REQUIRED_COPIES
@@ -661,7 +672,7 @@ def main(argv: Sequence[str]) -> int:
    if single:
       args.remove("--single-copy")
    opts: dict[str, str] = {}
-   for flag in ("--scripts", "--platform", "--out", "--world", "--dex"):
+   for flag in ("--scripts", "--platform", "--out", "--world", "--dex", "--bestiary"):
       if flag in args:
          i = args.index(flag)
          if i + 1 >= len(args):
@@ -674,8 +685,9 @@ def main(argv: Sequence[str]) -> int:
       return EXIT_USAGE
    try:
       result = layout(args[0], opts.get("--scripts"), opts.get("--platform"), single, opts.get("--world"),
-                      int(opts.get("--dex", "0")))
-   except (ValueError, bc.ManifestError, build_settings.SettingsError, OSError, json.JSONDecodeError) as e:
+                      int(opts.get("--dex", "0")), opts.get("--bestiary"))
+   except (ValueError, bc.ManifestError, bestiary_compiler.ManifestError, build_settings.SettingsError, OSError,
+           json.JSONDecodeError) as e:
       print(f"error: {e}", file=sys.stderr)
       return EXIT_FAILED
    text = report(result, Path(args[0]).name)

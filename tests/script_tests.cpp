@@ -434,6 +434,35 @@ void enable_national()
    g_national = true;
 }
 
+/// D-45: the stub's bestiary answers.
+constexpr int32_t kParamScale = 10;   ///< param() answers entry * 10 + id.
+constexpr int32_t kAreaEntry = 2;     ///< in_area() answers 1 for this entry ...
+constexpr int32_t kAreaArea = 1;      ///< ... in this area.
+
+/// @param entry  the entry
+/// @param id     the parameter
+/// @return entry * kParamScale + id
+int32_t param(int32_t entry, int32_t id)
+{
+   return entry * kParamScale + id;
+}
+
+/// @param entry  the entry
+/// @param area   the area
+/// @return 1 for kAreaEntry in kAreaArea
+int32_t in_area(int32_t entry, int32_t area)
+{
+   return entry == kAreaEntry && area == kAreaArea ? 1 : 0;
+}
+
+/// @param dex    the dex
+/// @param entry  the entry
+/// @return dex + entry
+int32_t number(int32_t dex, int32_t entry)
+{
+   return dex + entry;
+}
+
 } // namespace capsule::script::dex
 
 namespace capsule::script::world
@@ -2713,6 +2742,18 @@ void test_dex_queries()
    CHECK(script::dex::g_national && script::var(VAR_OUT) == 1);
 }
 
+/// D-45: `dex param`, `dex area` and `dex number` pass their two operands to the port and store its answer.
+void test_bestiary_queries()
+{
+   script::clear_all();
+   script::Context c{};
+   script::start(c, SCRIPT_BESTIARY_QUERIES);
+   CHECK(run(c) == 0);
+   CHECK(script::var(VAR_V16) == 3 * script::dex::kParamScale + 9);   // dex param 3 9
+   CHECK(script::var(VAR_ANSWER) == 1);                              // dex area 2 1
+   CHECK(script::var(VAR_NUM) == 3);                                 // dex number 1 2
+}
+
 /// C22: `battle prepare ... event` passes kPrepareEvent; `encounters roll` answers the port's roll; `encounters on`
 /// still turns step encounters on.
 void test_battle_events()
@@ -3056,6 +3097,7 @@ int main()
    test_respawn_vehicle();
    test_text_buffers();
    test_dex_queries();
+   test_bestiary_queries();
    test_battle_events();
    test_clock_ops();
    test_clock_events();

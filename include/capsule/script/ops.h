@@ -109,7 +109,7 @@
 /// | Clock | kind8 (ClockOp), [Hour..Days: var16], [Wait: var16, operand (hours)], [Events: u8 (1: a result), [var16]] | M6a K1: var = world::clock_value() / clock_wait(); world::clock_reset(); K4: [var =] world::clock_events() |
 /// | Plot | kind8 (PlotOp), [Pick.. but Visit: var16], operand (plot; At: the object), [Plant: operand (crop)] | M6a K2: world::plot_op(); var = its answer (Pick: the items picked, the script gives them; K3 At: the object's plot, kNoPlot without one) |
 /// | Boxes | kind8 (BoxesOp), var16 | C16: var = boxes::hatched() / free() / current() |
-/// | Dex | kind8 (DexOp), regional8 (1: the regional list), [not EnableNational: var16], [SeenSpecies / CaughtSpecies: operand (species)] | C21: dex::count() / species() / complete() / national() into var; EnableNational: dex::enable_national() |
+/// | Dex | kind8 (DexOp), regional8 (1: the regional list), [not EnableNational: var16], [SeenSpecies / CaughtSpecies: operand (species)], [Param / Area / Number: operand (Param, Area: the entry; Number: the dex), operand (Param: the parameter; Area: the area; Number: the entry)] | C21: dex::count() / species() / complete() / national() into var; EnableNational: dex::enable_national(); D-45: dex::param() / in_area() / number() into var |
 /// | Save | var16 | C25: port::save_open(), then port::save_poll() each frame while it waits; var = 1 saved, 0 not |
 /// | SetMetatiles | operand (behavior), operand (metatile), operand (solid) | C27: world::set_metatiles(): until the next map, without drawing |
 /// | FlickerMetatile | operand x, operand y, operand (first), operand (second), operand (times), operand (frames), operand (solid) | C27: world::flicker_metatile(); the script goes on at once |
@@ -233,7 +233,7 @@ enum class Op : uint8_t
    Clock,   ///< M6a K1: read the world clock (hour, weekday), the season and the economy clock's days; Wait; reset the world clock (K4: the time events' days).
    Plot,   ///< M6a K2: plant, water, pick or clear a plot; read its stage, crop, what picking would yield (K3: its crop's item; the plot of a map object; C23: its stages watered, its growth effect, a visit).
    Boxes,   ///< C16: ask the storage boxes for the records that are not eggs, the free slots or the current box.
-   Dex,   ///< C21: the dex's counts, a species' record, completion and national mode, through the game's dex port.
+   Dex,   ///< C21: the dex's counts, a species' record, completion and national mode, through the game's dex port; D-45: a bestiary entry's parameter, area or dex number.
    Save,   ///< C25: ask the game to save (its save dialog) and wait for the answer.
    SetMetatiles,   ///< C27: change every cell of the shown map with a behavior.
    FlickerMetatile,   ///< C27: flip a cell between two metatiles in the background, the view drawn each time.
@@ -665,6 +665,9 @@ enum class DexOp : uint8_t
    Complete,   ///< Whether the game's completion rule holds (`dex complete [regional] -> var(v);`).
    National,   ///< Whether national mode is on (`dex national -> var(v);`).
    EnableNational,   ///< Turns national mode on (`dex enable national;`).
+   Param,   ///< D-45: a bestiary entry's parameter (`dex param <entry> <param> -> var(v);`).
+   Area,   ///< D-45: whether a bestiary entry's habitat lists an area (`dex area <entry> <area> -> var(v);`).
+   Number,   ///< D-45: a bestiary entry's number in a dex (`dex number <dex> <entry> -> var(v);`).
    NUM_DEX_OPS   ///< Number of kinds.
 };
 

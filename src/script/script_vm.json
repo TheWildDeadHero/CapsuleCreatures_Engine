@@ -920,9 +920,9 @@
    "id": 108,
    "name": "Dex",
    "kind": "generic",
-   "doc": "C21: the dex's counts, a species' record, completion and national mode, through the game's dex port.",
-   "bytes": "kind8 (DexOp), regional8 (1: the regional list), [not EnableNational: var16], [SeenSpecies / CaughtSpecies: operand (species)]",
-   "does": "C21: dex::count() / species() / complete() / national() into var; EnableNational: dex::enable_national()"
+   "doc": "C21: the dex's counts, a species' record, completion and national mode, through the game's dex port; D-45: a bestiary entry's parameter, area or dex number.",
+   "bytes": "kind8 (DexOp), regional8 (1: the regional list), [not EnableNational: var16], [SeenSpecies / CaughtSpecies: operand (species)], [Param / Area / Number: operand (Param, Area: the entry; Number: the dex), operand (Param: the parameter; Area: the area; Number: the entry)]",
+   "does": "C21: dex::count() / species() / complete() / national() into var; EnableNational: dex::enable_national(); D-45: dex::param() / in_area() / number() into var"
   },
   {
    "id": 109,
@@ -2473,6 +2473,21 @@
      "name": "EnableNational",
      "doc": "Turns national mode on (`dex enable national;`).",
      "word": "enable national"
+    },
+    {
+     "name": "Param",
+     "doc": "D-45: a bestiary entry's parameter (`dex param <entry> <param> -> var(v);`).",
+     "word": "param"
+    },
+    {
+     "name": "Area",
+     "doc": "D-45: whether a bestiary entry's habitat lists an area (`dex area <entry> <area> -> var(v);`).",
+     "word": "area"
+    },
+    {
+     "name": "Number",
+     "doc": "D-45: a bestiary entry's number in a dex (`dex number <dex> <entry> -> var(v);`).",
+     "word": "number"
     }
    ],
    "count": {

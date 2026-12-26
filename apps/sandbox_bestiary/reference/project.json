@@ -1,0 +1,22 @@
+{
+  "schema": "capsule.project/1",
+  "name": "sandbox_bestiary",
+  "editor": {
+    "notes": "The bestiary's sandbox (D-45): the sandbox's bestiary browsed on the test kit's console: two dexes (national and valley, each its own numbering), an entry's parameters of every kind (category text, height, color choice, marks flags, rival species, home area, sizes list) and its save parameter (met: A / B, kept in the save image's Bestiary section: START saves, SELECT loads), and its habitat lit on a grid of the four areas (computed from the sandbox world's encounter tables, then the manifest's overrides). The dex's seen and caught sets come from the bestiary's eight entries (no \"dex\" count here). Laid out like a game: engine (linked), this reference manifest, data/ (world, tileset, maps, encounter tables, bestiary; shapes only), src/ (scene code; the browser's logic in browser.cpp, run by the headless smoke test)."
+  },
+  "rom": {
+    "title": "BESTIARY",
+    "code": "CSBY",
+    "maker": "00"
+  },
+  "sources": [
+    "src/sandbox_bestiary.cpp",
+    "src/browser.cpp"
+  ],
+  "libraries": [
+    "test_kit"
+  ],
+  "maps": "data/world.json",
+  "debug_names": true,
+  "bestiary": "data/bestiary.json"
+}

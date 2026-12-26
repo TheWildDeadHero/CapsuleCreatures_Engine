@@ -33,6 +33,7 @@ so a caller that compiles more for a game after `capsule_game()` (its audio tabl
 | `sequence_compiler.py` | `seq.op` |
 | `audio_compiler.py` | `audio.kind` (manifest sections), `audio.voice` (voice kinds), `audio.command` (song commands) |
 | `battle_compiler.py` | `battle.feature` (types, moves, species, items, formats, parties, ... and the sections present), `effect.op` (effect program instructions) |
+| `bestiary_compiler.py` | `bestiary.feature` (entries, dexes, areas, the parameters by storage and kind, the functions), `bestiary.bytes` (rom, ram, save) |
 | `script_bank.py`, `anim_bank.py` | their `capsule.vm-usage/1` records, merged as `vm.<vm>` (`vm.<vm>.<table>`) |
 
 The route steps and effect instructions are counted by the shared compilers themselves (`usage.note()`), so every

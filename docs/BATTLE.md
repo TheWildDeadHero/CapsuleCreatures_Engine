@@ -754,6 +754,10 @@ more entries drops the ones past this build's (`Notes::dropped_dex`), one with
 fewer leaves the rest clear. The Dex statement's port defaults
 (`src/script/script_dex.cpp`) count and read the sets; a regional list, a
 completion rule and the national mode are the game's own (it replaces them).
+A project with a **bestiary** (D-45, `"bestiary"`: [Bestiary](DATA_FORMATS.md#bestiary-d-45)) numbers the dex's
+entries with it: `"dex"` may then leave its count out, and a count that differs is an error. The bestiary adds
+the entries' parameters, any number of dexes (regional orders) and the habitat; its save parameters are the
+image's Bestiary section.
 
 **Item use out of battle** (`capsule/inventory/use.h`): a `FieldUse` scope
 opens a field context (`capsule/battle/field_context.h`: the party member's
@@ -782,7 +786,9 @@ use the bag given to `items::attach()` and the text box's choice menu.
 decision 1): one engine image whose sections are sized from the manifests:
 the bag (4 bytes per manifest slot, 2 per pocket), the party (a count, then
 party_size records), the storage boxes (0 bytes until G3) and the script
-banks (flags, variables, name slots). A 32-byte versioned header with the
+banks (flags, variables, name slots); later the nursery, the game's block, the
+clock, the plots, the statistics, the dex and (D-45) the bestiary's save
+parameters (capsule/save/save.h lists each section's bytes). A 32-byte versioned header with the
 record layout's hash and a shape hash (an image of another shape is
 refused), one FNV-1a checksum over the whole image, two copies when two fit
 (a write goes to the older one). `save::write()`, `save::read()` (nothing in

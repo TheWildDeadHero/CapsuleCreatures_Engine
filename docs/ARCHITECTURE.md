@@ -29,6 +29,7 @@ include/capsule/monster/ creature records: frozen role registry, game-defined bi
 include/capsule/battle/ battle engine (C-08): data tables, ruleset formula slots, pipelines, state, turn loop
 include/capsule/encounter/ encounters (C-03d, D-12): table bank layout, slot/method lookup, rolls
 include/capsule/script/ scripts (B-1, B-2): bank layout, VM, flags and variables, map triggers, port
+include/capsule/bestiary/ the bestiary (D-45): entries, declared parameters, dexes, the habitat (header only)
 src/asset/              asset lookup, empty default table
 src/battle/             battle modules (state, turn, move, damage, effects, conditions, progress, parties, ai, text,
                         pipeline, effect VM and its host), empty default data and formulas
@@ -59,6 +60,7 @@ apps/test_text/         test app: font glyph table, inks, newlines and layer wra
 apps/test_sequence/     test app: the sequence player's logic with a recording port and live state
 apps/sandbox_sequence/  module sandbox: the sequence player full-screen with shape-art assets
 apps/sandbox_map/       module sandbox: overworld traversal and map events on a shape-art world (HUD, collision view, noclip)
+apps/sandbox_bestiary/  module sandbox: the bestiary's dexes, an entry's parameters and its habitat on an area grid
 apps/test_battle/       test app: the battle engine's logic stepped one unit at a time, state and event log
 apps/starter_battle/    the battle module's sandbox: the Starter sample played, unowned and rival battles (1v1, 2v2)
 apps/test_audio/        test app: the audio tour over the test songs and clips (players, the GBA's cost per blank)
@@ -82,6 +84,7 @@ tools/bitmap.py         PNG reading/writing and 15-color palettes (pure Python; 
 tools/script_compiler.py compiles .cscript sources into the script bank and script_ids.h
 tools/map_compiler.py   compiles a world (tilesets, maps, terrain classes, encounters) into the map tables
 tools/encounter_compiler.py checks and builds a world's encounter tables (run by the map compiler)
+tools/bestiary_compiler.py compiles a bestiary (parameters, dexes, the habitat from the world's encounter tables)
 tools/ruleset_compiler.py checks ruleset formulas and pipelines (integer expressions, overflow analysis) and emits them as C++
 tools/battle_compiler.py compiles battle data (battle.json content + structure.json structure) with its ruleset
 tools/battle_split.py   splits a single-file battle.json (before E5s) into battle.json + structure.json

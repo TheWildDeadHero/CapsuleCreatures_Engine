@@ -1,0 +1,58 @@
+{
+ "schema": "capsule.bestiary/1",
+ "editor": {"notes": "The Starter game's bestiary (D-45), over the map sample's world: an entry per Starter creature in the battle manifest's order (the dex's numbering), one dex, three parameters (category text, height, color choice) and the habitat from the world's encounter tables over three areas (the park is the showcase map; the hut has no tables and is in none)."},
+ "entries": [
+  {"key": "emberkit", "species": "Emberkit"},
+  {"key": "breezle", "species": "Breezle"},
+  {"key": "voltmink", "species": "Voltmink"},
+  {"key": "tidepup", "species": "Tidepup"},
+  {"key": "clodbun", "species": "Clodbun"},
+  {"key": "duskowl", "species": "Duskowl"},
+  {"key": "glimmet", "species": "Glimmet"},
+  {"key": "starmote", "species": "Starmote"},
+  {"key": "sproutle", "species": "Sproutle"},
+  {"key": "emberbrand", "species": "Emberbrand"},
+  {"key": "breezmaw", "species": "Breezmaw"},
+  {"key": "voltwolf", "species": "Voltwolf"},
+  {"key": "tidehawk", "species": "Tidehawk"},
+  {"key": "clodmane", "species": "Clodmane"},
+  {"key": "duskhoot", "species": "Duskhoot"},
+  {"key": "glimmonde", "species": "Glimmonde"},
+  {"key": "starquill", "species": "Starquill"},
+  {"key": "sprouthorn", "species": "Sprouthorn"},
+  {"key": "sprigshield", "species": "Sprigshield"}
+ ],
+ "dexes": [{"name": "starter", "entries": "all"}],
+ "parameters": [
+  {"name": "category", "kind": "text", "max": 10},
+  {"name": "height", "kind": "number", "bits": 8},
+  {"name": "color", "kind": "choice", "choices": ["red", "white", "yellow", "blue", "brown", "black", "green"]}
+ ],
+ "areas": [
+  {"name": "park", "maps": ["showcase"]},
+  {"name": "meadow", "maps": ["meadow"]},
+  {"name": "cave", "maps": ["cave"]}
+ ],
+ "functions": [{"name": "habitat", "kind": "habitat"}],
+ "values": {
+  "emberkit": {"category": "Ember", "height": 3, "color": "red"},
+  "breezle": {"category": "Breeze", "height": 4, "color": "white"},
+  "voltmink": {"category": "Spark", "height": 5, "color": "yellow"},
+  "tidepup": {"category": "Tide", "height": 6, "color": "blue"},
+  "clodbun": {"category": "Clod", "height": 7, "color": "brown"},
+  "duskowl": {"category": "Dusk", "height": 3, "color": "black"},
+  "glimmet": {"category": "Glimmer", "height": 4, "color": "white"},
+  "starmote": {"category": "Star", "height": 5, "color": "blue"},
+  "sproutle": {"category": "Seed", "height": 6, "color": "green"},
+  "emberbrand": {"category": "Blaze", "height": 10, "color": "red"},
+  "breezmaw": {"category": "Gale", "height": 11, "color": "white"},
+  "voltwolf": {"category": "Storm", "height": 12, "color": "yellow"},
+  "tidehawk": {"category": "Wave", "height": 13, "color": "blue"},
+  "clodmane": {"category": "Boulder", "height": 14, "color": "brown"},
+  "duskhoot": {"category": "Night", "height": 8, "color": "black"},
+  "glimmonde": {"category": "Radiance", "height": 9, "color": "white"},
+  "starquill": {"category": "Comet", "height": 10, "color": "blue"},
+  "sprouthorn": {"category": "Thorn", "height": 11, "color": "green"},
+  "sprigshield": {"category": "Bark", "height": 12, "color": "green"}
+ }
+}

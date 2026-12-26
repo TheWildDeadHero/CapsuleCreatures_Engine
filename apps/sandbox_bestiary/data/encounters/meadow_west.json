@@ -1,0 +1,43 @@
+{
+ "schema": "capsule.encounters/1",
+ "tables": [
+  {
+   "slot": 0,
+   "method": "walk",
+   "rate": "1/10",
+   "entries": [
+    {
+     "species": "Sproutle",
+     "levels": [
+      2,
+      4
+     ],
+     "weight": 50
+    },
+    {
+     "species": "Voltmink",
+     "levels": [
+      3,
+      5
+     ],
+     "weight": 20,
+     "requires": [
+      "rain"
+     ]
+    },
+    {
+     "species": "Duskowl",
+     "levels": [
+      3,
+      5
+     ],
+     "weight": 30,
+     "requires": [
+      "night",
+      "rain"
+     ]
+    }
+   ]
+  }
+ ]
+}

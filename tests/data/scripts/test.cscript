@@ -474,6 +474,11 @@ script dex_queries {
     dex enable national;
     dex national -> var(out);
 }
+script bestiary_queries {
+    dex param 3 9 -> var(v16);
+    dex area 2 1 -> var(answer);
+    dex number 1 2 -> var(num);
+}
 script battle_events {
     battle prepare 4 5 item 6 event;
     encounters roll 3 -> var(v8);

@@ -1,0 +1,52 @@
+{
+ "schema": "capsule.bestiary/1",
+ "editor": {
+  "notes": "The bestiary sandbox's manifest: eight entries of the Starter's creatures (Sproutle twice, as its Bloom form), two dexes (national: every entry; valley: five in its own order), a parameter of every kind (category text, height number, color choice, marks flags, rival species, home area, a list of sizes) and one save parameter (met, bumped by A), four areas over the sandbox world and the habitat with overrides (Glimmet added to the ridge, Starmote hidden, Voltmink's pond removed)."
+ },
+ "entries": [
+  {"key": "sproutle", "species": "Sproutle"},
+  {"key": "sproutle_bloom", "species": "Sproutle"},
+  {"key": "duskowl", "species": "Duskowl"},
+  {"key": "tidepup", "species": "Tidepup"},
+  {"key": "voltmink", "species": "Voltmink"},
+  {"key": "clodbun", "species": "Clodbun"},
+  {"key": "glimmet", "species": "Glimmet"},
+  {"key": "starmote", "species": "Starmote"}
+ ],
+ "dexes": [
+  {"name": "national", "entries": "all"},
+  {"name": "valley", "entries": ["tidepup", "sproutle", "duskowl", "clodbun", "glimmet"]}
+ ],
+ "parameters": [
+  {"name": "category", "kind": "text", "max": 10},
+  {"name": "height", "kind": "number", "bits": 10},
+  {"name": "color", "kind": "choice", "choices": ["green", "brown", "blue", "yellow", "white"]},
+  {"name": "marks", "kind": "flags", "flags": ["footprint", "glows", "flies"]},
+  {"name": "rival", "kind": "species"},
+  {"name": "home", "kind": "area"},
+  {"name": "sizes", "kind": "list", "of": "number", "bits": 8, "length": 4},
+  {"name": "met", "kind": "number", "bits": 16, "storage": "save"}
+ ],
+ "areas": [
+  {"name": "meadow", "maps": ["meadow_east", "meadow_west"]},
+  {"name": "pond", "maps": ["pond"]},
+  {"name": "cave", "maps": ["cave"]},
+  {"name": "ridge", "maps": []}
+ ],
+ "functions": [{"name": "habitat", "kind": "habitat"}],
+ "values": {
+  "sproutle": {"category": "Seed", "height": 4, "color": "green", "marks": ["footprint"], "rival": "Emberkit",
+               "home": "meadow", "sizes": [3, 4, 5]},
+  "sproutle_bloom": {"category": "Bloom", "height": 5, "color": "green", "marks": ["footprint", "glows"],
+                     "home": "meadow", "sizes": [5]},
+  "duskowl": {"category": "Dusk Owl", "height": 9, "color": "brown", "marks": ["flies"], "rival": "Glimmet",
+              "home": "cave", "sizes": [8, 9, 10, 11]},
+  "tidepup": {"category": "Tide Pup", "height": 6, "color": "blue", "marks": ["footprint"], "home": "pond"},
+  "voltmink": {"category": "Spark", "height": 7, "color": "yellow", "marks": ["footprint"], "rival": "Tidepup",
+               "habitat": {"remove": ["pond"]}},
+  "clodbun": {"category": "Clod", "height": 3, "color": "brown", "marks": ["footprint"], "home": "cave"},
+  "glimmet": {"category": "Glimmer", "height": 2, "color": "white", "marks": ["glows", "flies"],
+              "habitat": {"add": ["ridge"]}},
+  "starmote": {"category": "Star", "height": 1, "color": "white", "marks": ["glows"], "habitat": {"hidden": true}}
+ }
+}

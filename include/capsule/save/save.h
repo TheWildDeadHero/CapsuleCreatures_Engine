@@ -51,6 +51,12 @@
 ///     - Plots (M6a K2): the record count (2), then each capsule::plots::PlotRecord (plots::kRecordBytes). Loading
 ///       copies the records the build has places for (plot ids are place indices) and empties the rest; a record
 ///       of a crop the build does not have loads empty. Present when the world keeps engine plot records;
+///     - Bestiary (D-45): the entry count (2), the save parameter count (1), per save parameter its key (4,
+///       capsule::bestiary::Param::key) and width byte (1: its bytes, kSaveSigned when signed), then per parameter
+///       its value for every entry. Loading matches parameters by key: a value of an entry or a parameter the build
+///       does not have is dropped (Notes::dropped_bestiary counts the non-zero ones), a value past the build's range
+///       is kept within it, and an entry or parameter the image lacks starts at its default. Present when the
+///       project's bestiary declares save parameters;
 ///   A section the image does not have loads empty (an older build without boxes: no boxed records; N3: a game
 ///   block of zeros).
 ///
@@ -124,6 +130,8 @@ inline constexpr uint32_t kStatsHeadBytes = 1;      ///< G2: Stats: the stat cou
 inline constexpr uint32_t kStatEntryBytes = 8;      ///< G2: Stats: per stat its key (4) and value (4).
 inline constexpr uint32_t kDexHeadBytes = 2;        ///< G3: Dex: the entry count (then the seen set, the caught set).
 inline constexpr uint32_t kDexSets = 2;             ///< G3: Dex: its sets (seen, caught).
+inline constexpr uint32_t kBestiaryHeadBytes = 3;   ///< D-45: Bestiary: the entry count (2), the parameter count (1).
+inline constexpr uint32_t kBestiaryParamBytes = 5;  ///< D-45: Bestiary: per save parameter its key (4), width (1).
 ///@}
 
 /// The save budget of this platform (build_settings PLATFORM_LIMITS max_save_bytes; tools/save_layout.py media).
@@ -148,6 +156,7 @@ enum class Section : uint8_t
    Plots,        ///< M6a K2: the plots' records (absent without engine plot records: plots::data()).
    Stats,        ///< G2: the game statistics the engine holds (absent without them: capsule/stats/stats.h).
    Dex,          ///< G3: the dex's seen and caught sets (absent without a dex: capsule/dex/dex.h).
+   Bestiary,     ///< D-45: the bestiary's save parameters (absent without them: capsule/bestiary/bestiary.h).
    NUM_SECTIONS  ///< Number of sections.
 };
 /// Number of sections.
@@ -213,6 +222,7 @@ struct Notes
    uint8_t dropped_stats;     ///< G2: non-zero statistics this build does not hold (renamed or removed since).
    uint16_t dropped_dex;      ///< G3: seen or caught entries past this build's dex (a build with fewer entries).
    uint8_t migrated_game;     ///< G5: 1 when the game's block came from another version or size (migrate_game_block()).
+   uint16_t dropped_bestiary;   ///< D-45: non-zero bestiary values of entries or save parameters this build lacks.
 };
 
 /// Room the caller lends a read for the sections past the built-in stage (C7; GBA: the storage boxes, about the
@@ -280,7 +290,7 @@ inline Status load(const Sources& dst, Notes* notes = nullptr, const Stage& stag
 /// only: nothing may be written), then, once every section loads, with `store` true (write `dst.game` and any other
 /// destination the old block held, e.g. a party or boxes kept in the block before they had sections of their own).
 /// The Game section loads after the Bag, Party, Boxes, Script and Nursery sections, so what a migration writes into
-/// those destinations stands; the Clock, Plots, Stats and Dex sections load after it.
+/// those destinations stands; the Clock, Plots, Stats, Dex and Bestiary sections load after it.
 /// @param version  the image's version of the block
 /// @param bytes    the old block (staged; size bytes)
 /// @param size     its bytes
