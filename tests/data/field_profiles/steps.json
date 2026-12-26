@@ -1,0 +1,41 @@
+{
+ "schema": "capsule.field/1",
+ "editor": {
+  "notes": "A test profile (tests/field_step_tests.cpp): the engine's default frame and every step event: a spotter, an on-frame trigger, a step hook naming a script, a check, the field's event, the expiry messages, an on-frame trigger whatever came first; slide and push cells take no step; the scripts' hooks and the spotters' sight stop."
+ },
+ "frame": [
+  "script_frame",
+  "timer",
+  {"first": [
+   {"when": "transitioning", "do": [
+    "transition",
+    {"first": [{"when": "!previewing", "do": ["text_layer"]}]},
+    "end"
+   ]},
+   {"when": "script_running", "do": [
+    "script",
+    {"first": [{"when": "!transitioning", "do": [
+     "field_held",
+     {"first": [{"when": "!script_running", "do": ["release"]}]}
+    ]}]}
+   ]},
+   {"else": ["field", "take_event"]}
+  ]},
+  "field_effects",
+  {"first": [{"when": "!transitioning", "do": ["parallel", "screen", "darkness", "banner", "timer_draw"]}]},
+  "text_layer"
+ ],
+ "step_events": {
+  "order": [
+   "spotter",
+   "on_frame",
+   {"on_step": "hook_script:took_step"},
+   {"check": "hook:encounter_check"},
+   "event",
+   "expiry",
+   "frame_trigger"
+  ],
+  "no_step_on": ["slide", "push"]
+ },
+ "scripts": {"start": "hook_start:script_start", "end": "hook:script_end", "spotters_stop": true}
+}

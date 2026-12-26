@@ -39,6 +39,11 @@
 #include "capsule/field/field.h"
 #include "capsule/script/data.h"
 
+namespace capsule::script
+{
+struct Context;   // capsule/script/script.h
+}
+
 #include <cstdint>
 
 /// The overworld runner.
@@ -107,6 +112,31 @@ void set_arrival_exit(ArrivalExit exit);
 /// Whether the warp is covered and counting its load frames (D-36 §3.2 F2c: the game's frame asks).
 /// @return true from the first covered frame the load counts until the destination loads
 bool warp_loading();
+
+/// The step events (D-36 §3.2 F3: the profile's "step_events"), for a game that runs its own frame instead of
+/// update(), once the field moved.
+/// @param stepped        the walker finished a step this frame (its own)
+/// @param forced_move    the step ended a jump, a slide or a push
+/// @param controls_free  the field's controls were free when the field moved (else only the event is taken)
+void step_events(bool stepped, bool forced_move, bool controls_free);
+
+/// Starts a field script in the main context (D-36 §3.2 F3): the profile's start hook first.
+/// @param script  its ID
+/// @param object  its map object, or field::kNoObject
+/// @param source  why it starts (a spotter's: its group stops spotting when it ends, with "spotters_stop")
+void start_field_script(uint16_t script, uint8_t object, field::Source source);
+
+/// The field script ended (D-36 §3.2 F3): the profile's end hook, then the spotters' sight. The runner's own frame
+/// calls it; a game whose frame is its own does once it stopped the script.
+void end_field_script();
+
+/// The spotter whose script runs (D-36 §3.2 F3).
+/// @return its local ID, or field::kNoObject
+uint8_t field_script_spotter();
+
+/// The main script context (D-36 §3.2 F3: the field's scripts run in it).
+/// @return it
+script::Context& main_context();
 
 /// One frame of the warp under way (D-36 §3.2 F2), for a game that runs its own frame instead of update(): its
 /// phases, hooks and fades as the field profile says. Nothing when no warp runs (transitioning() is false).
