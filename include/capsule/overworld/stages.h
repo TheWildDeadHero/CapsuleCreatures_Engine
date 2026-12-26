@@ -38,6 +38,8 @@ void darkness();       ///< A dark map's window and blend.
 void banner();         ///< The location banner.
 void timer_draw();     ///< The countdown timer's drawing.
 void fade();           ///< D-36 §3.2 F2: the screen fade's call (capsule/overworld/fade.h).
+void sprites();        ///< D-36 §3.2 F4a: the sprites' frame (gfx::sprites::update()).
+void map();            ///< D-36 §3.2 F4a: the map's frame (map::update()); the default's text_layer draws through it.
 
 /// A warp transition is under way.
 /// @return true when one is
@@ -190,6 +192,14 @@ bool spotters_stop();
 void script_starting(const ScriptStart& start);
 /// D-36 §3.2 F3: the "scripts" end hook.
 void script_ended();
+/// D-36 §3.2 F4a: the "scripts" stop condition, asked after the VM's frame while the script still runs (a game's
+/// native ended it).
+/// @return true when the script stops
+bool script_stop();
+/// D-36 §3.2 F4a: the "intent" hook: the walker's input the field stage takes.
+/// @param given  update()'s intent
+/// @return the input (without a hook: given)
+capsule::field::Intent field_intent(const capsule::field::Intent& given);
 
 }   // namespace profile
 

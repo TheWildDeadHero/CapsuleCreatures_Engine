@@ -63,6 +63,10 @@ inline constexpr uint8_t kTransitionFrames = 24; ///< Frames of each half of a t
 /// @param facing  field::Direction
 void start(uint16_t map, int x, int y, uint8_t facing);
 
+/// D-36 §3.2 F4a: readies the runner for a game whose boot enters the field itself (no start()): update() then
+/// resets nothing. Call once before the first update().
+void attach();
+
 /// Runs one frame (see the file comment). Call after hal::system::update()
 /// and the pad, before gfx::sprites::update() and map::update().
 /// @param intent  the player's input (ignored while a script or transition runs)
