@@ -1,6 +1,6 @@
 # Data and manifest formats
 
-The manifests a game's data is written in: sprite frames, worlds, maps, tilesets, encounters, field rules, map events, objects and locations.
+The manifests a game's data is written in: sprite frames, worlds, maps, tilesets, encounters, field rules, map events, objects, locations and the bestiary.
 
 ## Sprite frames from images
 
@@ -559,3 +559,112 @@ order, the engine's default profile (`src/overworld/field_default.json`).
   (`arrive_with`) names how the walker leaves the landing cell with `overworld::set_arrival_exit()` (a door or one
   step forward); `overworld::warp_loading()` says when the covered frames count.
 - **The fade rules** only ever turn a warp's fade white (D-36 §3.2 F2c): a white transition stays white.
+
+## Bestiary (D-45)
+
+`capsule::bestiary` (`include/capsule/bestiary/bestiary.h`) holds a game's **entries**, the **parameters** its
+manifest declares for every entry, any number of **dexes** (each its own numbering over the entries) and the
+**functions** the engine computes for them; the first function kind is the **habitat**, the areas where an entry's
+species appears in the world's encounter tables. The engine fixes no field: a monster game's category, height,
+weight or flavour texts are its manifest's parameters. A project names its bestiary in its `capsule.project/1`
+(`"bestiary": "data/bestiary.json"`, relative to the game's folder); without one nothing of the module is linked
+but its weak `data()` (nullptr) and the save image's few lines for an absent section: no table, no RAM.
+
+```json
+{"schema": "capsule.bestiary/1",
+ "entries": [{"key": "sproutle", "species": "Sproutle"}, {"key": "duskowl", "species": "Duskowl"},
+             {"key": "sproutle_bloom", "species": "Sproutle"}],
+ "dexes": [{"name": "national", "entries": "all"},
+           {"name": "valley", "entries": ["duskowl", "sproutle"]}],
+ "parameters": [
+   {"name": "category", "kind": "text", "max": 12},
+   {"name": "height", "kind": "number", "bits": 16},
+   {"name": "temper", "kind": "number", "min": -8, "max": 7},
+   {"name": "color", "kind": "choice", "choices": ["green", "brown"]},
+   {"name": "marks", "kind": "flags", "flags": ["footprint"]},
+   {"name": "rival", "kind": "species"},
+   {"name": "home", "kind": "area"},
+   {"name": "sizes", "kind": "list", "of": "number", "bits": 8, "length": 4},
+   {"name": "defeated", "kind": "number", "bits": 16, "storage": "save"}],
+ "areas": [{"name": "meadow", "maps": ["meadow_east", "meadow_west"]}, {"name": "pond", "maps": ["pond"]},
+           {"name": "ridge", "maps": []}],
+ "functions": [{"name": "habitat", "kind": "habitat"}],
+ "values": {"sproutle": {"category": "Seed", "height": 7, "color": "green", "sizes": [3, 5],
+                         "habitat": {"add": ["ridge"], "remove": [], "hidden": false}}}}
+```
+
+- **Entries** are numbered 1 to N in their order: the bestiary's base numbering and the dex's (its seen and caught
+  sets, `capsule/dex/dex.h`, are over the same entries). `key` names an entry (unique; `BESTIARY_ENTRY_<KEY>`),
+  `species` a species of the battle manifest the project names (`"battle"`, else the world's): one species may
+  fill several entries (forms), and an entry may have none. The project's `"dex"` may leave its count out (the
+  bestiary gives it); a different count is a configure error (`capsule_game()`).
+- **Dexes:** 1 to 32, each `{"name", "entries": "all" | [entry keys]}`, its own numbering 1 to M (an entry at most
+  once). Default: one dex `all`. `"all"` stores no table.
+- **Parameters** (up to 64) by kind:
+
+  | Kind | Keys | Value | Read as |
+  |---|---|---|---|
+  | `number` | `bits` (1-32), `min`, `max` (default 0 to 2^bits - 1; a negative `min` makes it signed) | an integer in the range | the integer (1, 2 or 4 bytes, from the range) |
+  | `text` | `max` (1-255 characters) | a text in the game's code page (no markup) | its codes, ending with FF |
+  | `choice` | `choices`: names | a name | its index (`BESTIARY_CHOICE_<PARAM>_<NAME>`) |
+  | `flags` | `flags`: up to 32 names | a list of names | the bits (`BESTIARY_FLAG_<PARAM>_<NAME>`: the bit's index) |
+  | `species` | – | a species name | its index in the battle manifest (none: 0xFFFF) |
+  | `area` | – | an area name | its index (`BESTIARY_AREA_<NAME>`; none: 0xFFFF) |
+  | `list` | `of`: any kind but text, with that kind's keys; `length` (1-255) | a list of the item kind's values | its count and items |
+
+  `default` is the value of an entry that gives none (else 0 or the range's nearest, the first choice, no flags,
+  an empty text or list, no species or area). `storage`: `"rom"` (the default: constant data) or `"save"` (number,
+  choice, flags, species or area; at most 31 flags): a per-game value, starting at its `default` in a new game
+  (`bestiary::clear()`), kept in RAM (EWRAM, sized by the build) and in the save image's **Bestiary** section;
+  its values come from play, so `values` gives none. Texts and lists are ROM data; a list of texts is not supported
+  yet.
+- **Areas:** named groups of the world's maps (a region map's sections: a map may be in several, an area may have
+  none, for one only the overrides fill), up to 65534. A map that is not in the world is an error.
+- **Functions:** `{"name", "kind"}`; the only kind is `habitat` (at most one). For each entry it lists the areas
+  where the entry's species appears in the world's encounter tables, one record per area: the **methods** it
+  appears by there (bit i: the world's `encounter_methods` i) and the **conditions** every one of its appearances
+  there requires (bit i: `encounter_conditions` i; 0 as soon as one appearance needs none; `excludes` and
+  modifiers are not recorded). Then the entry's **override** (`values` under the function's name): `add` areas
+  (methods and conditions 0: gifts, events, roaming), `remove` areas, `hidden: true` (no records; the game shows
+  the habitat as unknown). A map with encounter tables in no area is reported as a warning (its species are left
+  out); a species of the tables that no entry has is left out. Without a world (`"maps"`) the habitat is refused.
+- **Values:** `{entry key: {parameter or function name: value}}`. Unknown entries, parameters, choices, flags,
+  species and areas are errors; every message names the file and the entry or parameter.
+
+**Build.** `capsule_game()` runs `tools/bestiary_compiler.py` (standard library only; also a checker on its own:
+`bestiary_compiler.py BESTIARY.json --world WORLD.json` prints each entry's habitat) with the project's world,
+battle manifest, dex count, code page and `debug_names`. It writes `generated/<game>/bestiary.cpp`
+(`bestiary::data()`) and `bestiary_ids.h` (namespace `bestiary_ids`: `BESTIARY_PARAM_*`, `BESTIARY_CHOICE_*`,
+`BESTIARY_FLAG_*`, `BESTIARY_DEX_*`, `BESTIARY_AREA_*`, `BESTIARY_ENTRY_*` and their `NUM_` counts), prints a line
+with the ROM, RAM and save bytes, and records them in its usage record (`bestiary.feature`, `bestiary.bytes`).
+`tools/save_layout.py --bestiary` adds the save section to the image's size. The studio calls `load()`,
+`compile_bestiary()` (its result keeps each entry's `computed` habitat before the override beside the `records`
+after it) and `save_section_bytes()`.
+
+**ROM layout.** One byte blob holds every ROM parameter's column (a scalar's value per entry, little-endian; a
+text's offset into the text blob, identical texts stored once; a list's item offsets per entry, then its items);
+one table of parameter descriptions (`Param`: kind, storage, widths, range, save key); per dex with a list its
+entries by number and each entry's number; the entries' species; the habitat as one packed list of `Record`s
+(area, methods, conditions: 8 bytes) with each entry's first record (16 bits) and a hidden bit per entry.
+
+**Run time** (`capsule/bestiary/bestiary.h`, inline over `data()`): `entries()`, `valid()`, `species(entry)`,
+`entry_of(species)`; `number()` (number, choice, flags, species, area; ROM or save), `choice()`, `flags()`, `flag()`,
+`text()`, `list_count()`, `list_item()`, `param()`; save parameters `set()` (kept within the range), `add()`,
+`clear()`; `dex_count()`, `dex_size(dex)`, `number_in(dex, entry)` (0: absent), `entry_at(dex, number)`;
+`habitat(entry)` (a `Span` of `Record`s), `habitat_hidden()`, `record_in(entry, area)`, `in_area()`.
+
+**Save image.** The Bestiary section (version 1, present when the bestiary has save parameters): the entry count
+(2), the save parameter count (1), per parameter its key (FNV-1a 32 of `bestiary:NAME`) and width byte (its bytes,
+0x80 when signed), then each parameter's values entry by entry. Loading matches parameters by key: a value of an
+entry or parameter the build lacks is dropped (`Notes::dropped_bestiary` counts the non-zero ones), a value past the
+build's range is kept within it, and what the image lacks starts at its default; a width other than 1, 2 or 4 is
+refused (`OtherShape`). The GBA reads it through the 2 KB built-in stage with the other small sections.
+
+**Scripts** (through the Dex statement's port, `capsule::script::dex`, defaults over the bestiary in
+`src/script/script_dex.cpp`): `dex param <entry> <param> -> var(v);` (a number, choice, flags, species or area
+value), `dex area <entry> <area> -> var(v);` (1 when the habitat lists the area), `dex number <dex> <entry> ->
+var(v);` (0 when absent). Their operands are numbers, variables or constants: the script compiler does not read the
+bestiary, so the ids of `bestiary_ids.h` are not script names yet.
+
+The bestiary's sandbox is `apps/sandbox_bestiary` ([Apps](APPS.md#bestiary-sandbox)); the map sample
+(`apps/sandbox_map`) carries the Starter's bestiary (`data/bestiary.json`).

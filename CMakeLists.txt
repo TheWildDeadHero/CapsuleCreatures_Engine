@@ -613,6 +613,30 @@ function(capsule_game dir)
       capsule_usage_add(${target} ${usage}/assets.json)
    endif()
 
+   # D-36 §3.1 G3 and D-45: the project's dex count ("dex": {"entries": N}) and its bestiary ("bestiary": a
+   # capsule.bestiary/1 file). A bestiary numbers the dex's entries, so it gives the count when "dex" leaves it out;
+   # a different count is an error. Read here, at configure time: the dex's sets and the save layout are sized by it.
+   capsule_project_get(dex_entries "${json}" dex entries)
+   capsule_project_get(bestiary "${json}" bestiary)
+   if(bestiary)
+      set(bestiary_file ${dir}/${bestiary})
+      if(NOT EXISTS ${bestiary_file})
+         message(FATAL_ERROR "${manifest}: \"bestiary\" names ${bestiary}, which does not exist")
+      endif()
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${bestiary_file})
+      file(READ ${bestiary_file} bestiary_json)
+      string(JSON bestiary_entries ERROR_VARIABLE err LENGTH "${bestiary_json}" entries)
+      if(err OR bestiary_entries LESS 1)
+         message(FATAL_ERROR "${bestiary_file}: entries must list the bestiary's entries")
+      endif()
+      if(dex_entries AND NOT dex_entries EQUAL bestiary_entries)
+         message(FATAL_ERROR "${manifest}: \"dex\" has ${dex_entries} entries but its bestiary ${bestiary} has "
+                             "${bestiary_entries}; leave \"entries\" out of \"dex\" (the bestiary gives it) or "
+                             "make them agree")
+      endif()
+      set(dex_entries ${bestiary_entries})
+   endif()
+
    # Maps: a capsule.world/1 manifest with its tilesets, maps and encounter tables (C-03).
    # encounter_ids.h names the world's encounter methods and conditions for the app's code.
    capsule_project_get(world "${json}" maps)
@@ -683,9 +707,12 @@ function(capsule_game dir)
          list(APPEND save_args --world ${dir}/${world})
          list(APPEND save_depends ${dir}/${world})
       endif()
-      capsule_project_get(save_dex "${json}" dex entries)
-      if(save_dex)   # G3: a project's dex adds the Dex section
-         list(APPEND save_args --dex ${save_dex})
+      if(dex_entries)   # G3: a project's dex adds the Dex section
+         list(APPEND save_args --dex ${dex_entries})
+      endif()
+      if(bestiary)   # D-45: a bestiary's save parameters add the Bestiary section
+         list(APPEND save_args --bestiary ${bestiary_file})
+         list(APPEND save_depends ${bestiary_file})
       endif()
       add_custom_command(
          OUTPUT  ${gen}/save_layout.txt
@@ -766,12 +793,41 @@ function(capsule_game dir)
       target_sources(${target} PRIVATE ${gen}/field_frame.cpp ${gen}/field_hooks.h)
    endif()
 
-   # D-36 §3.1 G3: the project's dex ("dex": {"entries": N}): its seen and caught sets (capsule/dex/dex.h), saved in
-   # the image's Dex section; without it the engine's default (none, src/save/save.cpp)
-   capsule_project_get(dex_entries "${json}" dex entries)
+   # D-36 §3.1 G3: the project's dex ("dex": {"entries": N}, or its bestiary's entries): its seen and caught sets
+   # (capsule/dex/dex.h), saved in the image's Dex section; without it the engine's default (none, src/save/save.cpp)
    if(dex_entries)
       capsule_dex_source(${gen}/dex.cpp ${dex_entries})
       target_sources(${target} PRIVATE ${gen}/dex.cpp)
+   endif()
+
+   # D-45: the project's bestiary (tools/bestiary_compiler.py): its parameters, dexes and habitat (from the world's
+   # encounter tables) as capsule::bestiary::data(), replacing the engine's default (none, src/save/save.cpp), and
+   # bestiary_ids.h for the game's code; its save parameters are the image's Bestiary section. The compiler's summary
+   # line names the ROM, RAM and save bytes, and its usage record holds them (bestiary.bytes).
+   if(bestiary)
+      set(bestiary_args --dex ${dex_entries})
+      if(world)
+         list(APPEND bestiary_args --world ${dir}/${world})
+      endif()
+      if(battle)
+         list(APPEND bestiary_args --battle ${dir}/${battle})
+      endif()
+      capsule_project_get(debug_names "${json}" debug_names)
+      if(debug_names)
+         list(APPEND bestiary_args --debug-names)
+      endif()
+      add_custom_command(
+         OUTPUT  ${gen}/bestiary.cpp ${gen}/bestiary_ids.h ${usage}/bestiary.json
+         COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/bestiary_compiler.py ${bestiary_file} ${gen}/bestiary.cpp
+               --ids ${gen}/bestiary_ids.h --depfile ${gen}/bestiary.d ${bestiary_args} ${page_args}
+               --usage ${usage}/bestiary.json
+         DEPENDS ${CAPSULE_ROOT}/tools/bestiary_compiler.py ${CAPSULE_ROOT}/tools/encounter_compiler.py
+               ${CAPSULE_ROOT}/tools/map_compiler.py ${CAPSULE_ROOT}/tools/usage.py ${CAPSULE_TEXT_DEPENDS}
+               ${bestiary_file} ${page}
+         DEPFILE ${gen}/bestiary.d   # the world, its maps and encounter files, the battle manifest
+         COMMENT "Compiling the bestiary of ${name}")
+      target_sources(${target} PRIVATE ${gen}/bestiary.cpp ${gen}/bestiary_ids.h)
+      capsule_usage_add(${target} ${usage}/bestiary.json)
    endif()
 
    # A game whose structure has no combination methods (or no eggs and nursery), or no battle data at all,
@@ -1377,6 +1433,7 @@ include(cmake/parts/bench.cmake)    # battle test bench (apps/battle_bench)
 include(cmake/parts/ui.cmake)       # the ui module (menus, lists, key repeat, scroll arrows), its tests, sandbox
 include(cmake/parts/clock.cmake)    # M6a K1: the clocks and the real-time clock HAL, their tests
 include(cmake/parts/plots.cmake)    # M6a K2: the plots, their tests
+include(cmake/parts/bestiary.cmake)   # D-45: the bestiary: its compiler and runtime tests, smoke test, sandbox
 include(cmake/parts/screen.cmake)   # full-screen scenes (layers, sprites, tasks, fades, field return)
 include(cmake/parts/vm_ext.cmake)      # VM extension manifests, generated dispatch, checks
 include(cmake/parts/anim.cmake)     # the scene kit's animation-script player, its tests, viewer, sandbox

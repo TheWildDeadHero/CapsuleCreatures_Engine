@@ -1440,6 +1440,11 @@ RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RE
 BLACK_RULE = "The test world's second fade rule, square to grounds, black both ways: kFadeRules has two entries"
 RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
                          for name, why in {"test_world.cpp": BLACK_RULE}.items()})
+## Why the script outputs changed for the bestiary (D-45: `dex param`, `dex area`, `dex number`).
+BESTIARY_QUERIES = "The test scripts gain the script bestiary_queries (`dex param`, `dex area` and `dex number`)"
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {"test_script.cpp": BESTIARY_QUERIES,
+                                           "test_script_ids.h": BESTIARY_QUERIES}.items()})
 
 def sequence_symbol(name: str) -> str:
    """Symbol CMakeLists.txt gives a test sequence: kSeq + the CamelCased file name.
@@ -1505,6 +1510,11 @@ def engine_runs() -> list[Run]:
        ["combine_script.cpp", "combine_script_ids.h"]),
       ("asset_compiler.py", [str(t / "scripts" / "assets.json"), "{out}/test_script_assets.cpp"],
        ["test_script_assets.cpp"]),
+      # D-45: the bestiary fixture (cmake/parts/bestiary.cmake)
+      ("bestiary_compiler.py", [str(t / "bestiary" / "bestiary.json"), "{out}/bestiary/bestiary.cpp",
+                                "--ids", "{out}/bestiary/bestiary_ids.h", "--world", str(t / "bestiary" / "world.json"),
+                                "--debug-names", "--depfile", "{out}/bestiary/bestiary.d"],
+       ["bestiary/bestiary.cpp", "bestiary/bestiary_ids.h"]),
       # the record transfer tables and test vectors (cmake/parts/transfer.cmake)
       ("record_transfer.py", ["emit", str(ROOT / "samples" / "starter" / "battle.json"),
                               "{out}/transfer/test_transfer.cpp"]
@@ -1563,6 +1573,18 @@ def game_runs(app: Path) -> list[Run]:
       if project.get("debug_names"):
          args.append("--debug-names")
       runs.append(("script_compiler.py", args + page, [f"{name}/scripts.cpp", f"{name}/script_ids.h"]))
+   if project.get("bestiary"):   # D-45: the bestiary, with the project's world and battle manifest
+      path = app / project["bestiary"]
+      entries = len(json.loads(path.read_text(encoding="utf-8"))["entries"])
+      args = [str(path), f"{gen}/bestiary.cpp", "--ids", f"{gen}/bestiary_ids.h", "--depfile", f"{gen}/bestiary.d",
+              "--dex", str(entries)]
+      if project.get("maps"):
+         args += ["--world", str(app / project["maps"])]
+      if project.get("battle"):
+         args += ["--battle", str(app / project["battle"])]
+      if project.get("debug_names"):
+         args.append("--debug-names")
+      runs.append(("bestiary_compiler.py", args + page, [f"{name}/bestiary.cpp", f"{name}/bestiary_ids.h"]))
    for symbol, seq in project.get("sequences", {}).items():
       stem = Path(seq).stem
       runs.append(("sequence_compiler.py", [str((app / seq).resolve()), f"{gen}/seq_{stem}.inc", "--symbol", symbol]

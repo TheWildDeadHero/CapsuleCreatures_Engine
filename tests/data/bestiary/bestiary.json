@@ -1,0 +1,45 @@
+{
+ "schema": "capsule.bestiary/1",
+ "editor": {"notes": "The bestiary fixture (tests/test_bestiary_compiler.py, tests/bestiary_tests.cpp): seven entries (Sproutle twice, as a second form), two dexes, parameters of every kind (two save parameters, one signed), four areas over the fixture's world (the house, which has no tables, in none) and the habitat with overrides (Glimmet added to the heights, Clodbun hidden, Voltmink's pond removed)."},
+ "entries": [
+  {"key": "sproutle", "species": "Sproutle"},
+  {"key": "duskowl", "species": "Duskowl"},
+  {"key": "tidepup", "species": "Tidepup"},
+  {"key": "voltmink", "species": "Voltmink"},
+  {"key": "sproutle_bloom", "species": "Sproutle"},
+  {"key": "glimmet", "species": "Glimmet"},
+  {"key": "clodbun", "species": "Clodbun"}
+ ],
+ "dexes": [
+  {"name": "national", "entries": "all"},
+  {"name": "valley", "entries": ["duskowl", "sproutle", "tidepup"]}
+ ],
+ "parameters": [
+  {"name": "category", "kind": "text", "max": 12},
+  {"name": "height", "kind": "number", "bits": 16},
+  {"name": "weight", "kind": "number", "min": 1, "max": 9999, "default": 10},
+  {"name": "color", "kind": "choice", "choices": ["green", "brown", "blue", "yellow"]},
+  {"name": "marks", "kind": "flags", "flags": ["footprint", "glows"]},
+  {"name": "rival", "kind": "species"},
+  {"name": "home", "kind": "area"},
+  {"name": "sizes", "kind": "list", "of": "number", "bits": 8, "length": 3},
+  {"name": "defeated", "kind": "number", "bits": 16, "storage": "save"},
+  {"name": "temper", "kind": "number", "min": -8, "max": 7, "storage": "save", "default": -1}
+ ],
+ "areas": [
+  {"name": "meadow", "maps": ["meadow_east", "meadow_west"]},
+  {"name": "pond", "maps": ["pond"]},
+  {"name": "heights", "maps": []},
+  {"name": "cave", "maps": ["cave"]}
+ ],
+ "functions": [{"name": "habitat", "kind": "habitat"}],
+ "values": {
+  "sproutle": {"category": "Seed", "height": 7, "weight": 40, "color": "green", "marks": ["footprint"],
+               "rival": "Duskowl", "home": "meadow", "sizes": [3, 5, 7]},
+  "duskowl": {"category": "Owl", "height": 12, "color": "brown", "marks": ["footprint", "glows"], "sizes": [9]},
+  "tidepup": {"category": "Seed", "color": "blue", "home": "pond"},
+  "voltmink": {"color": "yellow", "habitat": {"remove": ["pond"]}},
+  "glimmet": {"category": "Glimmer", "habitat": {"add": ["heights"]}},
+  "clodbun": {"habitat": {"hidden": true}}
+ }
+}

@@ -29,6 +29,8 @@ game like any other:
 - `data/world.json` with `data/tilesets/`, `data/maps/` and `data/encounters/`: the world (the Studio's World
   page) and `data/banners/`; `data/scripts/`: the events' scripts (the Scripts page); `data/assets.json`: the
   walker's and the people's sprites, the hut's door and the cave's preview (the Assets page);
+- `data/bestiary.json`: the Starter's bestiary (an entry per Starter creature, one dex, a category, a height and a
+  color, and the habitat over the park, the meadow and the cave), compiled with the world;
 - `data/starter/`: the copy's own Starter battle data (the party, the Ward charm, the field actions), copied from
   the engine's `samples/starter/`; the world, the scripts and the project manifest point at it;
 - `src/sandbox_map.cpp`: the scene (the walker, the overlay, the menu).

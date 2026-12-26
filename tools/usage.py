@@ -70,7 +70,7 @@ CATEGORY_MODULES = {
    "script": "script", "asset": "asset", "map.map": "map", "map.event": "field", "map.object": "overworld",
    "route": "overworld", "map.encounter": "encounter", "map.feature": "map", "seq": "seq", "audio": "audio",
    "effect": "battle", "battle": "battle", "vm.battle": "battle", "vm.anim": "anim", "text": "text",
-   "screen": "screen",
+   "screen": "screen", "bestiary": "save",
 }
 ## Entries another engine module runs than their category's: category -> name -> module (asset kinds another
 ## module draws, script ops of the gameplay modules, battle data parts the gameplay modules hold).

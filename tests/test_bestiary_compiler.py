@@ -1,0 +1,532 @@
+#!/usr/bin/env python3
+"""!The bestiary compiler (tools/bestiary_compiler.py, D-45) on its fixture (tests/data/bestiary): every parameter kind,
+the dexes, the dex count agreement, the habitat from the fixture world's encounter tables and its overrides, unknown
+names, the map-in-no-area warning, the save section's size and bytes, the error messages (they name the file and the
+entry), the ids and the command line. The older save images tests/bestiary_tests.cpp loads are written here
+(`--record` rewrites them; ctest compares them).
+"""
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import bestiary_compiler as bc  # noqa: E402
+import save_layout as sl  # noqa: E402
+
+## The fixture's folder.
+DATA = ROOT / "tests" / "data" / "bestiary"
+## The fixture's bestiary and world.
+MANIFEST = DATA / "bestiary.json"
+WORLD = DATA / "world.json"
+## A variant's path (never on disk: passed as an in-memory source).
+VARIANT = DATA / "variant.json"
+## The Starter's battle manifest (the fixture world's species).
+BATTLE = ROOT / "samples" / "starter" / "battle.json"
+## Rewrite the recorded images instead of comparing them.
+RECORD = "--record" in sys.argv
+if RECORD:
+   sys.argv.remove("--record")
+
+JsonDict = dict[str, Any]
+
+
+def fixture() -> JsonDict:
+   """!The fixture manifest, parsed.
+   @return a fresh copy
+   """
+   return json.loads(MANIFEST.read_text(encoding="utf-8"))
+
+
+def compile_variant(data: JsonDict, **kw: Any) -> dict[str, Any]:
+   """!Compiles an edited manifest (with the fixture's world unless kw says otherwise).
+   @param data  the manifest
+   @param kw    compile_bestiary() keywords
+   @return its result
+   """
+   kw.setdefault("world", WORLD)
+   return bc.compile_bestiary(VARIANT, sources={VARIANT.resolve(): data}, **kw)
+
+
+def param(data: JsonDict, name: str) -> JsonDict:
+   """!One of a manifest's parameters.
+   @param data  the manifest
+   @param name  its name
+   @return it (editable)
+   """
+   return next(p for p in data["parameters"] if p["name"] == name)
+
+
+def entry_of(b: dict[str, Any], key: str) -> int:
+   """!An entry's index (its number - 1).
+   @param b    compile result
+   @param key  its key
+   @return the index
+   """
+   return [e["key"] for e in b["entries"]].index(key)
+
+
+def value(b: dict[str, Any], name: str, key: str) -> Any:
+   """!An entry's compiled value.
+   @param b     compile result
+   @param name  the parameter
+   @param key   the entry
+   @return the value
+   """
+   k = [p["name"] for p in b["params"]].index(name)
+   return b["values"][k][entry_of(b, key)]
+
+
+class FixtureTests(unittest.TestCase):
+   """!The fixture compiled."""
+
+   @classmethod
+   def setUpClass(cls) -> None:
+      """!Compiles it once."""
+      cls.b = bc.compile_bestiary(MANIFEST, world=WORLD)
+
+   def test_entries_and_species(self) -> None:
+      """!Entries in order, a species twice (a form), species indices from the battle manifest."""
+      b = self.b
+      self.assertEqual([e["key"] for e in b["entries"]][:2], ["sproutle", "duskowl"])
+      self.assertEqual(b["species"][0], b["species"][entry_of(b, "sproutle_bloom")])
+      self.assertEqual(b["species_names"][b["species"][1]], "Duskowl")
+
+   def test_dexes(self) -> None:
+      """!"all" keeps every entry in order (no table); a list numbers its entries 1 to M."""
+      national, valley = self.b["dexes"]
+      self.assertIsNone(national["entries"])
+      self.assertEqual(valley["entries"], [2, 1, 3])
+
+   def test_kinds(self) -> None:
+      """!Every kind's value and default; widths follow the ranges."""
+      b = self.b
+      codes = value(b, "category", "sproutle")
+      self.assertEqual(bytes(codes[:-1]), b"Seed")
+      self.assertEqual(value(b, "category", "voltmink"), [0xFF])   # the default: an empty text
+      self.assertEqual(value(b, "height", "duskowl"), 12)
+      self.assertEqual(value(b, "weight", "duskowl"), 10)          # the declared default
+      self.assertEqual(value(b, "color", "tidepup"), 2)
+      self.assertEqual(value(b, "marks", "duskowl"), 0b11)
+      self.assertEqual(value(b, "rival", "sproutle"), b["species"][1])
+      self.assertEqual(value(b, "rival", "duskowl"), bc.NO_VALUE)
+      self.assertEqual(value(b, "home", "tidepup"), 1)
+      self.assertEqual(value(b, "home", "duskowl"), bc.NO_VALUE)
+      self.assertEqual(value(b, "sizes", "sproutle"), [3, 5, 7])
+      by = {p["name"]: p for p in b["params"]}
+      self.assertEqual((by["height"]["bytes"], by["color"]["bytes"], by["marks"]["bytes"]), (2, 1, 1))
+      self.assertEqual((by["temper"]["bytes"], by["temper"]["signed"]), (1, True))
+      self.assertEqual(by["sizes"]["bytes"], 1)
+
+   def test_habitat(self) -> None:
+      """!Areas from the tables: methods merged, conditions every appearance requires; then the overrides."""
+      b = self.b
+      h = b["habitat"]
+      walk, swim, lure = (1 << k for k in range(3))
+      night, rain = 1, 2
+      meadow, pond, heights, cave = range(4)
+      self.assertEqual(h["records"][entry_of(b, "sproutle")], [(meadow, walk, 0)])
+      # Duskowl: night in the east, night and rain in the west: night; the cave at night too
+      self.assertEqual(h["records"][entry_of(b, "duskowl")], [(meadow, walk, night), (cave, walk, night)])
+      # Tidepup: swimming needs nothing, the lure needs rain: nothing every time
+      self.assertEqual(h["records"][entry_of(b, "tidepup")], [(pond, swim | lure, 0)])
+      # Voltmink: the tables put it in the pond too; its override removes it
+      self.assertEqual(h["computed"][entry_of(b, "voltmink")], [(meadow, walk, rain), (pond, lure, rain)])
+      self.assertEqual(h["records"][entry_of(b, "voltmink")], [(meadow, walk, rain)])
+      self.assertEqual(h["records"][entry_of(b, "glimmet")], [(heights, 0, 0)])   # added
+      self.assertTrue(h["hidden"][entry_of(b, "clodbun")])
+      self.assertEqual(h["computed"][entry_of(b, "clodbun")], [(cave, walk, 0)])   # what hiding hides
+      self.assertEqual(h["records"][entry_of(b, "clodbun")], [])
+      self.assertEqual(h["methods"], ["walk", "swim", "lure"])
+      self.assertEqual(h["conditions"], ["night", "rain"])
+
+   def test_map_in_no_area_warns(self) -> None:
+      """!A map with tables in no area: a warning naming the file and the map; its species are left out. The house
+      (no tables) in no area is no warning."""
+      self.assertEqual(self.b["warnings"], [])
+      d = fixture()
+      d["areas"].pop()   # the cave
+      b = compile_variant(d)
+      self.assertEqual(len(b["warnings"]), 1)
+      self.assertIn("variant.json: warning: map 'cave'", b["warnings"][0])
+      self.assertEqual(b["habitat"]["computed"][entry_of(b, "clodbun")], [])   # the cave was its only map
+
+   def test_save_section(self) -> None:
+      """!The section: head 3, 5 per save parameter, then every entry's values (defeated 2 bytes, temper 1)."""
+      n = len(self.b["entries"])
+      self.assertEqual(bc.save_section_bytes(self.b), 3 + 2 * 5 + n * (2 + 1))
+      self.assertEqual(self.b["save_bytes"], n * 3)
+      layout = bc.save_layout(MANIFEST)   # the manifest alone gives the same
+      self.assertEqual(bc.save_section_bytes(layout), bc.save_section_bytes(self.b))
+      payload = bc.save_payload(self.b)
+      self.assertEqual(len(payload), bc.save_section_bytes(self.b))
+      self.assertEqual(payload[-1], 0xFF)   # temper's default -1, one byte
+
+   def test_save_layout_tool(self) -> None:
+      """!tools/save_layout.py adds the Bestiary section when the project names a bestiary."""
+      r = sl.layout(BATTLE, bestiary=MANIFEST)
+      self.assertEqual(r["sections"]["bestiary"], bc.save_section_bytes(self.b))
+      self.assertNotIn("bestiary", sl.layout(BATTLE)["sections"])
+      self.assertEqual(sl.SECTIONS.index("bestiary"), len(sl.SECTIONS) - 1)
+
+   def test_emitters(self) -> None:
+      """!The source defines data(); the ids name parameters, choices, flags, dexes, areas and entries."""
+      cpp = bc.emit_cpp(self.b, debug_names=True)
+      self.assertIn("const capsule::bestiary::Data* capsule::bestiary::data()", cpp)
+      self.assertIn("CAPSULE_EWRAM_BSS uint8_t g_save[21];", cpp)
+      self.assertIn("kEntryNames", cpp)
+      self.assertNotIn("kEntryNames", bc.emit_cpp(self.b))
+      ids = bc.emit_ids(self.b)
+      for name in ("BESTIARY_PARAM_TEMPER = 9", "BESTIARY_CHOICE_COLOR_BLUE = 2", "BESTIARY_FLAG_MARKS_GLOWS = 1",
+                   "BESTIARY_DEX_VALLEY = 1", "BESTIARY_AREA_HEIGHTS = 2", "BESTIARY_AREA_CAVE = 3",
+                   "BESTIARY_ENTRY_CLODBUN = 7", "NUM_BESTIARY_ENTRIES = 7"):
+         self.assertIn(name, ids)
+
+   def test_sizes_and_usage(self) -> None:
+      """!The summary names the ROM, RAM and save bytes; the usage record holds them."""
+      size = bc.sizes(self.b, bc.layout(self.b))
+      self.assertEqual(size["ram"], 21)
+      self.assertEqual(size["save"], 34)
+      self.assertIn("ROM", bc.summary(self.b, size))
+      used = bc.bestiary_usage(self.b, size)
+      self.assertEqual(used["bestiary.bytes"]["save"], 34)
+      self.assertEqual(used["bestiary.feature"]["habitat"], 1)
+      self.assertEqual(used["bestiary.feature"]["save_number"], 2)
+
+
+class KindTests(unittest.TestCase):
+   """!Each kind's rules."""
+
+   def check_error(self, data: JsonDict, *words: str, **kw: Any) -> None:
+      """!Compiling fails with a message holding the file's name and every word.
+      @param data   the manifest
+      @param words  what the message says
+      @param kw     compile_bestiary() keywords
+      """
+      with self.assertRaises(bc.ManifestError) as cm:
+         compile_variant(data, **kw)
+      text = str(cm.exception)
+      self.assertIn("variant.json", text)
+      for w in words:
+         self.assertIn(w, text)
+
+   def test_number(self) -> None:
+      """!A value past the range, a range past the bits; a negative min makes it signed; bits alone give the range."""
+      d = fixture()
+      d["values"]["sproutle"]["weight"] = 10000
+      self.check_error(d, "entry 'sproutle'", "weight", "1 to 9999")
+      d = fixture()
+      param(d, "height")["max"] = 70000
+      self.check_error(d, "parameter 'height'", "16 bits")
+      d = fixture()
+      param(d, "height").update(bits=4, min=-8, max=7)
+      d["values"]["sproutle"]["height"] = -8
+      d["values"]["duskowl"]["height"] = 7
+      b = compile_variant(d)
+      self.assertEqual(value(b, "height", "sproutle"), -8)
+      d = fixture()
+      param(d, "height").update(bits=40)
+      self.check_error(d, "bits", "1 to 32")
+
+   def test_text(self) -> None:
+      """!At most max characters; a character the code page lacks; text is ROM only."""
+      d = fixture()
+      d["values"]["duskowl"]["category"] = "Night Owl Cat"
+      self.check_error(d, "entry 'duskowl'", "13 characters", "at most 12")
+      d = fixture()
+      d["values"]["duskowl"]["category"] = "Owl\u2603"
+      self.check_error(d, "entry 'duskowl'")
+      d = fixture()
+      param(d, "category")["storage"] = "save"
+      self.check_error(d, "parameter 'category'", "ROM data")
+
+   def test_choice_flags_species_area(self) -> None:
+      """!Unknown names of each kind name the entry and list what is known."""
+      for name, bad, word in (("color", "red", "unknown choice 'red'"), ("marks", ["stripes"], "unknown flag"),
+                              ("rival", "Nobody", "unknown species"), ("home", "volcano", "unknown area 'volcano'")):
+         with self.subTest(name=name):
+            d = fixture()
+            d["values"]["sproutle"][name] = bad
+            self.check_error(d, "entry 'sproutle'", word)
+
+   def test_species_needs_battle(self) -> None:
+      """!Without a battle manifest (no world names one either) a species is refused."""
+      d = fixture()
+      d["functions"] = []
+      for v in d["values"].values():
+         v.pop("habitat", None)
+      for e in d["entries"]:
+         e.pop("species")
+      self.check_error(d, "no battle manifest", world=None)
+      d["parameters"] = [p for p in d["parameters"] if p["kind"] != "species"]
+      d["values"]["sproutle"].pop("rival")
+      b = compile_variant(d, world=None)   # without species and the habitat, no world or battle is needed
+      self.assertEqual(b["species"], [bc.NO_VALUE] * len(d["entries"]))
+
+   def test_list(self) -> None:
+      """!At most length items; items follow their kind; a list of texts and a saved list are refused."""
+      d = fixture()
+      d["values"]["sproutle"]["sizes"] = [1, 2, 3, 4]
+      self.check_error(d, "entry 'sproutle'", "up to 3 values")
+      d = fixture()
+      d["values"]["sproutle"]["sizes"] = [300]
+      self.check_error(d, "sizes[0]", "0 to 255")
+      d = fixture()
+      d["parameters"].append({"name": "notes", "kind": "list", "of": "text"})
+      self.check_error(d, "parameter 'notes'", "items' kind")
+      d = fixture()
+      d["parameters"].append({"name": "areas_seen", "kind": "list", "of": "area", "storage": "save"})
+      self.check_error(d, "parameter 'areas_seen'", "ROM data")
+      d = fixture()
+      d["parameters"].append({"name": "haunts", "kind": "list", "of": "area", "length": 2})
+      d["values"]["duskowl"]["haunts"] = ["pond", "meadow"]
+      self.assertEqual(value(compile_variant(d), "haunts", "duskowl"), [1, 0])
+
+   def test_save_parameters(self) -> None:
+      """!A save parameter's values come from play; its kinds are scalars; its flags fit a write's range."""
+      d = fixture()
+      d["values"]["sproutle"]["defeated"] = 3
+      self.check_error(d, "entry 'sproutle'", "save parameter")
+      d = fixture()
+      d["parameters"].append({"name": "seen_marks", "kind": "flags", "storage": "save",
+                              "flags": [f"f{k}" for k in range(32)]})
+      self.check_error(d, "parameter 'seen_marks'", "31 flags")
+      d = fixture()
+      d["parameters"] = [p for p in d["parameters"] if p.get("storage") != "save"]
+      b = compile_variant(d)
+      self.assertEqual(bc.save_section_bytes(b), 0)
+      self.assertEqual(bc.save_payload(b), b"")
+      self.assertNotIn("g_save", bc.emit_cpp(b))
+
+
+class NameTests(unittest.TestCase):
+   """!Unknown and repeated names, and the outline."""
+
+   def check_error(self, data: JsonDict, *words: str, **kw: Any) -> None:
+      """!Compiling fails with a message holding the file's name and every word.
+      @param data   the manifest
+      @param words  what the message says
+      @param kw     compile_bestiary() keywords
+      """
+      KindTests.check_error(self, data, *words, **kw)   # type: ignore[arg-type]
+
+   def test_unknown_names(self) -> None:
+      """!An unknown parameter, entry, key, kind, function kind or map."""
+      d = fixture()
+      d["values"]["sproutle"]["shine"] = 1
+      self.check_error(d, "entry 'sproutle'", "unknown parameter 'shine'")
+      d = fixture()
+      d["values"]["nobody"] = {}
+      self.check_error(d, "unknown entry 'nobody'")
+      d = fixture()
+      param(d, "height")["unit"] = "cm"
+      self.check_error(d, "parameters[1]", "unknown key(s) unit")
+      d = fixture()
+      param(d, "height")["kind"] = "real"
+      self.check_error(d, "kind must be one of")
+      d = fixture()
+      d["functions"][0]["kind"] = "reveal"
+      self.check_error(d, "functions[0]", "habitat")
+      d = fixture()
+      d["areas"][1]["maps"] = ["lake"]
+      self.check_error(d, "areas[1] (pond)", "unknown map 'lake'")
+      d = fixture()
+      d["schema"] = "capsule.bestiary/2"
+      self.check_error(d, "schema")
+
+   def test_repeated_names(self) -> None:
+      """!Entries, parameters, areas and dexes are unique; a dex lists an entry once."""
+      for edit, words in (
+            (lambda d: d["entries"].append({"key": "duskowl"}), ("entries[7]", "'duskowl' given twice")),
+            (lambda d: d["parameters"].append({"name": "color", "kind": "number"}), ("'color' given twice",)),
+            (lambda d: d["areas"].append({"name": "pond"}), ("'pond' given twice",)),
+            (lambda d: d["dexes"][1]["entries"].append("sproutle"), ("dexes[1] (valley)", "listed twice")),
+            (lambda d: d["dexes"][1]["entries"].append("ghost"), ("unknown entry 'ghost'",)),
+            (lambda d: d["functions"].append({"name": "range", "kind": "habitat"}), ("at most one habitat",))):
+         with self.subTest(words=words):
+            d = fixture()
+            edit(d)
+            self.check_error(d, *words)
+
+   def test_default_dex(self) -> None:
+      """!Without "dexes" one dex numbers every entry."""
+      d = fixture()
+      del d["dexes"]
+      b = compile_variant(d)
+      self.assertEqual(b["dexes"], [{"name": "all", "entries": None}])
+
+   def test_dex_count_agreement(self) -> None:
+      """!The project's dex count must equal the entries."""
+      d = fixture()
+      self.check_error(d, "dex has 19 entries", "bestiary has 7", dex_entries=19)
+      self.assertEqual(len(compile_variant(d, dex_entries=7)["entries"]), 7)
+
+   def test_identifiers(self) -> None:
+      """!Two names giving one identifier are refused."""
+      d = fixture()
+      d["areas"].append({"name": "Heights!"})
+      b = compile_variant(d)
+      with self.assertRaises(bc.ManifestError) as cm:
+         bc.emit_ids(b)
+      self.assertIn("BESTIARY_AREA_HEIGHTS", str(cm.exception))
+
+
+class OverrideTests(unittest.TestCase):
+   """!The habitat's overrides."""
+
+   def check_error(self, data: JsonDict, *words: str, **kw: Any) -> None:
+      """!Compiling fails with a message holding the file's name and every word.
+      @param data   the manifest
+      @param words  what the message says
+      @param kw     compile_bestiary() keywords
+      """
+      KindTests.check_error(self, data, *words, **kw)   # type: ignore[arg-type]
+
+   def test_override_errors(self) -> None:
+      """!An unknown area, an area added and removed, a bad key, an override without the function."""
+      d = fixture()
+      d["values"]["glimmet"]["habitat"] = {"add": ["moon"]}
+      self.check_error(d, "entry 'glimmet' habitat add", "unknown area 'moon'")
+      d = fixture()
+      d["values"]["glimmet"]["habitat"] = {"add": ["pond"], "remove": ["pond"]}
+      self.check_error(d, "entry 'glimmet'", "added and removed")
+      d = fixture()
+      d["values"]["glimmet"]["habitat"] = {"only": ["pond"]}
+      self.check_error(d, "entry 'glimmet' habitat", "unknown key(s) only")
+      d = fixture()
+      d["functions"] = []
+      self.check_error(d, "entry 'voltmink'", "unknown parameter 'habitat'")
+
+   def test_added_and_hidden(self) -> None:
+      """!Adding a listed area keeps its methods; hiding drops every record."""
+      d = fixture()
+      d["values"]["sproutle"]["habitat"] = {"add": ["meadow", "pond"]}
+      d["values"]["duskowl"]["habitat"] = {"hidden": True}
+      b = compile_variant(d)
+      self.assertEqual(b["habitat"]["records"][0], [(0, 1, 0), (1, 0, 0)])
+      self.assertEqual(b["habitat"]["records"][1], [])
+
+   def test_habitat_needs_world(self) -> None:
+      """!The habitat function reads the world: without one it is refused."""
+      KindTests.check_error(self, fixture(), "names no world", world=None, battle=BATTLE)   # type: ignore[arg-type]
+
+   def test_area_maps_need_no_world_without_habitat(self) -> None:
+      """!Without the habitat function, areas are names only (an area parameter's values); maps are not checked."""
+      d = fixture()
+      d["functions"] = []
+      for v in d["values"].values():
+         v.pop("habitat", None)
+      b = compile_variant(d, world=None, battle=BATTLE)
+      self.assertIsNone(b["habitat"])
+      self.assertEqual(b["warnings"], [])
+
+
+class CommandLineTests(unittest.TestCase):
+   """!The command line."""
+
+   def run_tool(self, *args: str) -> subprocess.CompletedProcess[str]:
+      """!Runs the compiler.
+      @param args  its arguments
+      @return the run
+      """
+      return subprocess.run([sys.executable, str(ROOT / "tools" / "bestiary_compiler.py"), *args],
+                            capture_output=True, text=True)
+
+   def test_build(self) -> None:
+      """!Writes the source, the ids, the depfile and the usage record; prints the warning and the summary."""
+      with tempfile.TemporaryDirectory() as tmp:
+         out = Path(tmp)
+         r = self.run_tool(str(MANIFEST), str(out / "bestiary.cpp"), "--world", str(WORLD), "--ids",
+                           str(out / "ids.h"), "--depfile", str(out / "b.d"), "--usage",
+                           str(out / "game" / "bestiary.json"), "--dex", "7")
+         self.assertEqual(r.returncode, 0, r.stderr)
+         self.assertEqual(r.stderr, "")
+         self.assertIn("ROM", r.stdout)
+         self.assertIn("encounters", (out / "b.d").read_text(encoding="utf-8"))
+         rec = json.loads((out / "game" / "bestiary.json").read_text(encoding="utf-8"))
+         self.assertEqual(rec["game"], "game")
+         self.assertTrue((out / "ids.h").exists())
+
+   def test_check_alone(self) -> None:
+      """!Without an output it prints each entry's habitat."""
+      r = self.run_tool(str(MANIFEST), "--world", str(WORLD))
+      self.assertEqual(r.returncode, 0, r.stderr)
+      self.assertIn("clodbun: hidden", r.stdout)
+      self.assertIn("duskowl: meadow (walk; requires night), cave (walk; requires night)", r.stdout)
+
+   def test_errors(self) -> None:
+      """!An error names the file; a bad command line prints the usage."""
+      r = self.run_tool(str(MANIFEST), "--world", str(WORLD), "--dex", "3")
+      self.assertEqual(r.returncode, bc.EXIT_ERROR)
+      self.assertIn("bestiary.json: error:", r.stderr)
+      self.assertEqual(self.run_tool().returncode, bc.EXIT_USAGE)
+
+
+## The older images' save parameters: (name, key, width byte, values per entry). The build has defeated (2 bytes)
+## and temper (1 signed byte) over 7 entries.
+MORE = 9
+OLD_DEFEATED_WIDTH = 4
+PAST_RANGE = 70000
+REMOVED_KEY = 0x12345678
+
+
+def older_images() -> dict[str, bytes]:
+   """!The images tests/bestiary_tests.cpp loads (tests/data/bestiary/*.bin).
+   @return {file name: bytes}
+   """
+   def section(n: int, params: list[tuple[int, int, list[int]]]) -> bytes:
+      """!A Bestiary section of n entries."""
+      out = bytearray(bc.le(n, 2) + bytes([len(params)]))
+      for key, width, _vals in params:
+         out += bc.le(key, 4) + bytes([width])
+      for _key, width, vals in params:
+         for v in vals:
+            out += bc.le(v, width & 0x0F)
+      return bytes(out)
+
+   defeated, temper = bc.save_key("defeated"), bc.save_key("temper")
+   # a build with more entries, defeated 4 bytes wide (one value past today's range), a removed parameter
+   more = section(MORE, [(defeated, OLD_DEFEATED_WIDTH, [5, 0, PAST_RANGE, 0, 0, 0, 0, 3, 0]),
+                         (temper, 0x81, [0, -5 & 0xFF, 7, 0, 0, 0, 0, 0, 0]),
+                         (REMOVED_KEY, 1, [7, 0, 0, 0, 0, 0, 0, 0, 0])])
+   # a build with fewer entries and without temper
+   fewer = section(3, [(defeated, 2, [1, 2, 3])])
+   # a width no build writes: refused
+   bad = section(1, [(defeated, 3, [1])])
+   return {"more_entries.bin": sl.assemble({"bestiary": more}), "fewer_entries.bin": sl.assemble({"bestiary": fewer}),
+           "bad_width.bin": sl.assemble({"bestiary": bad})}
+
+
+class ImageTests(unittest.TestCase):
+   """!The images the C++ test loads."""
+
+   def test_images(self) -> None:
+      """!The writer makes the recorded bytes (--record rewrites them)."""
+      for name, data in older_images().items():
+         path = DATA / name
+         if RECORD:
+            path.write_bytes(data)
+         with self.subTest(name=name):
+            self.assertEqual(path.read_bytes(), data)
+
+   def test_payload_matches_the_section(self) -> None:
+      """!save_payload() writes what the engine writes: the head, the keys and widths, the values."""
+      b = bc.compile_bestiary(MANIFEST, world=WORLD)
+      p = bc.save_payload(b, {"defeated": [1, 2, 3, 4, 5, 6, 7]})
+      self.assertEqual(p[:3], bytes([7, 0, 2]))
+      self.assertEqual(p[3:7], bc.le(bc.save_key("defeated"), 4))
+      self.assertEqual(p[7], 2)
+      self.assertEqual(p[12], 1 | bc.SAVE_SIGNED)
+      self.assertEqual(p[13:15], bytes([1, 0]))
+
+
+if __name__ == "__main__":
+   unittest.main()

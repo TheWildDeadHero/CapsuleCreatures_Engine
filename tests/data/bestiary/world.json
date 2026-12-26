@@ -1,0 +1,52 @@
+{
+ "schema": "capsule.world/1",
+ "id": "fixture",
+ "editor": {
+  "notes": "The bestiary fixture's world (tests/test_bestiary_compiler.py, tests/bestiary_tests.cpp): five maps of one ground cell, the encounter tables the habitat reads (see each map's notes); the house has no tables and is in no area of the fixture's bestiary (tests/test_bestiary_compiler.py takes the cave out of its area to see the warning)."
+ },
+ "vehicle_classes": [
+  "foot",
+  "swim"
+ ],
+ "tilesets": {
+  "test": "../maps/tilesets/test.json"
+ },
+ "maps": {
+  "meadow_east": "maps/meadow_east.json",
+  "meadow_west": "maps/meadow_west.json",
+  "pond": "maps/pond.json",
+  "cave": "maps/cave.json",
+  "house": "maps/house.json"
+ },
+ "start": {
+  "map": "meadow_east",
+  "x": 1,
+  "y": 1,
+  "facing": "down"
+ },
+ "battle": "../../../samples/starter/battle.json",
+ "encounter_methods": [
+  {
+   "name": "walk",
+   "trigger": "step",
+   "vehicles": [
+    "foot"
+   ]
+  },
+  {
+   "name": "swim",
+   "trigger": "step",
+   "vehicles": [
+    "swim"
+   ]
+  },
+  {
+   "name": "lure",
+   "trigger": "script"
+  }
+ ],
+ "encounter_conditions": [
+  "night",
+  "rain"
+ ]
+}

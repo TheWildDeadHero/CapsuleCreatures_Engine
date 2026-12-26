@@ -10,6 +10,7 @@
 /// lands (the stack stage, then the caller's Stage), sequences compare by serial-number arithmetic (newer()).
 #include "capsule/save/save.h"
 
+#include "capsule/bestiary/bestiary.h"
 #include "capsule/core/memory.h"
 #include "capsule/dex/dex.h"
 #include "capsule/exclude_config.h"
@@ -56,6 +57,7 @@ constexpr uint8_t kClockVersionNoEvents = 1;   ///< M6a K4: the Clock section be
 constexpr uint8_t kPlotsVersion = 1;      ///< M6a K2: the plots' records.
 constexpr uint8_t kStatsVersion = 1;      ///< G2: the game statistics by key.
 constexpr uint8_t kDexVersion = 1;        ///< G3: the dex's two sets.
+constexpr uint8_t kBestiaryVersion = 1;   ///< D-45: the bestiary's save parameters by key.
 ///@}
 /// Copies of the image a medium keeps at most (the older one takes the next write).
 constexpr int kMaxCopies = 2;
@@ -96,6 +98,8 @@ constexpr int kU16Bytes = 2;
 constexpr int kU32Bytes = 4;
 /// Bits of a 32-bit value.
 constexpr uint32_t kU32Bits = 32;
+/// D-45: the most save parameters an image's Bestiary section may list (the bestiary compiler's parameter limit).
+constexpr uint8_t kMaxBestiaryParams = 64;
 
 /// FNV-1a 32 step.
 /// @param h  hash so far
@@ -1106,6 +1110,126 @@ void decode_dex(Source& s, bool store, Notes* notes)
    }
 }
 
+// -- Bestiary (D-45) -----------------------------------------------------------------------------------------------
+
+/// The build's save parameters.
+/// @return their count (0: no Bestiary section)
+uint8_t bestiary_save_params()
+{
+   const bestiary::Data* d = bestiary::data();
+   uint8_t n = 0;
+   for (uint8_t k = 0; d != nullptr && d->save != nullptr && k < d->param_count; ++k)
+   {
+      n = static_cast<uint8_t>(n + (d->params[k].storage == bestiary::Storage::Save ? 1 : 0));
+   }
+   return n;
+}
+
+/// The entry count, the save parameters (each its key and width byte), then each parameter's value per entry.
+/// @param s  the sink
+void encode_bestiary(Sink& s)
+{
+   const bestiary::Data* d = bestiary::data();
+   put_le(s, d->entries, kU16Bytes);
+   put_le(s, bestiary_save_params(), 1);
+   for (uint8_t k = 0; k < d->param_count; ++k)
+   {
+      const bestiary::Param& p = d->params[k];
+      if (p.storage == bestiary::Storage::Save)
+      {
+         const bool is_signed = (p.flags & bestiary::kFlagSigned) != 0;
+         put_le(s, p.key, kU32Bytes);
+         put_le(s, p.bytes | (is_signed ? bestiary::kSaveSigned : 0u), 1);
+      }
+   }
+   for (uint8_t k = 0; k < d->param_count; ++k)
+   {
+      const bestiary::Param& p = d->params[k];
+      for (uint32_t b = 0; p.storage == bestiary::Storage::Save && b < d->entries * p.bytes; ++b)
+      {
+         put_le(s, d->save[p.offset + b], 1);   // the column as it is: little-endian values, entry by entry
+      }
+   }
+}
+
+/// The build's save parameter of a key.
+/// @param key  the image's key
+/// @return its index, or -1 (none)
+int bestiary_param_of(uint32_t key)
+{
+   const bestiary::Data* d = bestiary::data();
+   for (uint8_t k = 0; d != nullptr && k < d->param_count; ++k)
+   {
+      if (d->params[k].storage == bestiary::Storage::Save && d->params[k].key == key)
+      {
+         return k;
+      }
+   }
+   return -1;
+}
+
+/// Loads (or only checks) the save parameters by key: a value of an entry or a parameter the build lacks is dropped
+/// (noted when it is not 0), a value past the build's range is kept within it (bestiary::set()), and what the image
+/// lacks starts at its default (bestiary::clear()).
+/// @param s      the source over the section
+/// @param store  false: only checked
+/// @param notes  what migrating changed, or nullptr
+/// @return Ok, or OtherShape (more parameters than any build has, or a width that is not 1, 2 or 4 bytes)
+Status decode_bestiary(Source& s, bool store, Notes* notes)
+{
+   if (store)
+   {
+      bestiary::clear();
+   }
+   const auto saved = static_cast<uint16_t>(next_le(s, kU16Bytes));
+   const auto count = static_cast<uint8_t>(next_le(s, 1));
+   if (count > kMaxBestiaryParams)
+   {
+      return Status::OtherShape;
+   }
+   // what each of the image's parameters loads into (the build's parameter, or -1) and its width byte: 2 bytes each
+   // on the stack (the GBA reads with its stage there too)
+   int8_t into[kMaxBestiaryParams];
+   uint8_t widths[kMaxBestiaryParams];
+   for (uint8_t i = 0; i < count; ++i)
+   {
+      into[i] = static_cast<int8_t>(bestiary_param_of(next_le(s, kU32Bytes)));
+      widths[i] = static_cast<uint8_t>(next_le(s, 1));
+      const uint32_t bytes = widths[i] & bestiary::kSaveWidthMask;
+      if (bytes != 1 && bytes != bestiary::kU16Bytes && bytes != bestiary::kU32Bytes)
+      {
+         return Status::OtherShape;
+      }
+   }
+   for (uint8_t i = 0; i < count; ++i)
+   {
+      const auto bytes = static_cast<uint8_t>(widths[i] & bestiary::kSaveWidthMask);
+      const bool is_signed = (widths[i] & bestiary::kSaveSigned) != 0;
+      for (uint32_t e = 1; e <= saved; ++e)
+      {
+         uint8_t raw[bestiary::kU32Bytes] = {};
+         for (uint8_t b = 0; b < bytes; ++b)
+         {
+            raw[b] = static_cast<uint8_t>(next_le(s, 1));
+         }
+         const int32_t v = bestiary::load_value(raw, bytes, is_signed);
+         if (!store)
+         {
+            continue;
+         }
+         if (into[i] >= 0 && e <= bestiary::entries())
+         {
+            bestiary::set(static_cast<uint16_t>(e), static_cast<uint8_t>(into[i]), v);
+         }
+         else if (v != 0 && notes != nullptr)
+         {
+            ++notes->dropped_bestiary;
+         }
+      }
+   }
+   return Status::Ok;
+}
+
 // -- Nursery (B2) --------------------------------------------------------------------------------------------------
 
 /// The build's nursery slots (its data only: a program that saves needs no nursery code).
@@ -1709,6 +1833,8 @@ uint8_t version_of(Section id)
       return kStatsVersion;
    case Section::Dex:
       return kDexVersion;
+   case Section::Bestiary:
+      return kBestiaryVersion;
    default:
       return kScriptVersion;
    }
@@ -1748,6 +1874,9 @@ void encode(Sink& s, Section id, const Sources& src)
       break;
    case Section::Dex:
       encode_dex(s);     // G3: the build's dex (dex::data())
+      break;
+   case Section::Bestiary:
+      encode_bestiary(s);   // D-45: the build's bestiary (bestiary::data())
       break;
    default:
       encode_script(s);
@@ -1826,6 +1955,8 @@ Status decode(Source& s, Section id, const Sources& dst, bool store, Notes* note
    case Section::Dex:
       decode_dex(s, store, notes);
       return Status::Ok;
+   case Section::Bestiary:
+      return decode_bestiary(s, store, notes);
    default:
       return decode_script(s, store, notes);
    }
@@ -1870,6 +2001,9 @@ void load_empty(Section id, const Sources& dst)
       break;
    case Section::Dex:
       dex::clear();     // G3: a save from before the dex: nothing seen or caught
+      break;
+   case Section::Bestiary:
+      bestiary::clear();   // D-45: a save from before the save parameters: each at its default
       break;
    default:
    {
@@ -1956,6 +2090,12 @@ uint32_t section_size(Section s)
    case Section::Dex:
       // G3: only a build whose project declares a dex
       return dex::entries() == 0 ? 0 : kDexHeadBytes + kDexSets * dex::set_bytes(dex::entries());
+   case Section::Bestiary:
+   {
+      // D-45: only a build whose bestiary declares save parameters
+      const uint32_t n = bestiary_save_params();
+      return n == 0 ? 0 : kBestiaryHeadBytes + n * kBestiaryParamBytes + bestiary::data()->save_bytes;
+   }
    case Section::Script:
    {
       uint32_t n = 0;
@@ -2312,6 +2452,14 @@ CAPSULE_WEAK const capsule::plots::Data* capsule::plots::data()
 /// here, with the save, like plots::data()).
 /// @return nullptr
 CAPSULE_WEAK const capsule::dex::Data* capsule::dex::data()
+{
+   return nullptr;
+}
+
+/// D-45: the engine's default: no bestiary (a project whose project.json names a "bestiary" defines it, capsule_game();
+/// here, with the save, like dex::data()).
+/// @return nullptr
+CAPSULE_WEAK const capsule::bestiary::Data* capsule::bestiary::data()
 {
    return nullptr;
 }

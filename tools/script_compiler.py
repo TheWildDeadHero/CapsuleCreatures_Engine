@@ -522,6 +522,9 @@ DEX_WORD, DEX_KINDS, DEX_REGIONAL = "dex", VM.words("DexOp"), "regional"
 SAVE_WORD = "save"
 ## C21: the dex kinds that answer one species, and the one that answers nothing.
 DEX_SPECIES_KINDS, DEX_ENABLE = ("seen species", "caught species"), "enable national"
+## D-45: the dex kinds that read the bestiary, each with two operands (an entry and a parameter, an entry and an
+## area, a dex and an entry).
+DEX_BESTIARY_KINDS = ("param", "area", "number")
 ## C18: the operand naming a map's index (`map(Name)`, the numbering the map_index query answers).
 MAP_REF_WORD = "map"
 ## C16: the statement word of the storage queries (`boxes <kind> -> var(v);`).
@@ -2144,7 +2147,9 @@ class Parser:
 
    def dex_statement(self, t: Token) -> Node:
       """!C21: `dex seen|caught [regional] -> var(v);`, `dex seen|caught species <s> -> var(v);`,
-      `dex complete [regional] -> var(v);`, `dex national -> var(v);` or `dex enable national;`.
+      `dex complete [regional] -> var(v);`, `dex national -> var(v);` or `dex enable national;`; D-45: `dex param
+      <entry> <param> -> var(v);`, `dex area <entry> <area> -> var(v);` or `dex number <dex> <entry> -> var(v);`
+      (the bestiary's ids as numbers or constants).
       @param t  the statement's first token
       @return its node
       """
@@ -2153,7 +2158,10 @@ class Parser:
       kind = first
       species = None
       regional = False
-      if first in ("seen", "caught") and self.accept("species"):
+      operands = None
+      if first in DEX_BESTIARY_KINDS:
+         operands = [self.operand(), self.operand()]
+      elif first in ("seen", "caught") and self.accept("species"):
          kind = f"{first} species"
          species = self.operand()
       elif first == DEX_ENABLE.split()[0]:
@@ -2167,7 +2175,7 @@ class Parser:
       self.expect("->")
       result = self.var_ref().text
       self.expect(";")
-      return Node("dex", t, kind=kind, regional=regional, species=species, result=result)
+      return Node("dex", t, kind=kind, regional=regional, species=species, result=result, operands=operands)
 
    def text_ref(self) -> Node:
       """!Parses a text: a string literal, text:key or (C19) `buffer(N)`, a game text buffer.
@@ -4505,6 +4513,8 @@ class Compiler:
             e.u16(self.var_id(s["result"], s))
          if s["species"] is not None:
             self.emit_operand(e, s["species"])
+         for o in s.get("operands") or ():   # D-45: the bestiary kinds' two operands
+            self.emit_operand(e, o)
          return True
       if k == "boxes":   # C16: the kind, the result
          e.op("Boxes")

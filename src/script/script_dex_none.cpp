@@ -36,4 +36,25 @@ CAPSULE_WEAK void enable_national()
 {
 }
 
+CAPSULE_WEAK int32_t param(int32_t entry, int32_t id)
+{
+   (void)entry;
+   (void)id;
+   return 0;
+}
+
+CAPSULE_WEAK int32_t in_area(int32_t entry, int32_t area)
+{
+   (void)entry;
+   (void)area;
+   return 0;
+}
+
+CAPSULE_WEAK int32_t number(int32_t dex, int32_t entry)
+{
+   (void)dex;
+   (void)entry;
+   return 0;
+}
+
 } // namespace capsule::script::dex

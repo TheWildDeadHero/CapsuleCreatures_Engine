@@ -1,0 +1,52 @@
+{
+ "schema": "capsule.world/1",
+ "id": "sandbox",
+ "editor": {
+  "notes": "The bestiary sandbox's world (simple shapes): five maps of one grass cell whose encounter tables the habitat reads (see each map's notes). The sandbox never walks it: the bestiary compiler reads its tables, and the areas group its maps (data/bestiary.json)."
+ },
+ "vehicle_classes": [
+  "foot",
+  "swim"
+ ],
+ "tilesets": {
+  "shapes": "tilesets/shapes.json"
+ },
+ "maps": {
+  "meadow_east": "maps/meadow_east.json",
+  "meadow_west": "maps/meadow_west.json",
+  "pond": "maps/pond.json",
+  "cave": "maps/cave.json",
+  "house": "maps/house.json"
+ },
+ "start": {
+  "map": "meadow_east",
+  "x": 1,
+  "y": 1,
+  "facing": "down"
+ },
+ "battle": "../../../samples/starter/battle.json",
+ "encounter_methods": [
+  {
+   "name": "walk",
+   "trigger": "step",
+   "vehicles": [
+    "foot"
+   ]
+  },
+  {
+   "name": "swim",
+   "trigger": "step",
+   "vehicles": [
+    "swim"
+   ]
+  },
+  {
+   "name": "lure",
+   "trigger": "script"
+  }
+ ],
+ "encounter_conditions": [
+  "night",
+  "rain"
+ ]
+}
