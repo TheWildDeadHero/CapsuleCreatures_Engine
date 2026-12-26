@@ -164,6 +164,19 @@ struct Screen
    uint8_t pan_speed;      ///< 1-4.
 };
 
+/// D-36 §3.2 F3: the step events of one frame (namespace step, in the profile's order).
+struct StepRun
+{
+   bool has;               ///< One was taken.
+   bool controls_free;     ///< The field's controls were free (else only the event, and frame_trigger, run).
+   bool stepped;           ///< The walker finished a step this frame.
+   bool forced_move;       ///< It ended a jump, a slide or a push.
+   bool no_step_cell;      ///< The walker's cell is one of the profile's no_step_on kinds.
+   bool taken;             ///< A check took the frame.
+   bool on_frame;          ///< on_frame found a trigger (its script starts with the event's turn).
+   uint16_t frame_script;  ///< Its script.
+};
+
 /// Runner state.
 struct State
 {
@@ -187,8 +200,15 @@ struct State
    uint32_t steps_seen;                          ///< The walker's steps the field effects counted (F1).
    uint8_t darkness;                             ///< F2: the shown map's darkness level (0: lit).
    bool dark_shown;                              ///< F2: the darkness's window and blend are set.
+   StepRun step;                                 ///< D-36 §3.2 F3: the frame's step events.
+   uint8_t spotter;                              ///< D-36 §3.2 F3: the spotter whose script runs (has_spotter).
+   bool has_spotter;                             ///< D-36 §3.2 F3: a spotter's script runs (BSS: false at boot).
+   bool script_was_running;                      ///< D-36 §3.2 F3: the main script ran at the last script stage.
 };
 CAPSULE_EWRAM_BSS State g{};   ///< The runner (D-42: EWRAM, the main loop's).
+/// D-36 §3.2 F3: the field's event the step events took this frame (outside State: FieldEvent's defaults are not
+/// zero, which the EWRAM BSS section does not allow).
+field::FieldEvent g_step_event{};
 /// The location preview's player (about 1 KB, used only while a preview
 /// plays): EWRAM, as battle::presenter_view keeps its own. A build that leaves the sequence module out (D-36
 /// package 3) uses it only in discarded statements, so it is not emitted.
@@ -1361,6 +1381,12 @@ void text_layer()
 void script()
 {
    capsule::script::update(g.main);
+   const bool running = capsule::script::running(g.main);
+   if (g.script_was_running && !running)
+   {
+      end_field_script();   // D-36 §3.2 F3: the profile's end hook, the spotters' sight
+   }
+   g.script_was_running = running;
 }
 
 void field_held()
@@ -1375,49 +1401,205 @@ void release()
 
 void field(const capsule::field::Intent& intent)
 {
+   // D-36 §3.2 F3: the step the field takes is the step events' input
+   const uint32_t steps = capsule::field::walker().steps;
+   const capsule::field::Motion before = capsule::field::walker().motion;
    capsule::field::update(intent);
+   g.step.stepped = capsule::field::walker().steps != steps;
+   g.step.forced_move = before == capsule::field::Motion::Jumping || before == capsule::field::Motion::Sliding ||
+                        before == capsule::field::Motion::Pushed;
 }
 
 void take_event()
 {
-   capsule::field::FieldEvent e{};
-   if (capsule::field::take_event(&e))
-   {
-      g.last = e.source;
-      if (e.what == capsule::field::Request::Warp)
-      {
-         CAPSULE_FIELD_MARK("event_warp");
-         begin(e.map, e.x, e.y, capsule::script::kKeepFacing, e.transition, e.at_x, e.at_y);
-      }
-      else if (e.what == capsule::field::Request::Script)
-      {
-         CAPSULE_FIELD_MARK("event_script");
-         run_main(e.script, e.object);
-      }
-   }
-   else if (!capsule::field::has_event())
-   {
-      capsule::script::ScriptId fired{};
-      uint16_t expiry = capsule::script::kNoExpiryScript;
-      if (!capsule::field::locked() && expired_message(expiry))
-      {
-         CAPSULE_FIELD_MARK("expiry");
-         capsule::field::lock();   // F1: a timed field effect ended: its expiry message, as a trigger's script runs
-         run_main(expiry, capsule::field::kNoObject);
-      }
-      else if (!capsule::field::locked() && capsule::script::poll_triggers(fired))
-      {
-         CAPSULE_FIELD_MARK("trigger");
-         capsule::field::lock();
-         run_main(static_cast<uint16_t>(fired), capsule::field::kNoObject);
-      }
-   }
+   g.step.controls_free = true;   // the runner's own frame: expiry and trigger look at the field's lock themselves
+   profile::step_events();        // D-36 §3.2 F3: the profile's step events (by default: event, expiry, trigger)
 }
 
 void field_effects()
 {
    count_field_effects();
 }
+
+}   // namespace stage
+
+namespace step
+{
+
+void begin(uint32_t no_step_kinds)
+{
+   StepRun& r = g.step;
+   g_step_event = capsule::field::FieldEvent{};
+   r.has = capsule::field::take_event(&g_step_event);
+   r.taken = false;
+   r.on_frame = false;
+   r.frame_script = 0;
+   r.no_step_cell = false;
+   const map::Map* m = map::current();
+   if (m != nullptr && no_step_kinds != 0)
+   {
+      const capsule::field::Walker& w = capsule::field::walker();
+      const auto kind = static_cast<unsigned>(map::behavior(map::cell_at(*m, w.x, w.y)).kind);
+      r.no_step_cell = (no_step_kinds >> kind & 1u) != 0;
+   }
+}
+
+bool locked()
+{
+   return !g.step.controls_free;
+}
+
+bool spotter()
+{
+   StepRun& r = g.step;
+   if (r.has && g_step_event.source == capsule::field::Source::Spotter)
+   {
+      r.taken = true;
+   }
+   return r.has && g_step_event.source == capsule::field::Source::Spotter;
+}
+
+bool on_frame()
+{
+   StepRun& r = g.step;
+   capsule::script::ScriptId id{};
+   if (!r.taken && !capsule::script::running(g.main) && capsule::script::poll_triggers(id))
+   {
+      r.on_frame = true;
+      r.frame_script = static_cast<uint16_t>(id);
+      r.taken = true;
+      return true;
+   }
+   return false;
+}
+
+bool stepping()
+{
+   const StepRun& r = g.step;
+   return r.stepped && !r.taken && !r.no_step_cell;
+}
+
+Info info()
+{
+   return Info{g.step.forced_move, g.step.has};
+}
+
+bool step_script(uint16_t id)
+{
+   StepRun& r = g.step;
+   if (r.has || id == kNoScript)
+   {
+      return false;
+   }
+   capsule::field::lock();
+   start_field_script(id, capsule::field::kNoObject, capsule::field::Source::StepHook);
+   r.taken = true;
+   return true;
+}
+
+bool checking()
+{
+   const StepRun& r = g.step;
+   return !r.has && !r.taken && !r.no_step_cell;
+}
+
+bool stepped()
+{
+   return g.step.stepped;
+}
+
+bool has_event()
+{
+   return g.step.has;
+}
+
+const capsule::field::FieldEvent& field_event()
+{
+   return g_step_event;
+}
+
+Taken event()
+{
+   StepRun& r = g.step;
+   if (!r.has)
+   {
+      return frame_script() ? Taken::FrameScript : Taken::None;
+   }
+   r.taken = true;
+   g.last = g_step_event.source;
+   if (g_step_event.what == capsule::field::Request::Warp)
+   {
+      const capsule::field::FieldEvent& e = g_step_event;
+      capsule::overworld::begin(e.map, e.x, e.y, capsule::script::kKeepFacing, e.transition, e.at_x,
+                                e.at_y);   // the warp (not step::begin)
+      return Taken::Warp;
+   }
+   if (g_step_event.what == capsule::field::Request::Script)
+   {
+      start_field_script(g_step_event.script, g_step_event.object, g_step_event.source);
+      return Taken::Script;
+   }
+   return Taken::None;
+}
+
+bool frame_script()
+{
+   StepRun& r = g.step;
+   if (!r.on_frame || capsule::script::running(g.main))
+   {
+      return false;
+   }
+   capsule::field::lock();
+   start_field_script(r.frame_script, capsule::field::kNoObject, capsule::field::Source::Trigger);
+   return true;
+}
+
+bool expiry()
+{
+   StepRun& r = g.step;
+   uint16_t script = capsule::script::kNoExpiryScript;
+   if (!r.taken && !capsule::field::has_event() && !capsule::field::locked() && expired_message(script))
+   {
+      capsule::field::lock();   // F1: a timed field effect ended: its expiry message, as a trigger's script runs
+      start_field_script(script, capsule::field::kNoObject, capsule::field::Source::Trigger);
+      r.taken = true;
+      return true;
+   }
+   return false;
+}
+
+bool trigger()
+{
+   StepRun& r = g.step;
+   capsule::script::ScriptId fired{};
+   if (!r.taken && !capsule::field::has_event() && !capsule::field::locked() &&
+       capsule::script::poll_triggers(fired))
+   {
+      capsule::field::lock();
+      start_field_script(static_cast<uint16_t>(fired), capsule::field::kNoObject, capsule::field::Source::Trigger);
+      r.taken = true;
+      return true;
+   }
+   return false;
+}
+
+bool frame_trigger()
+{
+   capsule::script::ScriptId fired{};
+   if (!capsule::script::running(g.main) && !capsule::field::has_event() && capsule::script::poll_triggers(fired))
+   {
+      capsule::field::lock();
+      start_field_script(static_cast<uint16_t>(fired), capsule::field::kNoObject, capsule::field::Source::Trigger);
+      g.step.taken = true;
+      return true;
+   }
+   return false;
+}
+
+}   // namespace step
+
+namespace stage
+{
 
 void parallel()
 {
@@ -1501,6 +1683,57 @@ void set_arrival_exit(ArrivalExit exit)
 bool warp_loading()
 {
    return g.trans.phase == Phase::Covered && g.trans.covered > 0;
+}
+
+void step_events(bool stepped, bool forced_move, bool controls_free)
+{
+   g.step.stepped = stepped;
+   g.step.forced_move = forced_move;
+   g.step.controls_free = controls_free;
+   profile::step_events();
+}
+
+void start_field_script(uint16_t script, uint8_t object, field::Source source)
+{
+   profile::script_starting(ScriptStart{script, object, source});
+   run_main(script, object);
+   g.has_spotter = source == field::Source::Spotter && object != field::kNoObject;
+   g.spotter = object;
+   g.script_was_running = true;
+}
+
+void end_field_script()
+{
+   profile::script_ended();
+   if (profile::spotters_stop() && g.has_spotter)
+   {
+      // The spotters the script was started for stop spotting until they spawn again: the whole group when it
+      // was the group's first (C1b), else the one
+      const field::SpotterGroup& group = field::spotters();
+      if (group.count > 0 && group.objects[0] == g.spotter)
+      {
+         for (uint8_t i = 0; i < group.count; ++i)
+         {
+            field::stop_sight(group.objects[i]);
+         }
+      }
+      else
+      {
+         field::stop_sight(g.spotter);
+      }
+   }
+   g.has_spotter = false;
+   g.script_was_running = false;
+}
+
+uint8_t field_script_spotter()
+{
+   return g.has_spotter ? g.spotter : field::kNoObject;
+}
+
+script::Context& main_context()
+{
+   return g.main;
 }
 
 void step_warp()

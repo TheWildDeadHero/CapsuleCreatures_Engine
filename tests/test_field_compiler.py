@@ -158,6 +158,58 @@ class FieldCompilerTests(unittest.TestCase):
                fc.check_profile(bad, "test")
             self.assertIn(message, str(caught.exception))
 
+   def test_step_events(self) -> None:
+      """!D-36 §3.2 F3: the step events (the default order, every item, the locked branch, the no-step kinds), the
+      scripts' hooks and their declarations, and each refusal."""
+      default = fc.emit_cpp("d.json", fc.check_profile(SMALL, "small"), False, None)
+      self.assertIn("step::begin(0u);", default)
+      self.assertIn("   switch (step::event())", default)
+      self.assertIn("case step::Taken::Warp:\n      CAPSULE_FIELD_MARK(\"event_warp\");", default)
+      self.assertIn("   if (step::expiry())\n   {\n      CAPSULE_FIELD_MARK(\"expiry\");", default)
+      self.assertLess(default.index("step::expiry()"), default.index("step::trigger()"))
+      self.assertIn("bool profile::spotters_stop()\n{\n   return false;", default)
+      data = copy.deepcopy(SMALL)
+      data["step_events"] = {"order": ["spotter", "on_frame", {"on_step": "hook_script:took"},
+                                       {"check": "hook:wild"}, {"event": "hook_event:request"}, "frame_trigger"],
+                             "no_step_on": ["push", "slide"]}
+      data["scripts"] = {"start": "hook_start:began", "end": "hook:ended", "spotters_stop": True}
+      profile = fc.check_profile(data, "full")
+      self.assertEqual(profile.no_step_on, ["slide", "push"])
+      code = fc.emit_cpp("full.json", profile, False, "full_hooks.h")
+      self.assertIn("BehaviorKind::Slide)) | (1u << static_cast<unsigned>(capsule::map::BehaviorKind::Push))", code)
+      self.assertIn("if (step::step_script(hooks::took(step::info())))", code)
+      self.assertIn("hooks::wild(step::stepped());", code)
+      self.assertIn("hooks::request(step::field_event());", code)
+      locked = code[code.index("if (step::locked())"):code.index("if (step::spotter())")]
+      self.assertIn("hooks::request(step::field_event());", locked)   # the event and frame_trigger run locked
+      self.assertIn("if (step::frame_trigger())", locked)
+      self.assertIn("hooks::began(start);", code)
+      self.assertIn("CAPSULE_FIELD_MARK(\"ended\");\n   hooks::ended();", code)
+      hooks = fc.emit_hooks("full.json", profile)
+      self.assertIn("uint16_t took(const capsule::overworld::step::Info& step);", hooks)
+      self.assertIn("void wild(bool stepped);", hooks)
+      self.assertIn("void request(const capsule::field::FieldEvent& event);", hooks)
+      self.assertIn("void began(const capsule::overworld::ScriptStart& start);", hooks)
+      self.assertIn("void ended();", hooks)
+      for steps, scripts, message in [
+         ({"order": ["spotter"]}, None, "\"event\" exactly once"),
+         ({"order": ["event", "event"]}, None, "more than once"),
+         ({"order": ["event", "walk"]}, None, "one of spotter"),
+         ({"order": ["event"], "no_step_on": ["ice"]}, None, "no_step_on: a list of"),
+         ({"order": ["event", {"on_step": "hook:took"}]}, None, "\"hook_script:NAME\""),
+         ({"order": ["event", {"check": "hook:tick"}]}, None, "already used as another kind"),
+         ({"events": []}, None, "{\"order\""),
+         ({"order": ["event"]}, {"begin": "hook:x"}, "an object of"),
+      ]:
+         bad = copy.deepcopy(SMALL)
+         bad["step_events"] = steps
+         if scripts is not None:
+            bad["scripts"] = scripts
+         with self.subTest(message=message):
+            with self.assertRaises(fc.FieldError) as caught:
+               fc.check_profile(bad, "test")
+            self.assertIn(message, str(caught.exception))
+
    def test_command(self) -> None:
       """!The command writes both files, and refuses hooks without --hooks."""
       with tempfile.TemporaryDirectory() as folder:

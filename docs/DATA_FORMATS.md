@@ -559,3 +559,28 @@ order, the engine's default profile (`src/overworld/field_default.json`).
   (`arrive_with`) names how the walker leaves the landing cell with `overworld::set_arrival_exit()` (a door or one
   step forward); `overworld::warp_loading()` says when the covered frames count.
 - **The fade rules** only ever turn a warp's fade white (D-36 §3.2 F2c): a white transition stays white.
+- **The step events** (D-36 §3.2 F3, optional `"step_events"`): the checks the `take_event` stage (or a game's own
+  frame, `overworld::step_events(stepped, forced_move, controls_free)`) makes after the field moved:
+  `{"order": [...], "no_step_on": [KIND, ...]}`. The field's event is taken first; the first check that takes the
+  frame wins; while the field's controls are locked only `event` and `frame_trigger` run. The items:
+  - `"spotter"`: the event is a spotter's (it takes the frame);
+  - `"on_frame"`: an on-frame trigger fires (no script running); its script starts at `event`'s turn when no event
+    was taken;
+  - `{"on_step": "hook_script:NAME"}`: a finished step, on a cell whose behaviour kind is not in `no_step_on`:
+    `uint16_t NAME(const overworld::step::Info&)` (a forced move; an event waits) names a script or
+    `step::kNoScript`. The script starts (the field locked) when no event waits;
+  - `{"check": "hook:NAME"}`: nothing took the frame, no event waits, not a `no_step_on` cell:
+    `void NAME(bool stepped)` (an encounter check);
+  - `"event"`, or `{"event": "hook_event:NAME"}` (`void NAME(const field::FieldEvent&)`: the game handles it),
+    exactly once;
+  - `"expiry"`, `"trigger"`: a timed field effect's message, an on-frame trigger, when nothing took the frame and
+    the field is free;
+  - `"frame_trigger"`: an on-frame trigger whenever no script runs and no event waits.
+
+  Without the key the order is `event`, `expiry`, `trigger` (the runner's before F3). `no_step_on` names kinds of
+  `slide`, `ledge`, `push`, `counter`.
+- **The field scripts** (D-36 §3.2 F3, optional `"scripts"`): `start` (`"hook_start:NAME"`:
+  `void NAME(const overworld::ScriptStart&)` before a field script starts in the main context), `end`
+  (`"hook:NAME"` once it ended), `spotters_stop` (true: a spotter's script ended stops its group's sight until it
+  spawns again). A game's own frame starts scripts with `overworld::start_field_script()`, runs them in
+  `overworld::main_context()` and calls `overworld::end_field_script()` once one stopped.

@@ -1,0 +1,160 @@
+/// @file
+/// D-36 §3.2 F3: the step events and the field scripts' hooks (tests/data/field_profiles/steps.json) on the map
+/// tests' world, driven as a game whose frame is its own drives them (overworld::step_events()):
+/// - a finished step: the on_step hook is told the step (a forced move) and the script it names starts (the start
+///   hook sees it, as a step hook's); the check does not run then;
+/// - a step hook naming no script: the check runs, told the step; no step: the check runs, the hook does not;
+/// - the controls locked: neither runs;
+/// - the end hook once the script ends; a spotter's script ending stops its sight (spotters_stop).
+#include "capsule/field/field.h"
+#include "capsule/gfx/palette.h"
+#include "capsule/gfx/sprites.h"
+#include "capsule/overworld/overworld.h"
+#include "capsule/overworld/stages.h"
+#include "capsule/overworld/trace.h"
+#include "capsule/script/script.h"
+#include "capsule/text/placeholder.h"
+
+#include "steps_hooks.h"
+#include "test_map_script_ids.h"
+#include "test_world_ids.h"
+
+#include <cstdio>
+
+namespace
+{
+
+using namespace capsule;
+
+constexpr int kPlazaX = 4;         ///< Where the plaza is entered.
+constexpr int kPlazaY = 4;         ///< Its row.
+constexpr uint8_t kObject = 0;     ///< The plaza's object the spotter's script is started for.
+constexpr int kMostFrames = 600;   ///< A script that runs longer fails the test.
+
+int g_checks = 0;                  ///< Checks made.
+int g_failures = 0;                ///< Failed checks.
+int g_steps = 0;                   ///< took_step() calls.
+overworld::step::Info g_info{};    ///< What the last one was told.
+uint16_t g_step_answer = overworld::step::kNoScript;   ///< What took_step() answers.
+int g_checked = 0;                 ///< encounter_check() calls.
+bool g_checked_stepped = false;    ///< What the last one was told.
+int g_starts = 0;                  ///< script_start() calls.
+overworld::ScriptStart g_start{};  ///< What the last one saw.
+int g_ends = 0;                    ///< script_end() calls.
+
+/// One check.
+/// @param ok    it holds
+/// @param what  what is checked
+void check(bool ok, const char* what)
+{
+   ++g_checks;
+   if (!ok)
+   {
+      ++g_failures;
+      std::printf("FAIL: %s\n", what);
+   }
+}
+
+/// Runs the main script to its end, as a game's own frame does, then ends it.
+void run_script_out()
+{
+   for (int i = 0; i < kMostFrames && script::running(overworld::main_context()); ++i)
+   {
+      script::frame();
+      script::update(overworld::main_context());
+   }
+   script::stop(overworld::main_context());
+   overworld::end_field_script();
+   field::release();
+}
+
+/// The step events of a game's own frame.
+void steps()
+{
+   CAPSULE_FIELD_SECTION("start");
+   overworld::start(world_ids::MAP_PLAZA, kPlazaX, kPlazaY, field::DIR_DOWN);
+   for (int i = 0; i < kMostFrames && (overworld::transitioning() || overworld::script_running()); ++i)
+   {
+      overworld::update(field::Intent{});
+   }
+   field::release();
+
+   // A finished step: the hook names a script; it starts (the start hook first); no check
+   CAPSULE_FIELD_SECTION("step_script");
+   g_step_answer = static_cast<uint16_t>(::script_ids::SCRIPT_HOOK_SCRIPT);
+   overworld::step_events(true, true, true);
+   CAPSULE_FIELD_END_FRAME();
+   check(g_steps == 1 && g_info.forced_move && !g_info.event, "the step hook is told the step");
+   check(g_starts == 1 && g_start.script == g_step_answer && g_start.source == field::Source::StepHook,
+         "its script starts after the start hook");
+   check(script::running(overworld::main_context()) && field::locked(), "the script runs, the field locked");
+   check(g_checked == 0, "no check once a script took the frame");
+   run_script_out();
+   check(g_ends == 1, "the end hook once it ended");
+
+   // The hook names none: the check runs, told the step; with no step it runs too, the hook does not
+   CAPSULE_FIELD_SECTION("check");
+   g_step_answer = overworld::step::kNoScript;
+   overworld::step_events(true, false, true);
+   CAPSULE_FIELD_END_FRAME();
+   check(g_steps == 2 && g_checked == 1 && g_checked_stepped, "a step with no script: the check");
+   overworld::step_events(false, false, true);
+   CAPSULE_FIELD_END_FRAME();
+   check(g_steps == 2 && g_checked == 2 && !g_checked_stepped, "no step: the check alone");
+
+   // The controls locked: neither
+   CAPSULE_FIELD_SECTION("locked");
+   overworld::step_events(true, false, false);
+   CAPSULE_FIELD_END_FRAME();
+   check(g_steps == 2 && g_checked == 2, "locked controls: no step hook, no check");
+
+   // A spotter's script: its sight stops when it ends
+   CAPSULE_FIELD_SECTION("spotter");
+   check(field::object_count() > kObject && field::object(kObject) != nullptr, "the plaza has an object");
+   overworld::start_field_script(static_cast<uint16_t>(::script_ids::SCRIPT_HOOK_SCRIPT), kObject,
+                                 field::Source::Spotter);
+   check(overworld::field_script_spotter() == kObject && g_start.object == kObject, "a spotter's script");
+   run_script_out();
+   check(field::object(kObject)->blind, "its sight stops once it ends");
+   check(overworld::field_script_spotter() == field::kNoObject, "no spotter's script after it");
+}
+
+}   // namespace
+
+/// @name The profile's hooks (steps_hooks.h)
+///@{
+uint16_t capsule::overworld::hooks::took_step(const capsule::overworld::step::Info& step)
+{
+   ++g_steps;
+   g_info = step;
+   return g_step_answer;
+}
+
+void capsule::overworld::hooks::encounter_check(bool stepped)
+{
+   ++g_checked;
+   g_checked_stepped = stepped;
+}
+
+void capsule::overworld::hooks::script_start(const capsule::overworld::ScriptStart& start)
+{
+   ++g_starts;
+   g_start = start;
+}
+
+void capsule::overworld::hooks::script_end()
+{
+   ++g_ends;
+}
+///@}
+
+int main()
+{
+   gfx::palette::reset();
+   gfx::sprites::reset();
+   script::clear_all();
+   text::set_field_resolver(script::placeholder_text);
+   steps();
+   std::printf("field_step_tests: %d checks, %d failed\n", g_checks, g_failures);
+   return g_failures == 0 ? 0 : 1;
+}
