@@ -64,6 +64,32 @@ struct ScriptStart
    capsule::field::Source source;  ///< Why it starts.
 };
 
+/// D-36 §3.2 F4b: where a script's or a slot's warp comes from (the profile's warp "starting" hook is told).
+enum class WarpFrom : uint8_t
+{
+   Script,     ///< A script's warp command (script::world::warp()).
+   Next,       ///< `warp to next`: the Next slot's destination.
+   NextFall,   ///< `warp to next fall`: a fall to the Next slot's destination (no centre, no door).
+   Hole,       ///< `warp to hole`: a fall to the Hole slot's map, at the walker's cell.
+};
+
+/// D-36 §3.2 F4b: a warp the runner is about to start for a script or a slot (the profile's warp "starting" hook may
+/// change its transition and facing: the game's colours, its own facing).
+struct WarpStart
+{
+   uint16_t map;          ///< The destination's map index.
+   int16_t x;             ///< Its column (a script's -1: the map's centre, already).
+   int16_t y;             ///< Its row.
+   uint8_t warp;          ///< The Next slot's warp number (NextFall, unless by_cell).
+   bool by_cell;          ///< No warp number is known.
+   uint8_t transition;    ///< script::Transition, or script::kTransitionDefault (the hook may change it).
+   uint8_t facing;        ///< The arrival's field::Direction, or script::kKeepFacing (the hook may change it).
+   WarpFrom from;         ///< Why.
+   bool door;             ///< Through the door at (door_x, door_y): Transition::Door with a door bound there.
+   int16_t door_x;        ///< The door's cell.
+   int16_t door_y;        ///< Its row.
+};
+
 /// D-36 §3.2 F3: the step events (`capsule.field/1` "step_events"): the checks after the field moved, which the
 /// generated profile::step_events() makes in the profile's order. The first that takes the frame wins; the field's
 /// event is taken before the first check and handled where the profile's "event" stands.
@@ -196,6 +222,9 @@ void script_ended();
 /// native ended it).
 /// @return true when the script stops
 bool script_stop();
+/// D-36 §3.2 F4b: the warp's "starting" hook.
+/// @param warp  the warp about to start (its transition and facing may change)
+void warp_starting(WarpStart& warp);
 /// D-36 §3.2 F4a: the "intent" hook: the walker's input the field stage takes.
 /// @param given  update()'s intent
 /// @return the input (without a hook: given)

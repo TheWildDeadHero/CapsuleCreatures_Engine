@@ -1445,6 +1445,12 @@ BESTIARY_QUERIES = "The test scripts gain the script bestiary_queries (`dex para
 RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
                          for name, why in {"test_script.cpp": BESTIARY_QUERIES,
                                            "test_script_ids.h": BESTIARY_QUERIES}.items()})
+## Why the worlds changed in D-36 §3.2 F4b (the warp slots: a warp's destination number and its own cell).
+WARP_ORIGINS = ("Each Warp initializer gains the destination's warp number and the warp's own cell (Warp: 12 bytes; "
+                "a dynamic warp back to a warp by number lands on its cell)")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {"test_world.cpp": WARP_ORIGINS,
+                                           "sandbox_map/world.cpp": WARP_ORIGINS}.items()})
 
 def sequence_symbol(name: str) -> str:
    """Symbol CMakeLists.txt gives a test sequence: kSeq + the CamelCased file name.

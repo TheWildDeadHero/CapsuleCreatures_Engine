@@ -8,7 +8,11 @@
 /// - plaza to the small map (no kind): black, the game's own exit (`exiting`) instead of the fade-in;
 /// - F2c: the field runs under the warp (`field_runs`: a step started before it ends during the fade); a white
 ///   warp stays white with no rule and under a black one (plaza to garden); a door warp walks in where no door is
-///   bound; the game's load asks for a step out (set_arrival_exit()); a warp that starts covered (warp_arrive()).
+///   bound; the game's load asks for a step out (set_arrival_exit()); a warp that starts covered (warp_arrive());
+/// - F4b: the warp slots: `warp to next` (the slot taken once), `warp to next fall` (the starting hook changes its
+///   transition), `warp to hole` (a fall at the walker's cell), a script's warp to a map's centre (the hook is told
+///   -1 and sets the cell), the Dynamic slot (by cell; the save's accessors; a warp landing on map crowd's dynamic
+///   warp records the way back, which the next dynamic warp takes by number).
 /// Built with the field's stage trace: ctest field_warp_tests compares it with
 /// tests/data/field_profiles/warps_trace_expected.txt.
 #include "capsule/field/doors.h"
@@ -19,6 +23,7 @@
 #include "capsule/overworld/fade.h"
 #include "capsule/overworld/overworld.h"
 #include "capsule/overworld/trace.h"
+#include "capsule/script/port.h"
 #include "capsule/script/script.h"
 #include "capsule/text/placeholder.h"
 
@@ -56,6 +61,10 @@ int g_leaving = 0;           ///< hooks::leaving() calls.
 int g_second = 0;            ///< hooks::second_load_frame() calls.
 int g_loads = 0;             ///< hooks::load_destination() calls.
 int g_arrived = 0;           ///< hooks::arrived() calls.
+int g_starts = 0;            ///< F4b: hooks::warp_starting() calls.
+overworld::WarpStart g_start{};   ///< What the last one was told.
+bool g_to_fade = false;      ///< warp_starting() turns the warp's transition into a fade.
+bool g_set_centre = false;   ///< warp_starting() sets a centre cell (-1) to g_destination's.
 uint16_t g_destination = 0;  ///< The map load_destination() enters.
 int g_destination_x = 0;     ///< Its column.
 int g_destination_y = 0;     ///< Its row.
@@ -309,6 +318,104 @@ void game_frame_warps()
    check(overworld::fade::coefficient() == 0, "and ends uncovered");
 }
 
+/// F4b: the warp slots and the dynamic warp.
+void warp_slots()
+{
+   const auto fall = static_cast<uint8_t>(script::Transition::Fall);
+   const auto fade = static_cast<uint8_t>(script::Transition::Fade);
+   const uint16_t plaza = world_ids::MAP_PLAZA;
+   const uint16_t garden = world_ids::MAP_GARDEN;
+
+   // warp to next: the slot's destination, once
+   CAPSULE_FIELD_SECTION("slot_next");
+   check(!script::world::warp_to(script::WarpSlot::Next, fade), "no next warp remembered: nothing");
+   script::world::set_warp(script::WarpSlot::Next, map::key_of(plaza), kPlazaX, kPlazaY);
+   check(overworld::warp_slot(script::WarpSlot::Next).set, "set_warp remembers it");
+   g_destination = plaza;
+   g_destination_x = kPlazaX;
+   g_destination_y = kPlazaY;
+   const int starts = g_starts;
+   check(script::world::warp_to(script::WarpSlot::Next, fade) && overworld::transitioning(), "warp to next starts");
+   check(g_starts == starts + 1 && g_start.from == overworld::WarpFrom::Next && g_start.map == plaza &&
+         g_start.x == kPlazaX && g_start.y == kPlazaY, "the starting hook is told the next warp");
+   check(!overworld::warp_slot(script::WarpSlot::Next).set, "the slot is taken");
+   run_until([] { return !overworld::transitioning(); });
+
+   // warp to next fall: no centre, no door; the hook turns the fall into a fade
+   CAPSULE_FIELD_SECTION("slot_fall");
+   script::world::set_warp(script::WarpSlot::Next, map::key_of(garden), kGardenX, kGardenY);
+   g_destination = garden;
+   g_destination_x = kGardenX;
+   g_destination_y = kGardenY;
+   g_to_fade = true;
+   check(script::world::warp_to(script::WarpSlot::Next, fall), "warp to next fall starts");
+   g_to_fade = false;
+   check(g_start.from == overworld::WarpFrom::NextFall && g_start.by_cell && g_start.transition == fade,
+         "the hook is told a fall and makes it a fade");
+   run_until([] { return !overworld::transitioning(); });
+
+   // warp to hole: a fall at the walker's cell on the hole's map
+   CAPSULE_FIELD_SECTION("slot_hole");
+   check(!script::world::warp_to(script::WarpSlot::Hole, fade), "no hole remembered: nothing");
+   script::world::set_warp(script::WarpSlot::Hole, map::key_of(plaza), 0, 0);
+   const field::Walker& w = field::walker();
+   g_destination = plaza;
+   g_destination_x = w.x;
+   g_destination_y = w.y;
+   check(script::world::warp_to(script::WarpSlot::Hole, fade), "warp to hole starts");
+   check(g_start.from == overworld::WarpFrom::Hole && g_start.transition == fall && g_start.x == g_destination_x &&
+         g_start.y == g_destination_y, "a fall at the walker's cell");
+   check(overworld::warp_slot(script::WarpSlot::Hole).set, "the hole stays remembered");
+   run_until([] { return !overworld::transitioning(); });
+
+   // a script's warp to a map's centre: the hook is told -1 and gives the cell
+   CAPSULE_FIELD_SECTION("centre");
+   g_destination = garden;
+   g_destination_x = kGardenX;
+   g_destination_y = kGardenY;
+   g_set_centre = true;
+   script::world::warp(map::key_of(garden), -1, -1, script::kKeepFacing, script::kTransitionDefault);
+   g_set_centre = false;
+   check(g_start.from == overworld::WarpFrom::Script && g_start.x == -1 && g_start.y == -1 &&
+         overworld::transitioning(), "a script's warp starts, the hook told the centre");
+   run_until([] { return !overworld::transitioning(); });
+
+   // the Dynamic slot: by cell, kept by a save, and recorded by a warp landing on a dynamic warp
+   CAPSULE_FIELD_SECTION("dynamic");
+   const uint16_t crowd = world_ids::MAP_CROWD;
+   script::world::set_warp(script::WarpSlot::Dynamic, map::key_of(crowd), -1, -1);
+   check(script::world::warp_map(script::WarpSlot::Dynamic) == crowd, "the dynamic warp's map");
+   field::FieldEvent dynamic{};
+   dynamic.what = field::Request::Warp;
+   dynamic.map = map::kDynamicWarp;
+   overworld::WarpTarget to{};
+   check(overworld::resolve_warp(dynamic, to) && to.map == crowd && to.by_cell && to.x == -1,
+         "a dynamic warp by cell (the centre left to the game)");
+   const overworld::WarpSlotData kept = overworld::warp_slot(script::WarpSlot::Dynamic);
+   overworld::set_warp_slot(script::WarpSlot::Dynamic, overworld::WarpSlotData{});
+   overworld::set_warp_slot(script::WarpSlot::Dynamic, kept);
+   check(script::world::warp_map(script::WarpSlot::Dynamic) == crowd, "a save keeps the slot");
+   constexpr int kBackX = 4;       // crowd's warp 4, onto its dynamic warp 3
+   constexpr int kBackY = 15;
+   constexpr int kDynamicX = 3;    // warp 3's cell
+   constexpr uint8_t kBackWarp = 4;
+   constexpr uint8_t kDynamicWarp = 3;
+   field::enter(crowd, kBackX, kBackY - 1, field::DIR_DOWN);
+   field::FieldEvent back{};
+   back.what = field::Request::Warp;
+   back.map = crowd;
+   back.x = kDynamicX;
+   back.y = kBackY;
+   back.at_x = kBackX;
+   back.at_y = kBackY;
+   check(overworld::resolve_warp(back, to) && to.map == crowd && !to.by_cell && to.warp == kDynamicWarp,
+         "a plain warp: its destination's warp number");
+   const overworld::WarpSlotData d = overworld::warp_slot(script::WarpSlot::Dynamic);
+   check(d.map == crowd && !d.by_cell && d.warp == kBackWarp, "landing on a dynamic warp records the way back");
+   check(overworld::resolve_warp(dynamic, to) && to.x == kBackX && to.y == kBackY && to.warp == kBackWarp,
+         "the dynamic warp now lands on warp 4's cell");
+}
+
 }   // namespace
 
 /// The profile's hooks (warps_hooks.h).
@@ -360,6 +467,23 @@ bool slow()
    return g_slow;
 }
 
+/// F4b: a script's or a slot's warp starts.
+/// @param warp  the warp (its transition and cell may change)
+void warp_starting(capsule::overworld::WarpStart& warp)
+{
+   ++g_starts;
+   if (g_to_fade)
+   {
+      warp.transition = static_cast<uint8_t>(script::Transition::Fade);
+   }
+   g_start = warp;
+   if (g_set_centre && warp.x < 0)
+   {
+      warp.x = static_cast<int16_t>(g_destination_x);
+      warp.y = static_cast<int16_t>(g_destination_y);
+   }
+}
+
 /// The game's own exit runs (it counts its frames down as it is asked).
 /// @return true while it runs
 bool exiting()
@@ -395,6 +519,7 @@ int main()
    fade_styles();
    warps();
    game_frame_warps();
+   warp_slots();
    std::printf("field_warp_tests: %d checks, %d failed\n", g_checks, g_failures);
    return g_failures == 0 ? 0 : 1;
 }

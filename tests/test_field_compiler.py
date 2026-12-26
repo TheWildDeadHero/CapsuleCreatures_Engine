@@ -212,10 +212,20 @@ class FieldCompilerTests(unittest.TestCase):
 
    def test_runner_keys(self) -> None:
       """!D-36 §3.2 F4a: the sprites and map stages, the intent hook, the scripts' stop condition, the parts, their
-      declarations and defaults, and each refusal."""
+      declarations and defaults, and each refusal; F4b: the warp's starting hook."""
       default = fc.emit_cpp("d.json", fc.check_profile(SMALL, "small"), False, None)
       self.assertIn("bool profile::script_stop()\n{\n   return false;", default)
       self.assertIn("profile::field_intent(const capsule::field::Intent& given)\n{\n   return given;", default)
+      self.assertIn("void profile::warp_starting(WarpStart& warp)\n{\n   (void)warp;", default)   # F4b
+      started = copy.deepcopy(SMALL)
+      started["warp"] = {"starting": "hook_warp:begin_warp"}
+      profile = fc.check_profile(started, "starting")
+      self.assertIn("hooks::begin_warp(warp);", fc.emit_cpp("s.json", profile, False, "s_hooks.h"))
+      self.assertIn("void begin_warp(capsule::overworld::WarpStart& warp);", fc.emit_hooks("s.json", profile))
+      started["warp"] = {"starting": "hook:begin_warp"}
+      with self.assertRaises(fc.FieldError) as caught:
+         fc.check_profile(started, "starting")
+      self.assertIn("\"hook_warp:NAME\"", str(caught.exception))
       data = with_frame(["hook:tick", "field", "take_event", "sprites", "map"])
       data["scripts"] = {"stop": "hook_if:native_stop"}
       data["intent"] = "hook_intent:keys"
