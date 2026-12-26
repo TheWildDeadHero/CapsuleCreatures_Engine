@@ -167,7 +167,6 @@ struct Screen
 /// D-36 §3.2 F3: the step events of one frame (namespace step, in the profile's order).
 struct StepRun
 {
-   field::FieldEvent e;    ///< The field's event taken this frame.
    bool has;               ///< One was taken.
    bool controls_free;     ///< The field's controls were free (else only the event, and frame_trigger, run).
    bool stepped;           ///< The walker finished a step this frame.
@@ -207,6 +206,9 @@ struct State
    bool script_was_running;                      ///< D-36 §3.2 F3: the main script ran at the last script stage.
 };
 CAPSULE_EWRAM_BSS State g{};   ///< The runner (D-42: EWRAM, the main loop's).
+/// D-36 §3.2 F3: the field's event the step events took this frame (outside State: FieldEvent's defaults are not
+/// zero, which the EWRAM BSS section does not allow).
+field::FieldEvent g_step_event{};
 /// The location preview's player (about 1 KB, used only while a preview
 /// plays): EWRAM, as battle::presenter_view keeps its own. A build that leaves the sequence module out (D-36
 /// package 3) uses it only in discarded statements, so it is not emitted.
@@ -1427,8 +1429,8 @@ namespace step
 void begin(uint32_t no_step_kinds)
 {
    StepRun& r = g.step;
-   r.e = capsule::field::FieldEvent{};
-   r.has = capsule::field::take_event(&r.e);
+   g_step_event = capsule::field::FieldEvent{};
+   r.has = capsule::field::take_event(&g_step_event);
    r.taken = false;
    r.on_frame = false;
    r.frame_script = 0;
@@ -1450,11 +1452,11 @@ bool locked()
 bool spotter()
 {
    StepRun& r = g.step;
-   if (r.has && r.e.source == capsule::field::Source::Spotter)
+   if (r.has && g_step_event.source == capsule::field::Source::Spotter)
    {
       r.taken = true;
    }
-   return r.has && r.e.source == capsule::field::Source::Spotter;
+   return r.has && g_step_event.source == capsule::field::Source::Spotter;
 }
 
 bool on_frame()
@@ -1513,7 +1515,7 @@ bool has_event()
 
 const capsule::field::FieldEvent& field_event()
 {
-   return g.step.e;
+   return g_step_event;
 }
 
 Taken event()
@@ -1524,16 +1526,17 @@ Taken event()
       return frame_script() ? Taken::FrameScript : Taken::None;
    }
    r.taken = true;
-   g.last = r.e.source;
-   if (r.e.what == capsule::field::Request::Warp)
+   g.last = g_step_event.source;
+   if (g_step_event.what == capsule::field::Request::Warp)
    {
-      capsule::overworld::begin(r.e.map, r.e.x, r.e.y, capsule::script::kKeepFacing, r.e.transition, r.e.at_x,
-                                r.e.at_y);   // the warp (not step::begin)
+      const capsule::field::FieldEvent& e = g_step_event;
+      capsule::overworld::begin(e.map, e.x, e.y, capsule::script::kKeepFacing, e.transition, e.at_x,
+                                e.at_y);   // the warp (not step::begin)
       return Taken::Warp;
    }
-   if (r.e.what == capsule::field::Request::Script)
+   if (g_step_event.what == capsule::field::Request::Script)
    {
-      start_field_script(r.e.script, r.e.object, r.e.source);
+      start_field_script(g_step_event.script, g_step_event.object, g_step_event.source);
       return Taken::Script;
    }
    return Taken::None;
