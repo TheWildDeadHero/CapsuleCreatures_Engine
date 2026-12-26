@@ -584,3 +584,15 @@ order, the engine's default profile (`src/overworld/field_default.json`).
   (`"hook:NAME"` once it ended), `spotters_stop` (true: a spotter's script ended stops its group's sight until it
   spawns again). A game's own frame starts scripts with `overworld::start_field_script()`, runs them in
   `overworld::main_context()` and calls `overworld::end_field_script()` once one stopped.
+  D-36 §3.2 F4a: `stop` (`"hook_if:NAME"`, asked after the VM's frame while the script still runs: true stops it,
+  and it ends as any script does: the end hook, the spotters' sight).
+- **The field's input** (D-36 §3.2 F4a, optional `"intent"`): `"hook_intent:NAME"`,
+  `field::Intent NAME(const field::Intent& given)`: the walker's input the `field` stage takes (without one,
+  `update()`'s). The field stage also notes the field's lock before the field moves: the step events' locked branch
+  is that lock. A game whose boot enters the field itself calls `overworld::attach()` once before its first
+  `update()` (nothing is reset). The stages `sprites` and `map` are the engine's own sprite and map frames, for a
+  profile whose frame draws them itself (the default's `text_layer` draws through the map's).
+- **Parts** (D-36 §3.2 F4a, optional `"parts"`): `{"NAME": [ITEM, ...]}`, lists of items (no `"end"`, no part)
+  the frame runs with the item `"part:NAME"`. The game's host may also run one on its own,
+  `capsule::overworld::parts::NAME(intent)` (declared in the hooks header): a screen whose open fade runs over the
+  field calls the field's part from inside the screen's frame. A part's items mark the stage trace as the frame's do.

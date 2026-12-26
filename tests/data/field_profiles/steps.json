@@ -1,7 +1,7 @@
 {
  "schema": "capsule.field/1",
  "editor": {
-  "notes": "A test profile (tests/field_step_tests.cpp): the engine's default frame and every step event: a spotter, an on-frame trigger, a step hook naming a script, a check, the field's event, the expiry messages, an on-frame trigger whatever came first; slide and push cells take no step; the scripts' hooks and the spotters' sight stop."
+  "notes": "A test profile (tests/field_step_tests.cpp): the engine's default frame and every step event: a spotter, an on-frame trigger, a step hook naming a script, a check, the field's event, the expiry messages, an on-frame trigger whatever came first; slide and push cells take no step; the scripts' hooks and the spotters' sight stop; D-36 §3.2 F4a: an intent hook, a stop condition, the walk as a part."
  },
  "frame": [
   "script_frame",
@@ -19,12 +19,13 @@
      {"first": [{"when": "!script_running", "do": ["release"]}]}
     ]}]}
    ]},
-   {"else": ["field", "take_event"]}
+   {"else": ["part:walk"]}
   ]},
   "field_effects",
   {"first": [{"when": "!transitioning", "do": ["parallel", "screen", "darkness", "banner", "timer_draw"]}]},
   "text_layer"
  ],
+ "parts": {"walk": ["field", "take_event"]},
  "step_events": {
   "order": [
    "spotter",
@@ -37,5 +38,7 @@
   ],
   "no_step_on": ["slide", "push"]
  },
- "scripts": {"start": "hook_start:script_start", "end": "hook:script_end", "spotters_stop": true}
+ "scripts": {"start": "hook_start:script_start", "end": "hook:script_end", "stop": "hook_if:script_stops",
+             "spotters_stop": true},
+ "intent": "hook_intent:read_intent"
 }

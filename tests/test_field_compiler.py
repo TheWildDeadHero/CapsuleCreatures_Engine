@@ -210,6 +210,64 @@ class FieldCompilerTests(unittest.TestCase):
                fc.check_profile(bad, "test")
             self.assertIn(message, str(caught.exception))
 
+   def test_runner_keys(self) -> None:
+      """!D-36 §3.2 F4a: the sprites and map stages, the intent hook, the scripts' stop condition, the parts, their
+      declarations and defaults, and each refusal."""
+      default = fc.emit_cpp("d.json", fc.check_profile(SMALL, "small"), False, None)
+      self.assertIn("bool profile::script_stop()\n{\n   return false;", default)
+      self.assertIn("profile::field_intent(const capsule::field::Intent& given)\n{\n   return given;", default)
+      data = with_frame(["hook:tick", "field", "take_event", "sprites", "map"])
+      data["scripts"] = {"stop": "hook_if:native_stop"}
+      data["intent"] = "hook_intent:keys"
+      profile = fc.check_profile(data, "runner")
+      code = fc.emit_cpp("runner.json", profile, False, "runner_hooks.h")
+      self.assertIn("CAPSULE_FIELD_MARK(\"sprites\");\n   stage::sprites();", code)
+      self.assertIn("CAPSULE_FIELD_MARK(\"map\");\n   stage::map();", code)
+      self.assertIn("return hooks::native_stop();", code)
+      self.assertIn("return hooks::keys(given);", code)
+      hooks = fc.emit_hooks("runner.json", profile)
+      self.assertIn("bool native_stop();", hooks)
+      self.assertIn("capsule::field::Intent keys(const capsule::field::Intent& given);", hooks)
+      parted = with_frame([{"first": [{"when": "hook_if:paused", "do": ["end"]}, {"else": ["part:walk"]}]},
+                           "part:tail"])
+      parted["parts"] = {"walk": ["field", "take_event"], "tail": ["hook:tick", "map"]}
+      profile = fc.check_profile(parted, "parts")
+      code = fc.emit_cpp("parts.json", profile, False, "parts_hooks.h")
+      self.assertIn("namespace parts\n{\n\nvoid walk(const capsule::field::Intent& intent)\n{\n"
+                    "   CAPSULE_FIELD_MARK(\"field\");\n   stage::field(intent);", code)
+      self.assertIn("void tail(const capsule::field::Intent& intent)\n{\n   (void)intent;", code)
+      self.assertIn("   else\n   {\n      parts::walk(intent);", code)
+      self.assertLess(code.index("namespace parts"), code.index("void run_frame("))
+      self.assertNotIn("(void)intent;   // no stage of this profile", code)
+      hooks = fc.emit_hooks("parts.json", profile)
+      self.assertIn("namespace capsule::overworld::parts\n{\n\nvoid walk(const capsule::field::Intent& intent);",
+                    hooks)
+      for parts, frame, message in [
+         ({"walk": ["field", "end"]}, ["part:walk"], "a part does not end the frame"),
+         ({"walk": ["part:walk"]}, ["part:walk"], "a part runs no part"),
+         ({}, ["part:walk"], "no part 'walk'"),
+         ({"Walk": ["field"]}, ["field"], "is not a lower-case identifier"),
+         ([], ["field"], "an object of named lists"),
+      ]:
+         bad = with_frame(frame)
+         bad["parts"] = parts
+         with self.subTest(message=message):
+            with self.assertRaises(fc.FieldError) as caught:
+               fc.check_profile(bad, "test")
+            self.assertIn(message, str(caught.exception))
+      for key, value, message in [
+         ("intent", "hook:keys", "\"hook_intent:NAME\""),
+         ("intent", "hook_intent:tick", "already used as another kind"),
+         ("scripts", {"stop": "hook:native_stop"}, "\"hook_if:NAME\""),
+         ("scripts", {"stop": "hook_if:tick"}, "used both as a hook and as a condition"),
+      ]:
+         bad = copy.deepcopy(SMALL)
+         bad[key] = value
+         with self.subTest(message=message):
+            with self.assertRaises(fc.FieldError) as caught:
+               fc.check_profile(bad, "test")
+            self.assertIn(message, str(caught.exception))
+
    def test_command(self) -> None:
       """!The command writes both files, and refuses hooks without --hooks."""
       with tempfile.TemporaryDirectory() as folder:

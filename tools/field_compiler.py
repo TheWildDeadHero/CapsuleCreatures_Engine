@@ -15,6 +15,9 @@ A project names a `capsule.field/1` file as `"field"` in its `capsule.project/1`
     `{"when": CONDITION, "do": [ITEM, ...]}`, or, last, `{"else": [ITEM, ...]}`. A condition is one of CONDITIONS,
     or `"hook_if:NAME"` (a game function `bool capsule::overworld::hooks::NAME()`), either one negated by a leading
     `!`;
+- `parts` (optional, D-36 §3.2 F4a): `{"NAME": [ITEM, ...]}`, lists of items (no `"end"`, no part) the frame runs
+  with the item `"part:NAME"`, and the game's host may run on its own (capsule::overworld::parts::NAME(intent),
+  declared in the hooks header: a screen's open fade runs the field's part under it);
 - `fade` (optional, D-36 §3.2 F2): the screen fade's style (capsule/overworld/fade.h): `{"style": "linear",
   "frames": N}` or `{"style": "stepped", "delta": N, "alternate": B, "hold": N, "from_shown": B, "first_at_once":
   B}`. A profile with one also makes the script fade op the runner's (capsule::script::world::fade() and fading()
@@ -35,7 +38,11 @@ A project names a `capsule.field/1` file as `"field"` in its `capsule.project/1`
   the controls locked); `no_step_on` (behaviour kinds where a step is not one: no on_step, no check);
 - `scripts` (optional, D-36 §3.2 F3): `start` (`"hook_start:NAME"`, `void NAME(const ScriptStart&)` before a
   field script starts), `end` (`"hook:NAME"` once it ended), `spotters_stop` (a spotter's script ended: its group
-  stops spotting until it spawns again);
+  stops spotting until it spawns again), `stop` (D-36 §3.2 F4a: `"hook_if:NAME"`, asked after the VM's frame while
+  the script still runs: true stops it, and it ends as any script does);
+- `intent` (optional, D-36 §3.2 F4a): `"hook_intent:NAME"`, `capsule::field::Intent NAME(const capsule::field::
+  Intent& given)`: the walker's input the field stage takes (without one, update()'s intent). The field stage also
+  notes the field's lock before it moves: the step events' locked branch;
 - `editor` (optional): notes for the studio.
 
 The output defines capsule::overworld::run_frame() as straight-line C++ (no table is walked at run time); each stage
@@ -62,7 +69,7 @@ EXIT_OK = 0
 ## Exit status: the file is not a valid profile.
 EXIT_ERROR = 1
 ## The keys of the file.
-FILE_KEYS = frozenset({"schema", "frame", "fade", "warp", "step_events", "scripts", "editor"})
+FILE_KEYS = frozenset({"schema", "frame", "parts", "fade", "warp", "step_events", "scripts", "intent", "editor"})
 ## The fade styles (capsule::overworld::fade::Kind).
 FADE_STYLES = ("linear", "stepped")
 ## A linear fade's keys.
@@ -100,7 +107,7 @@ BODY_DEPTH, LOCKED_DEPTH = 1, 2
 ## The behaviour kinds (capsule::map::BehaviorKind, in order).
 BEHAVIOR_KINDS = ("none", "slide", "ledge", "push", "counter")
 ## The scripts' keys.
-SCRIPT_KEYS = frozenset({"start", "end", "spotters_stop"})
+SCRIPT_KEYS = frozenset({"start", "end", "stop", "spotters_stop"})
 ## The typed hooks: kind -> (prefix, C++ return type, parameters, description).
 TYPED_HOOKS = {
    "step_script": ("hook_script:", "uint16_t", "const capsule::overworld::step::Info& step",
@@ -110,6 +117,8 @@ TYPED_HOOKS = {
    "script_start": ("hook_start:", "void", "const capsule::overworld::ScriptStart& start",
                     "A field script is about to start."),
    "script_end": ("hook:", "void", "", "A field script ended."),
+   "intent": ("hook_intent:", "capsule::field::Intent", "const capsule::field::Intent& given",
+              "The walker's input the field stage takes (given: update()'s)."),
 }
 ## A hook's prefix.
 HOOK_PREFIX = "hook:"
@@ -119,6 +128,8 @@ HOOK_IF_PREFIX = "hook_if:"
 NOT_PREFIX = "!"
 ## The item that ends the frame.
 END = "end"
+## D-36 §3.2 F4a: a part's prefix (a frame item that runs the part).
+PART_PREFIX = "part:"
 ## A choice's key.
 FIRST = "first"
 ## A hook's name: a C++ identifier in the engine's style.
@@ -157,6 +168,8 @@ STAGES: dict[str, Stage] = {
    "banner": Stage(),
    "timer_draw": Stage(),
    "fade": Stage(),
+   "sprites": Stage(),
+   "map": Stage(),
 }
 ## The engine's conditions (capsule/overworld/stages.h, namespace stage).
 CONDITIONS = frozenset({"transitioning", "previewing", "script_running", "field_locked"})
@@ -190,6 +203,10 @@ class Profile:
    scripts: dict[str, Any] | None = None
    ## The typed hooks (name -> kind of TYPED_HOOKS), in first-use order.
    typed: dict[str, str] | None = None
+   ## D-36 §3.2 F4a: the intent hook's name, or None (the field stage takes update()'s intent).
+   intent: str | None = None
+   ## D-36 §3.2 F4a: the parts (name -> items), in the file's order.
+   parts: dict[str, list[Any]] | None = None
 
 
 def _hook_name(text: str, prefix: str, where: str) -> str:
@@ -238,12 +255,13 @@ def _check_condition(text: Any, profile: Profile, where: str) -> str:
    return bare
 
 
-def _check_items(items: Any, profile: Profile, where: str, path: frozenset[str]) -> None:
+def _check_items(items: Any, profile: Profile, where: str, path: frozenset[str], in_part: bool = False) -> None:
    """!Checks a list of items.
    @param items    the list as read
    @param profile  the profile under check
    @param where    its place, for errors
    @param path     the conditions asserted (true) on the way here
+   @param in_part  the items are a part's (no "end", no part)
    @throws FieldError on a rule broken
    @return None"""
    if not isinstance(items, list):
@@ -252,10 +270,19 @@ def _check_items(items: Any, profile: Profile, where: str, path: frozenset[str])
       here = f"{where}[{i}]"
       if isinstance(item, str):
          if item == END:
+            if in_part:
+               raise FieldError(f"{here}: a part does not end the frame")
             if i != len(items) - 1:
                raise FieldError(f"{here}: \"end\" is the last item of its list")
          elif item.startswith(HOOK_PREFIX):
             _note_hook(profile, _hook_name(item, HOOK_PREFIX, here), False, here)
+         elif item.startswith(PART_PREFIX):
+            name = _hook_name(item, PART_PREFIX, here)
+            if in_part:
+               raise FieldError(f"{here}: a part runs no part")
+            if name not in (profile.parts or {}):
+               raise FieldError(f"{here}: no part {name!r} in \"parts\"")
+            profile.uses_intent = True   # the part is given the frame's input
          elif item in STAGES:
             if item == "release" and RELEASE_NEEDS not in path:
                raise FieldError(f"{here}: \"release\" runs only inside a branch when \"{RELEASE_NEEDS}\"")
@@ -264,17 +291,18 @@ def _check_items(items: Any, profile: Profile, where: str, path: frozenset[str])
          else:
             raise FieldError(f"{here}: unknown stage {item!r}")
       elif isinstance(item, dict) and set(item) == {FIRST}:
-         _check_choice(item[FIRST], profile, f"{here}.first", path)
+         _check_choice(item[FIRST], profile, f"{here}.first", path, in_part)
       else:
-         raise FieldError(f"{here}: a stage, \"hook:NAME\", \"end\" or {{\"first\": [...]}}")
+         raise FieldError(f"{here}: a stage, \"hook:NAME\", \"part:NAME\", \"end\" or {{\"first\": [...]}}")
 
 
-def _check_choice(branches: Any, profile: Profile, where: str, path: frozenset[str]) -> None:
+def _check_choice(branches: Any, profile: Profile, where: str, path: frozenset[str], in_part: bool) -> None:
    """!Checks a choice's branches.
    @param branches  the list as read
    @param profile   the profile under check
    @param where     its place, for errors
    @param path      the conditions asserted on the way here
+   @param in_part   a part's choice
    @throws FieldError on a rule broken
    @return None"""
    if not isinstance(branches, list) or not branches:
@@ -284,13 +312,44 @@ def _check_choice(branches: Any, profile: Profile, where: str, path: frozenset[s
       if isinstance(branch, dict) and set(branch) == {"else"}:
          if i != len(branches) - 1:
             raise FieldError(f"{here}: \"else\" is the last branch")
-         _check_items(branch["else"], profile, f"{here}.else", path)
+         _check_items(branch["else"], profile, f"{here}.else", path, in_part)
       elif isinstance(branch, dict) and set(branch) == {"when", "do"}:
          bare = _check_condition(branch["when"], profile, f"{here}.when")
          negated = branch["when"].startswith(NOT_PREFIX)
-         _check_items(branch["do"], profile, f"{here}.do", path if negated else path | {bare})
+         _check_items(branch["do"], profile, f"{here}.do", path if negated else path | {bare}, in_part)
       else:
          raise FieldError(f"{here}: {{\"when\": ..., \"do\": [...]}} or, last, {{\"else\": [...]}}")
+
+
+def _check_parts(raw: Any, profile: Profile, where: str) -> None:
+   """!Checks the parts (D-36 §3.2 F4a): lists of items the frame runs with "part:NAME", and the game's host may run
+   on its own (a screen's open fade runs the field's part under it).
+   @param raw      as read ({} without one)
+   @param profile  the profile under check
+   @param where    its place, for errors
+   @throws FieldError on a rule broken
+   @return None"""
+   if not isinstance(raw, dict):
+      raise FieldError(f"{where}: an object of named lists of items")
+   profile.parts = {}
+   for name, items in raw.items():
+      here = f"{where}.{name}"
+      if not HOOK_NAME.match(name):
+         raise FieldError(f"{here}: part name {name!r} is not a lower-case identifier")
+      _check_items(items, profile, here, frozenset(), in_part=True)
+      profile.parts[name] = items
+
+
+def _takes_intent(items: list[Any]) -> bool:
+   """!Whether checked items give the frame's input to a stage or a part.
+   @param items  the items
+   @return true when one does"""
+   for item in items:
+      if isinstance(item, str) and (item.startswith(PART_PREFIX) or (item in STAGES and STAGES[item].takes_intent)):
+         return True
+      if isinstance(item, dict) and any(_takes_intent(b.get("do", b.get("else", []))) for b in item[FIRST]):
+         return True
+   return False
 
 
 def check_profile(data: Any, where: str) -> Profile:
@@ -309,6 +368,7 @@ def check_profile(data: Any, where: str) -> Profile:
    if "frame" not in data:
       raise FieldError(f"{where}: no \"frame\"")
    profile = Profile(frame=data["frame"], hooks={})
+   _check_parts(data.get("parts", {}), profile, f"{where}: parts")
    _check_items(data["frame"], profile, f"{where}: frame", frozenset())
    if "fade" in data:
       profile.fade = _check_fade(data["fade"], f"{where}: fade")
@@ -316,6 +376,8 @@ def check_profile(data: Any, where: str) -> Profile:
    profile.typed = {}
    _check_steps(data.get("step_events", {"order": STEP_DEFAULT}), profile, f"{where}: step_events")
    _check_scripts(data.get("scripts", {}), profile, f"{where}: scripts")
+   if "intent" in data:   # D-36 §3.2 F4a
+      profile.intent = _typed_hook(data["intent"], "intent", profile, f"{where}: intent")
    return profile
 
 
@@ -385,6 +447,7 @@ def _check_scripts(raw: Any, profile: Profile, where: str) -> None:
    profile.scripts = {
       "start": None if "start" not in raw else _typed_hook(raw["start"], "script_start", profile, f"{where}.start"),
       "end": None if "end" not in raw else _typed_hook(raw["end"], "script_end", profile, f"{where}.end"),
+      "stop": None if "stop" not in raw else _warp_hook(raw["stop"], profile, True, f"{where}.stop"),   # F4a
       "spotters_stop": _flag(raw.get("spotters_stop", False), f"{where}.spotters_stop"),
    }
 
@@ -541,6 +604,8 @@ def _emit_items(items: list[Any], depth: int, out: list[str]) -> None:
          name = item[len(HOOK_PREFIX):]
          out.append(f"{pad}CAPSULE_FIELD_MARK(\"{name}\");")
          out.append(f"{pad}hooks::{name}();")
+      elif isinstance(item, str) and item.startswith(PART_PREFIX):
+         out.append(f"{pad}parts::{item[len(PART_PREFIX):]}(intent);   // its items mark themselves")
       elif isinstance(item, str):
          stage = STAGES[item]
          if not stage.marks_itself:
@@ -584,6 +649,7 @@ def emit_cpp(source: str, profile: Profile, weak: bool, hooks_header: str | None
       lines.append(f"#include \"{hooks_header}\"")
    lines += ["", "namespace capsule::overworld", "{", ""]
    attribute = "[[gnu::weak]] " if weak else ""
+   _emit_parts(profile, attribute, lines)
    lines.append(f"{attribute}void run_frame(const capsule::field::Intent& intent)")
    lines.append("{")
    if not profile.uses_intent:
@@ -599,6 +665,24 @@ def emit_cpp(source: str, profile: Profile, weak: bool, hooks_header: str | None
    if profile.fade is not None:
       _emit_script_fade(lines)
    return "\n".join(lines)
+
+
+def _emit_parts(profile: Profile, attribute: str, out: list[str]) -> None:
+   """!The parts (namespace parts; D-36 §3.2 F4a), before the frame that runs them.
+   @param profile    the checked profile
+   @param attribute  the definitions' attribute
+   @param out        the lines written so far
+   @return None"""
+   if not profile.parts:
+      return
+   out += ["namespace parts", "{", ""]
+   for name, items in profile.parts.items():
+      out += [f"{attribute}void {name}(const capsule::field::Intent& intent)", "{"]
+      if not _takes_intent(items):
+         out.append(f"{INDENT}(void)intent;   // no stage of this part takes the input")
+      _emit_items(items, 1, out)
+      out += ["}", ""]
+   out += ["}   // namespace parts", ""]
 
 
 def _cpp_bool(value: bool) -> str:
@@ -747,6 +831,10 @@ def _emit_scripts(profile: Profile, attribute: str, out: list[str]) -> None:
    out += ([f"{INDENT}CAPSULE_FIELD_MARK(\"{sc['end']}\");", f"{INDENT}hooks::{sc['end']}();"]
            if sc["end"] else [])
    out += ["}", ""]
+   stop_test = f"hooks::{sc['stop']}()" if sc["stop"] else "false"   # D-36 §3.2 F4a
+   out += [f"{attribute}bool profile::script_stop()", "{", f"{INDENT}return {stop_test};", "}", ""]
+   out += [f"{attribute}capsule::field::Intent profile::field_intent(const capsule::field::Intent& given)", "{",
+           f"{INDENT}return {f'hooks::{profile.intent}(given)' if profile.intent else 'given'};", "}", ""]
 
 
 def _emit_script_fade(out: list[str]) -> None:
@@ -789,6 +877,11 @@ def emit_hooks(source: str, profile: Profile) -> str:
       _prefix, result, params, what = TYPED_HOOKS[typed]
       lines.append(f"{result} {name}({params});   ///< {what}")
    lines += ["", "}   // namespace capsule::overworld::hooks", ""]
+   if profile.parts:   # D-36 §3.2 F4a: the parts a game's host may run on its own
+      lines += ["namespace capsule::overworld::parts", "{", ""]
+      lines += [f"void {name}(const capsule::field::Intent& intent);   ///< The profile's part {name!r}."
+                for name in profile.parts]
+      lines += ["", "}   // namespace capsule::overworld::parts", ""]
    return "\n".join(lines)
 
 
@@ -815,7 +908,7 @@ def main(argv: Sequence[str] | None = None) -> int:
    args = parser.parse_args(argv)
    try:
       profile = load(args.field)
-      named = [*profile.hooks, *(profile.typed or {})]
+      named = [*profile.hooks, *(profile.typed or {}), *(f"part {n}" for n in profile.parts or {})]
       if named and args.hooks is None:
          raise FieldError(f"{args.field}: it names hooks ({', '.join(named)}): pass --hooks")
    except FieldError as err:

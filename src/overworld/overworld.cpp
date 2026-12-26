@@ -1344,6 +1344,11 @@ void reset()
    script::step_effects::clear_due();
 }
 
+void attach()
+{
+   g.ready = true;   // the game's boot entered the field: update() resets nothing
+}
+
 void update(const field::Intent& intent)
 {
    if (!g.ready)
@@ -1378,10 +1383,27 @@ void text_layer()
    text::layer::update();
 }
 
+void sprites()
+{
+   capsule::gfx::sprites::update();
+}
+
+void map()
+{
+   capsule::map::update();
+}
+
 void script()
 {
-   capsule::script::update(g.main);
-   const bool running = capsule::script::running(g.main);
+   bool running = capsule::script::update(g.main);
+   if (running && profile::script_stop())
+   {
+      running = false;   // D-36 §3.2 F4a: the profile's stop condition (a game's native ended the script)
+   }
+   if (!running)
+   {
+      capsule::script::stop(g.main);   // F4a: an ended script leaves a clear context
+   }
    if (g.script_was_running && !running)
    {
       end_field_script();   // D-36 §3.2 F3: the profile's end hook, the spotters' sight
@@ -1401,10 +1423,13 @@ void release()
 
 void field(const capsule::field::Intent& intent)
 {
-   // D-36 §3.2 F3: the step the field takes is the step events' input
+   // D-36 §3.2 F3: the step the field takes is the step events' input; F4a: so is the lock before it moves (the
+   // profile's intent hook reads the game's own input first)
+   const capsule::field::Intent input = profile::field_intent(intent);
+   g.step.controls_free = !capsule::field::locked();
    const uint32_t steps = capsule::field::walker().steps;
    const capsule::field::Motion before = capsule::field::walker().motion;
-   capsule::field::update(intent);
+   capsule::field::update(input);
    g.step.stepped = capsule::field::walker().steps != steps;
    g.step.forced_move = before == capsule::field::Motion::Jumping || before == capsule::field::Motion::Sliding ||
                         before == capsule::field::Motion::Pushed;
@@ -1412,8 +1437,7 @@ void field(const capsule::field::Intent& intent)
 
 void take_event()
 {
-   g.step.controls_free = true;   // the runner's own frame: expiry and trigger look at the field's lock themselves
-   profile::step_events();        // D-36 §3.2 F3: the profile's step events (by default: event, expiry, trigger)
+   profile::step_events();   // D-36 §3.2 F3 (by default: event, expiry, trigger); F4a: the field stage noted the lock
 }
 
 void field_effects()

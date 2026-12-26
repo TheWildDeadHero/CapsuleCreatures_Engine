@@ -5,7 +5,10 @@
 ///   hook sees it, as a step hook's); the check does not run then;
 /// - a step hook naming no script: the check runs, told the step; no step: the check runs, the hook does not;
 /// - the controls locked: neither runs;
-/// - the end hook once the script ends; a spotter's script ending stops its sight (spotters_stop).
+/// - the end hook once the script ends; a spotter's script ending stops its sight (spotters_stop);
+/// - D-36 §3.2 F4a, through overworld::update(): the field stage takes the intent hook's input, not update()'s; the
+///   stop condition ends a running script (the end hook, the field released); the profile's part, run by the game
+///   on its own (as a screen's open fade runs the field under it), takes the intent hook's input too.
 #include "capsule/field/field.h"
 #include "capsule/gfx/palette.h"
 #include "capsule/gfx/sprites.h"
@@ -41,6 +44,11 @@ bool g_checked_stepped = false;    ///< What the last one was told.
 int g_starts = 0;                  ///< script_start() calls.
 overworld::ScriptStart g_start{};  ///< What the last one saw.
 int g_ends = 0;                    ///< script_end() calls.
+int g_intents = 0;                 ///< read_intent() calls.
+bool g_own_intent = false;         ///< read_intent() answers g_intent (else update()'s).
+field::Intent g_intent{};          ///< What it answers then.
+bool g_stop = false;               ///< What script_stops() answers.
+constexpr int kTurnFrames = 4;     ///< Frames the intent hook steers.
 
 /// One check.
 /// @param ok    it holds
@@ -119,6 +127,55 @@ void steps()
    check(overworld::field_script_spotter() == field::kNoObject, "no spotter's script after it");
 }
 
+/// D-36 §3.2 F4a: the intent hook and the stop condition, through the runner's frame.
+void runner()
+{
+   // The field stage asks the intent hook: the walker turns right though update() is told nothing
+   CAPSULE_FIELD_SECTION("intent");
+   g_own_intent = true;
+   g_intent = field::Intent{};
+   g_intent.direction = field::DIR_RIGHT;
+   const int asked = g_intents;
+   for (int i = 0; i < kTurnFrames; ++i)
+   {
+      overworld::update(field::Intent{});
+   }
+   g_own_intent = false;
+   check(g_intents > asked, "the field stage asks the intent hook");
+   check(field::walker().facing == field::DIR_RIGHT, "the walker takes its input");
+   for (int i = 0; i < kMostFrames && field::walker().motion != field::Motion::Idle; ++i)
+   {
+      overworld::update(field::Intent{});
+   }
+
+   // The part on its own: the field stage asks the hook there too
+   CAPSULE_FIELD_SECTION("part");
+   g_own_intent = true;
+   g_intent.direction = field::DIR_LEFT;
+   const int before_part = g_intents;
+   overworld::parts::walk(field::Intent{});
+   CAPSULE_FIELD_END_FRAME();
+   g_own_intent = false;
+   check(g_intents == before_part + 1 && field::walker().facing == field::DIR_LEFT, "the part runs the field");
+   for (int i = 0; i < kMostFrames && field::walker().motion != field::Motion::Idle; ++i)
+   {
+      overworld::update(field::Intent{});
+   }
+
+   // A script that waits: it runs on until the stop condition holds, then ends as any script does
+   CAPSULE_FIELD_SECTION("stop");
+   const int ends = g_ends;
+   overworld::start_field_script(static_cast<uint16_t>(::script_ids::SCRIPT_PAR_TICK), field::kNoObject,
+                                 field::Source::Trigger);
+   overworld::update(field::Intent{});
+   check(overworld::script_running() && g_ends == ends, "the waiting script runs on");
+   g_stop = true;
+   overworld::update(field::Intent{});
+   g_stop = false;
+   check(!overworld::script_running() && g_ends == ends + 1, "the stop condition ends it, with the end hook");
+   check(!field::locked(), "the field is released after it");
+}
+
 }   // namespace
 
 /// @name The profile's hooks (steps_hooks.h)
@@ -146,6 +203,17 @@ void capsule::overworld::hooks::script_end()
 {
    ++g_ends;
 }
+
+bool capsule::overworld::hooks::script_stops()
+{
+   return g_stop;
+}
+
+capsule::field::Intent capsule::overworld::hooks::read_intent(const capsule::field::Intent& given)
+{
+   ++g_intents;
+   return g_own_intent ? g_intent : given;
+}
 ///@}
 
 int main()
@@ -155,6 +223,7 @@ int main()
    script::clear_all();
    text::set_field_resolver(script::placeholder_text);
    steps();
+   runner();
    std::printf("field_step_tests: %d checks, %d failed\n", g_checks, g_failures);
    return g_failures == 0 ? 0 : 1;
 }
