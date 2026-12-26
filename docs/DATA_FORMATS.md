@@ -559,6 +559,43 @@ order, the engine's default profile (`src/overworld/field_default.json`).
   (`arrive_with`) names how the walker leaves the landing cell with `overworld::set_arrival_exit()` (a door or one
   step forward); `overworld::warp_loading()` says when the covered frames count.
 - **The fade rules** only ever turn a warp's fade white (D-36 §3.2 F2c): a white transition stays white.
+- **The step events** (D-36 §3.2 F3, optional `"step_events"`): the checks the `take_event` stage (or a game's own
+  frame, `overworld::step_events(stepped, forced_move, controls_free)`) makes after the field moved:
+  `{"order": [...], "no_step_on": [KIND, ...]}`. The field's event is taken first; the first check that takes the
+  frame wins; while the field's controls are locked only `event` and `frame_trigger` run. The items:
+  - `"spotter"`: the event is a spotter's (it takes the frame);
+  - `"on_frame"`: an on-frame trigger fires (no script running); its script starts at `event`'s turn when no event
+    was taken;
+  - `{"on_step": "hook_script:NAME"}`: a finished step, on a cell whose behaviour kind is not in `no_step_on`:
+    `uint16_t NAME(const overworld::step::Info&)` (a forced move; an event waits) names a script or
+    `step::kNoScript`. The script starts (the field locked) when no event waits;
+  - `{"check": "hook:NAME"}`: nothing took the frame, no event waits, not a `no_step_on` cell:
+    `void NAME(bool stepped)` (an encounter check);
+  - `"event"`, or `{"event": "hook_event:NAME"}` (`void NAME(const field::FieldEvent&)`: the game handles it),
+    exactly once;
+  - `"expiry"`, `"trigger"`: a timed field effect's message, an on-frame trigger, when nothing took the frame and
+    the field is free;
+  - `"frame_trigger"`: an on-frame trigger whenever no script runs and no event waits.
+
+  Without the key the order is `event`, `expiry`, `trigger` (the runner's before F3). `no_step_on` names kinds of
+  `slide`, `ledge`, `push`, `counter`.
+- **The field scripts** (D-36 §3.2 F3, optional `"scripts"`): `start` (`"hook_start:NAME"`:
+  `void NAME(const overworld::ScriptStart&)` before a field script starts in the main context), `end`
+  (`"hook:NAME"` once it ended), `spotters_stop` (true: a spotter's script ended stops its group's sight until it
+  spawns again). A game's own frame starts scripts with `overworld::start_field_script()`, runs them in
+  `overworld::main_context()` and calls `overworld::end_field_script()` once one stopped.
+  D-36 §3.2 F4a: `stop` (`"hook_if:NAME"`, asked after the VM's frame while the script still runs: true stops it,
+  and it ends as any script does: the end hook, the spotters' sight).
+- **The field's input** (D-36 §3.2 F4a, optional `"intent"`): `"hook_intent:NAME"`,
+  `field::Intent NAME(const field::Intent& given)`: the walker's input the `field` stage takes (without one,
+  `update()`'s). The field stage also notes the field's lock before the field moves: the step events' locked branch
+  is that lock. A game whose boot enters the field itself calls `overworld::attach()` once before its first
+  `update()` (nothing is reset). The stages `sprites` and `map` are the engine's own sprite and map frames, for a
+  profile whose frame draws them itself (the default's `text_layer` draws through the map's).
+- **Parts** (D-36 §3.2 F4a, optional `"parts"`): `{"NAME": [ITEM, ...]}`, lists of items (no `"end"`, no part)
+  the frame runs with the item `"part:NAME"`. The game's host may also run one on its own,
+  `capsule::overworld::parts::NAME(intent)` (declared in the hooks header): a screen whose open fade runs over the
+  field calls the field's part from inside the screen's frame. A part's items mark the stage trace as the frame's do.
 
 ## Bestiary (D-45)
 
