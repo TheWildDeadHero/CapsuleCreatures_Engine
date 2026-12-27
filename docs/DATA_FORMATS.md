@@ -550,6 +550,16 @@ order, the engine's default profile (`src/overworld/field_default.json`).
   - `fade_in`: `{"when": "hook_if:NAME", "step": N}`, a slow fade-in of N a frame; `exit_hook`: a `hook_if:` the
     warp waits for instead of its fade-in (the game's own exit: a spin, a fall); `field_runs`: true runs the field
     (idle) in every phase of the warp, not only at its doors (D-36 §3.2 F2c: a handheld's field tasks under the fade).
+  - `starting` (D-36 §3.2 F4b): `"hook_warp:NAME"`, `void NAME(overworld::WarpStart&)`, told each warp a script
+    (`warp`, `warpdoor`: through the door the walker enters, a bound door at a warp's cell) or a warp slot (`warp to
+    next`, `warp to next fall`, `warp to hole`) starts, before it starts: the game's music and sounds. It may change
+    the transition, the facing and a centre cell (-1: else the map's chunk grid's middle).
+- **The warp slots** (D-36 §3.2 F4b) are the runner's: `set_warp` remembers Next (a cell), Dynamic (a cell; its warp
+  number stays) and Hole (a map); `warp to next` takes Next once, `warp to hole` falls at the walker's cell.
+  `overworld::warp_slot()` / `set_warp_slot()` keep them in a game's save (an unset Dynamic slot is map 0's warp 0,
+  by number). A field warp to `"dynamic"` lands through the Dynamic slot (by number: that warp's own cell, a map's
+  `Warp::from_x` / `from_y`); a warp that lands on a warp leading somewhere dynamic records itself there, by number
+  (`overworld::resolve_warp()`, which a game handling the field's warps calls too).
   - The warp's phases mark themselves in the stage trace (`warp_out`, `warp_covered`, `warp_preview`, `warp_in`,
     `warp_door_open`, `warp_door_enter`, `warp_door_close`, `warp_exit_walk`, `warp_exit_close`).
 - **A game whose frame is its own** can still run the profile's warp: `overworld::warp()` or

@@ -113,6 +113,53 @@ enum class ArrivalExit : uint8_t
 /// @param exit  the exit
 void set_arrival_exit(ArrivalExit exit);
 
+/// @name D-36 §3.2 F4b: the warp slots (the script's `set_warp` / `warp to`, the field's dynamic warps)
+/// The runner keeps the Next, Dynamic and Hole slots (script::WarpSlot); a game's save keeps them with warp_slot() /
+/// set_warp_slot(). An unset Dynamic slot is the zero slot (map 0's warp 0, as the classic games' new save).
+///@{
+
+/// One warp slot (zero: unset; map 0's warp 0 by number).
+struct WarpSlotData
+{
+   uint16_t map;   ///< Index into map::kWorld.maps.
+   int16_t x;      ///< By cell: the column (negative: the map's centre); by number: kept as set.
+   int16_t y;      ///< Its row.
+   uint8_t warp;   ///< By number: the map's warp number (its cell: Warp::from_x / from_y).
+   bool by_cell;   ///< The slot names a cell (else a warp number).
+   bool set;       ///< Next and Hole: a warp is remembered (warp to takes Next's).
+};
+
+/// A warp slot.
+/// @param slot  Next, Dynamic or Hole (the others: an unset slot)
+/// @return it
+WarpSlotData warp_slot(script::WarpSlot slot);
+
+/// Sets a warp slot (a game's load).
+/// @param slot  Next, Dynamic or Hole (the others are ignored)
+/// @param data  its contents
+void set_warp_slot(script::WarpSlot slot, const WarpSlotData& data);
+
+/// Where a field warp goes: the destination's map, cell and warp (by number when known).
+struct WarpTarget
+{
+   uint16_t map;   ///< Index into map::kWorld.maps.
+   int16_t x;      ///< The landing column.
+   int16_t y;      ///< Its row.
+   uint8_t warp;   ///< The destination warp's number, unless by_cell.
+   bool by_cell;   ///< The landing is a cell only (no warp number known).
+};
+
+/// Resolves a field warp: a dynamic warp through the Dynamic slot (by number: that warp's cell; by cell: the cell, or
+/// the map's centre), any other its landing. A warp that lands on a warp leading somewhere dynamic records where it
+/// came from in the Dynamic slot (the classic games' rule). The runner's own event stage calls it; a game whose
+/// profile handles the field's warps (an "event" hook) calls it too.
+/// @param event  the field's warp request
+/// @param out    the destination
+/// @return false when the destination is no map of the world
+bool resolve_warp(const field::FieldEvent& event, WarpTarget& out);
+
+///@}
+
 /// Whether the warp is covered and counting its load frames (D-36 §3.2 F2c: the game's frame asks).
 /// @return true from the first covered frame the load counts until the destination loads
 bool warp_loading();

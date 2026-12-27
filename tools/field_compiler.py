@@ -27,7 +27,9 @@ A project names a `capsule.field/1` file as `"field"` in its `capsule.project/1`
   (`hook_if:` conditions the covered screen waits for, besides the fade), `load_frames` (frames covered before the
   load), `on_load_frame` ({"N": hook}), `arrive_with` ("engine" | a hook: the game loads the destination),
   `arrive` (hooks once it shows), `fade_in` ({"when": `hook_if:`, "step": N}: a slow fade-in), `exit_door`
-  ("door_data" | "walk_down"), `exit_hook` (a `hook_if:` the warp waits for at its end: the game's own exit);
+  ("door_data" | "walk_down"), `exit_hook` (a `hook_if:` the warp waits for at its end: the game's own exit),
+  `starting` (D-36 §3.2 F4b: `"hook_warp:NAME"`, `void NAME(capsule::overworld::WarpStart&)`, told each warp a script
+  or a warp slot starts, before it starts: the game's music and sounds; it may change the transition and facing);
 - `step_events` (optional, D-36 §3.2 F3): the checks after the field moved, in order (STEP_ITEMS; without one the
   runner's `event`, `expiry`, `trigger`): `spotter` (a spotter's event takes the frame), `on_frame` (an on-frame
   trigger takes it), `{"on_step": "hook_script:NAME"}` (a finished step: `uint16_t NAME(const step::Info&)` may
@@ -82,7 +84,7 @@ FADE_FULL = 16
 U8_LIMIT = 255
 ## The warp's keys.
 WARP_KEYS = frozenset({"door_enter", "leave", "covered_until", "load_frames", "on_load_frame", "arrive_with",
-                       "arrive", "fade_in", "exit_door", "exit_hook", "field_runs"})
+                       "arrive", "fade_in", "exit_door", "exit_hook", "field_runs", "starting"})
 ## The warp's choices: key -> (the default, the other).
 WARP_CHOICES = {"door_enter": ("toward", "walk_up"), "exit_door": ("door_data", "walk_down")}
 ## arrive_with's default (the runner loads the destination).
@@ -119,6 +121,8 @@ TYPED_HOOKS = {
    "script_end": ("hook:", "void", "", "A field script ended."),
    "intent": ("hook_intent:", "capsule::field::Intent", "const capsule::field::Intent& given",
               "The walker's input the field stage takes (given: update()'s)."),
+   "warp_start": ("hook_warp:", "void", "capsule::overworld::WarpStart& warp",
+                  "A script's or a slot's warp is about to start (its transition and facing may change)."),
 }
 ## A hook's prefix.
 HOOK_PREFIX = "hook:"
@@ -372,8 +376,8 @@ def check_profile(data: Any, where: str) -> Profile:
    _check_items(data["frame"], profile, f"{where}: frame", frozenset())
    if "fade" in data:
       profile.fade = _check_fade(data["fade"], f"{where}: fade")
-   profile.warp = _check_warp(data.get("warp", {}), profile, f"{where}: warp")
    profile.typed = {}
+   profile.warp = _check_warp(data.get("warp", {}), profile, f"{where}: warp")
    _check_steps(data.get("step_events", {"order": STEP_DEFAULT}), profile, f"{where}: step_events")
    _check_scripts(data.get("scripts", {}), profile, f"{where}: scripts")
    if "intent" in data:   # D-36 §3.2 F4a
@@ -564,6 +568,8 @@ def _check_warp(raw: Any, profile: Profile, where: str) -> dict[str, Any]:
    exit_hook = raw.get("exit_hook")
    out["exit_hook"] = None if exit_hook is None else _warp_hook(exit_hook, profile, True, f"{where}.exit_hook")
    out["field_runs"] = _flag(raw.get("field_runs", False), f"{where}.field_runs")   # F2c: the field runs idle
+   starting = raw.get("starting")   # F4b: a script's or a slot's warp is about to start
+   out["starting"] = None if starting is None else _typed_hook(starting, "warp_start", profile, f"{where}.starting")
    return out
 
 
@@ -752,6 +758,8 @@ def _emit_warp(profile: Profile, attribute: str, out: list[str]) -> None:
    out += [f"{attribute}bool profile::warp_slow_fade_in()", "{", f"{INDENT}return {slow_test};", "}", ""]
    exit_test = f"hooks::{w['exit_hook']}()" if w["exit_hook"] else "false"
    out += [f"{attribute}bool profile::warp_exit_running()", "{", f"{INDENT}return {exit_test};", "}", ""]
+   out += [f"{attribute}void profile::warp_starting(WarpStart& warp)", "{",   # D-36 §3.2 F4b
+           f"{INDENT}hooks::{w['starting']}(warp);" if w["starting"] else f"{INDENT}(void)warp;", "}", ""]
 
 
 def _emit_marked(call: str, mark: str, pad: str, out: list[str]) -> None:

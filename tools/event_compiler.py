@@ -341,6 +341,8 @@ def compile_events(map_names: Sequence[str], parsed: Mapping[str, JsonDict], nam
       doors = []   # DS1: (x, y, door key, key text) of the warps that name a door
       warps = []
       transitions = []
+      numbers = []   # D-36 §3.2 F4b: each warp's destination warp number (the source data's)
+      origins = []   # F4b: each warp's own cell (a dynamic warp by number lands there)
       cells = set()
       for wp in p["warps"]:
          w = wp["where"]
@@ -381,6 +383,8 @@ def compile_events(map_names: Sequence[str], parsed: Mapping[str, JsonDict], nam
             records.append((wp["x"], wp["y"], KIND_WARP, wp["elevation"], direction, len(warps), NO_CONDITION, 0,
                             w))
          warps.append(target)
+         numbers.append(n)
+         origins.append((wp["x"], wp["y"]))
          transitions.append(TRANSITION_DEFAULT if trans is None else TRANSITIONS.index(trans))
       for tr in p["triggers"]:
          w = tr["where"]
@@ -449,7 +453,8 @@ def compile_events(map_names: Sequence[str], parsed: Mapping[str, JsonDict], nam
             c = positions[ci]
             raise EventError(f"map {name!r}: chunk {c[0]},{c[1]} has {count} events; at most {MAX_CHUNK_EVENTS}")
       out[name] = {"area": index[area], "events": [b[BUCKET_LOCAL:] for b in bucketed], "warps": warps,
-                   "transitions": transitions, "ranges": ranges, "doors": doors}
+                   "transitions": transitions, "numbers": numbers, "origins": origins, "ranges": ranges,
+                   "doors": doors}
    return out
 
 
@@ -523,7 +528,10 @@ def emit_map(i: int, ev: JsonDict) -> tuple[list[str], str, str]:
       wsym = f"kWarps{i}"
       L.append(f"const Warp {wsym}[] = {{")
       trans = ev.get("transitions") or [TRANSITION_DEFAULT] * len(ev["warps"])
-      L.extend(f"    {{{m}, {x}, {y}, 0x{t:02X}, 0}}," for (m, x, y), t in zip(ev["warps"], trans))
+      numbers = ev.get("numbers") or [0] * len(ev["warps"])
+      origins = ev.get("origins") or [(0, 0)] * len(ev["warps"])
+      L.extend(f"    {{{m}, {x}, {y}, 0x{t:02X}, {n}, {fx}, {fy}}},"
+               for (m, x, y), t, n, (fx, fy) in zip(ev["warps"], trans, numbers, origins))
       L.append("};")
    return L, esym, wsym
 

@@ -204,6 +204,8 @@ struct State
    uint8_t spotter;                              ///< D-36 §3.2 F3: the spotter whose script runs (has_spotter).
    bool has_spotter;                             ///< D-36 §3.2 F3: a spotter's script runs (BSS: false at boot).
    bool script_was_running;                      ///< D-36 §3.2 F3: the main script ran at the last script stage.
+   /// D-36 §3.2 F4b: the warp slots, by script::WarpSlot (the runner keeps Next, Dynamic and Hole)
+   WarpSlotData warp_slots[static_cast<size_t>(script::WarpSlot::NUM_WARP_SLOTS)];
 };
 CAPSULE_EWRAM_BSS State g{};   ///< The runner (D-42: EWRAM, the main loop's).
 /// D-36 §3.2 F3: the field's event the step events took this frame (outside State: FieldEvent's defaults are not
@@ -1447,6 +1449,11 @@ void field_effects()
 
 }   // namespace stage
 
+namespace
+{
+void centre_of(const map::Map& m, int16_t& x, int16_t& y);   // D-36 §3.2 F4b: below, with the warp slots
+}   // namespace
+
 namespace step
 {
 
@@ -1553,8 +1560,16 @@ Taken event()
    g.last = g_step_event.source;
    if (g_step_event.what == capsule::field::Request::Warp)
    {
+      // D-36 §3.2 F4b: a dynamic warp through the Dynamic slot, which a warp leading back records
       const capsule::field::FieldEvent& e = g_step_event;
-      capsule::overworld::begin(e.map, e.x, e.y, capsule::script::kKeepFacing, e.transition, e.at_x,
+      WarpTarget to{};
+      if (!resolve_warp(e, to))
+      {
+         capsule::field::release();   // nowhere to go
+         return Taken::None;
+      }
+      centre_of(map::kWorld.maps[to.map], to.x, to.y);
+      capsule::overworld::begin(to.map, to.x, to.y, capsule::script::kKeepFacing, e.transition, e.at_x,
                                 e.at_y);   // the warp (not step::begin)
       return Taken::Warp;
    }
@@ -1685,6 +1700,196 @@ void warp(uint16_t map, int x, int y, uint8_t facing, uint8_t transition)
 void warp_through_door(uint16_t map, int x, int y, uint8_t facing, uint8_t transition, int door_x, int door_y)
 {
    begin(map, x, y, facing, transition, static_cast<int16_t>(door_x), static_cast<int16_t>(door_y), true);
+}
+
+namespace
+{
+
+constexpr int kHalf = 2;   ///< F4b: a map's centre is half its chunk grid.
+
+/// Whether the runner keeps a warp slot (F4b).
+/// @param slot  the slot
+/// @return true for Next, Dynamic and Hole
+bool kept_slot(script::WarpSlot slot)
+{
+   return slot == script::WarpSlot::Next || slot == script::WarpSlot::Dynamic || slot == script::WarpSlot::Hole;
+}
+
+/// A slot's storage.
+/// @param slot  a slot below NUM_WARP_SLOTS
+/// @return it
+WarpSlotData& slot_of(script::WarpSlot slot)
+{
+   return g.warp_slots[static_cast<size_t>(slot)];
+}
+
+/// The map's centre for a cell of -1 (F4b: no layout size is known: its chunk grid's middle).
+/// @param m  the map
+/// @param x  the column (negative: the centre's)
+/// @param y  the row (negative: the centre's)
+void centre_of(const map::Map& m, int16_t& x, int16_t& y)
+{
+   if (x < 0)
+   {
+      x = static_cast<int16_t>(m.grid_x0 * map::kChunkMetatiles + m.grid_w * map::kChunkMetatiles / kHalf);
+   }
+   if (y < 0)
+   {
+      y = static_cast<int16_t>(m.grid_y0 * map::kChunkMetatiles + m.grid_h * map::kChunkMetatiles / kHalf);
+   }
+}
+
+/// Whether a map's warp fires (it has an event: a "none" warp is a landing only), whatever its level.
+/// @param m  the map
+/// @param i  its warp number
+/// @return true when it does
+bool fires(const map::Map& m, int i)
+{
+   const map::Warp& w = m.warps[i];
+   for (int level = 0; level < map::kElevationLevels; ++level)
+   {
+      const auto at = static_cast<uint8_t>(level);
+      for (const map::Event* e = map::find_event(m, w.from_x, w.from_y, map::EventKind::Warp, at); e != nullptr;
+           e = map::find_event(m, w.from_x, w.from_y, map::EventKind::Warp, at, e))
+      {
+         if (e->target == i)
+         {
+            return true;
+         }
+      }
+   }
+   return false;
+}
+
+/// The number of the first warp on a cell that fires (the map's order, as the classic games look them up).
+/// @param m  the map
+/// @param x  column
+/// @param y  row
+/// @return a Map::warps index, or -1
+int firing_warp_at(const map::Map& m, int x, int y)
+{
+   for (int i = 0; i < m.warp_count; ++i)
+   {
+      if (m.warps[i].from_x == x && m.warps[i].from_y == y && fires(m, i))
+      {
+         return i;
+      }
+   }
+   return -1;
+}
+
+/// A script's or a slot's warp (F4b): the profile's starting hook, then the door or the plain warp.
+/// @param s  the warp (its cell resolved but for a centre the hook may set)
+void start_slot_warp(WarpStart& s)
+{
+   profile::warp_starting(s);
+   const map::Map& to = map::kWorld.maps[s.map];
+   centre_of(to, s.x, s.y);
+   if (s.door)
+   {
+      warp_through_door(s.map, s.x, s.y, s.facing, s.transition, s.door_x, s.door_y);
+   }
+   else
+   {
+      warp(s.map, s.x, s.y, s.facing, s.transition);
+   }
+}
+
+/// A script's warp to a map, or a Next / Hole slot's (F4b): the door the walker enters for Transition::Door.
+/// @param map         the destination's index
+/// @param x           column (negative: the centre)
+/// @param y           row
+/// @param facing      field::Direction, or script::kKeepFacing
+/// @param transition  script::Transition, or script::kTransitionDefault
+/// @param from        why
+void script_warp(uint16_t map, int16_t x, int16_t y, uint8_t facing, uint8_t transition, WarpFrom from)
+{
+   WarpStart s{map, x, y, 0, true, transition, facing, from, false, 0, 0};
+   const map::Map* here = map::current();
+   if (transition == static_cast<uint8_t>(Transition::Door) && here != nullptr)
+   {
+      // the door the walker enters: up from its cell for a profile that walks up into doors, else the one it faces
+      const field::Walker& w = field::walker();
+      const uint8_t toward = profile::warp().door_walk_up ? static_cast<uint8_t>(field::DIR_UP) : w.facing;
+      const int dx = w.x + field::dx_of(toward);
+      const int dy = w.y + field::dy_of(toward);
+      bool warp_cell = false;
+      for (uint8_t i = 0; i < here->warp_count && !warp_cell; ++i)
+      {
+         warp_cell = here->warps[i].from_x == dx && here->warps[i].from_y == dy;
+      }
+      if (warp_cell && field::doors::at(dx, dy) != nullptr)
+      {
+         s.door = true;
+         s.door_x = static_cast<int16_t>(dx);
+         s.door_y = static_cast<int16_t>(dy);
+      }
+   }
+   start_slot_warp(s);
+}
+
+}   // namespace
+
+WarpSlotData warp_slot(script::WarpSlot slot)
+{
+   return kept_slot(slot) ? slot_of(slot) : WarpSlotData{};
+}
+
+void set_warp_slot(script::WarpSlot slot, const WarpSlotData& data)
+{
+   if (kept_slot(slot))
+   {
+      slot_of(slot) = data;
+   }
+}
+
+bool resolve_warp(const field::FieldEvent& event, WarpTarget& out)
+{
+   if (event.map == map::kDynamicWarp)
+   {
+      // the Dynamic slot: by cell (a negative one: the game's centre, or the runner's), else by its warp number
+      const WarpSlotData& d = slot_of(script::WarpSlot::Dynamic);
+      if (d.map >= map::kWorld.map_count)
+      {
+         return false;
+      }
+      const map::Map& to = map::kWorld.maps[d.map];
+      out = WarpTarget{d.map, d.x, d.y, d.warp, d.by_cell};
+      if (!d.by_cell)
+      {
+         if (d.warp >= to.warp_count)
+         {
+            return false;
+         }
+         out.x = to.warps[d.warp].from_x;
+         out.y = to.warps[d.warp].from_y;
+      }
+      return true;
+   }
+   if (event.map >= map::kWorld.map_count)
+   {
+      return false;
+   }
+   out = WarpTarget{event.map, static_cast<int16_t>(event.x), static_cast<int16_t>(event.y), 0, true};
+   const map::Map* here = map::current();
+   const int source = here != nullptr ? firing_warp_at(*here, event.at_x, event.at_y) : -1;
+   if (source < 0)
+   {
+      return true;   // no warp of the shown map took it: the landing is a cell
+   }
+   // the warp it names on the destination (by number); one that leads somewhere dynamic records where this one is
+   const map::Warp& from = here->warps[source];
+   out.warp = from.warp;
+   out.by_cell = false;
+   const map::Map& to = map::kWorld.maps[event.map];
+   if (from.warp < to.warp_count && to.warps[from.warp].map == map::kDynamicWarp)
+   {
+      WarpSlotData& d = slot_of(script::WarpSlot::Dynamic);
+      d.map = map::index_of(*here);
+      d.warp = static_cast<uint8_t>(source);
+      d.by_cell = false;   // the classic games' rule: the cell stays as it was
+   }
+   return true;
 }
 
 void warp_arrive(uint16_t map, int x, int y, uint8_t facing)
@@ -1986,16 +2191,86 @@ int32_t query(Query q, uint8_t obj)
 }
 
 // I4: weak (CAPSULE_WEAK), so a game that runs its own warp sequence (an imported game's doors and fades) keeps
-// its own warp() and warping() and the rest of this port
+// its own warp() and warping() and the rest of this port. D-36 §3.2 F4b: the map's centre for a cell of -1, a door
+// warp through the door the walker enters, the profile's warp "starting" hook
 CAPSULE_WEAK void warp(AssetKey map, int16_t x, int16_t y, uint8_t facing, uint8_t transition)
 {
    const map::Map* m = map::find(map);
-   ENGINE_ASSERT(m != nullptr && "warp to a map that is not in the world");
+   if (m == nullptr)
+   {
+      return;   // a map the build does not have: no warp
+   }
+   overworld::script_warp(map::index_of(*m), x, y, facing, transition, overworld::WarpFrom::Script);
+}
+
+// D-36 §3.2 F4b: the warp slots are the runner's (overworld::warp_slot()); these replace the script's weak defaults
+
+void set_warp(WarpSlot slot, AssetKey map, int32_t x, int32_t y)
+{
+   const map::Map* m = map::find(map);
    if (m == nullptr)
    {
       return;
    }
-   overworld::begin(map::index_of(*m), x, y, facing, transition);
+   const uint16_t index = map::index_of(*m);
+   const auto cx = static_cast<int16_t>(x);
+   const auto cy = static_cast<int16_t>(y);
+   overworld::WarpSlotData d = overworld::warp_slot(slot);
+   if (slot == WarpSlot::Hole)
+   {
+      d.map = index;   // the hole falls to the walker's cell on it
+      d.set = true;
+   }
+   else if (slot == WarpSlot::Next)
+   {
+      d = overworld::WarpSlotData{index, cx, cy, 0, true, true};
+   }
+   else
+   {
+      d.map = index;   // the Dynamic slot by cell (its warp number stays; the escape and dive slots are not kept)
+      d.x = cx;
+      d.y = cy;
+      d.by_cell = true;
+      d.set = true;
+   }
+   overworld::set_warp_slot(slot, d);
+}
+
+int32_t warp_map(WarpSlot slot)
+{
+   const overworld::WarpSlotData d = overworld::warp_slot(slot);
+   return slot == WarpSlot::Dynamic && d.map < map::kWorld.map_count ? int32_t{d.map} : kNoWarpMap;
+}
+
+bool warp_to(WarpSlot slot, uint8_t transition)
+{
+   overworld::WarpSlotData d = overworld::warp_slot(slot);
+   if ((slot != WarpSlot::Hole && slot != WarpSlot::Next) || !d.set || d.map >= map::kWorld.map_count)
+   {
+      return false;   // nothing remembered (the dynamic, dive and escape slots are not warped to)
+   }
+   const auto fall = static_cast<uint8_t>(Transition::Fall);
+   if (slot == WarpSlot::Hole)
+   {
+      // a hole is a fall at the walker's cell, whatever the command's transition
+      const field::Walker& w = field::walker();
+      overworld::script_warp(d.map, static_cast<int16_t>(w.x), static_cast<int16_t>(w.y), kKeepFacing, fall,
+                             overworld::WarpFrom::Hole);
+      return true;
+   }
+   d.set = false;   // the Next slot is taken
+   overworld::set_warp_slot(slot, d);
+   if (transition == fall)
+   {
+      overworld::WarpStart s{d.map, d.x, d.y, d.warp, d.by_cell, transition, kKeepFacing,
+                             overworld::WarpFrom::NextFall, false, 0, 0};
+      overworld::start_slot_warp(s);
+   }
+   else
+   {
+      overworld::script_warp(d.map, d.x, d.y, kKeepFacing, transition, overworld::WarpFrom::Next);
+   }
+   return true;
 }
 
 CAPSULE_WEAK bool warping()

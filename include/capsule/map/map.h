@@ -378,9 +378,11 @@ struct Warp
    int16_t x;   ///< Landing cell column.
    int16_t y;   ///< Landing cell row.
    uint8_t transition;   ///< script::Transition, or script::kTransitionDefault (D-17).
-   uint8_t reserved;   ///< 0.
+   uint8_t warp;   ///< D-36 §3.2 F4b: the destination's warp number, as the source data names it.
+   int16_t from_x;   ///< F4b: the warp's own cell on its map (a dynamic warp back to it by number lands there).
+   int16_t from_y;   ///< Its row.
 };
-CAPSULE_POD(Warp, 8);
+CAPSULE_POD(Warp, 12);
 
 /// How a map object moves on its own (B-21: the classic handheld games' set; D-17: RPG Maker
 /// XP's Approach and Custom).

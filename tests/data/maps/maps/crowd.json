@@ -2,7 +2,7 @@
  "schema": "capsule.map/2",
  "id": "crowd",
  "editor": {
-  "notes": "I3 test map (tests/map_tests.cpp reference_motion()): object_view, more than 15 objects, the reference movement types, a counter, door / arrow / none / dynamic warps, stacked objects, a fence (2,4) east side that stops an object."
+  "notes": "I3 test map (tests/map_tests.cpp reference_motion()): object_view, more than 15 objects, the reference movement types, a counter, door / arrow / none / dynamic warps, stacked objects, a fence (2,4) east side that stops an object. D-36 §3.2 F4b: warp 4 (4,15) lands on the dynamic warp 3 (tests/field_warp_tests.cpp warp_slots(): it records the way back)."
  },
  "layers": [
   {
@@ -1763,6 +1763,14 @@
     ],
     "to": "dynamic",
     "warp": 5
+   },
+   {
+    "at": [
+     4,
+     15
+    ],
+    "to": "crowd",
+    "warp": 3
    }
   ]
  }

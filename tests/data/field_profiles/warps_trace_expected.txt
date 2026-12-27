@@ -36,3 +36,28 @@
 # covered
 1 load_destination arrived script_frame timer transition warp_in text_layer fade
 22 script_frame timer transition warp_in text_layer fade
+# slot_next
+1 leaving script_frame timer transition warp_out text_layer fade
+22 script_frame timer transition warp_out text_layer fade
+1 script_frame timer transition warp_covered second_load_frame text_layer fade
+1 script_frame timer transition warp_covered load_destination arrived text_layer fade
+22 script_frame timer transition warp_in text_layer fade
+# slot_fall
+1 leaving script_frame timer transition warp_out text_layer fade
+22 script_frame timer transition warp_out text_layer fade
+1 script_frame timer transition warp_covered second_load_frame text_layer fade
+1 script_frame timer transition warp_covered load_destination arrived text_layer fade
+22 script_frame timer transition warp_in text_layer fade
+# slot_hole
+1 leaving script_frame timer transition warp_out text_layer fade
+23 script_frame timer transition warp_out text_layer fade
+1 script_frame timer transition warp_covered second_load_frame text_layer fade
+1 script_frame timer transition warp_covered load_destination arrived text_layer fade
+24 script_frame timer transition warp_in text_layer fade
+# centre
+1 leaving script_frame timer transition warp_out text_layer fade
+22 script_frame timer transition warp_out text_layer fade
+1 script_frame timer transition warp_covered second_load_frame text_layer fade
+1 script_frame timer transition warp_covered load_destination arrived text_layer fade
+22 script_frame timer transition warp_in text_layer fade
+# dynamic
