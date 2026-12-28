@@ -20,8 +20,9 @@ folder). A plugin is a folder with a plugin.json (capsule.plugin/1); its connect
 Project data then lives in namespaced blocks at the attach points: "ext": {"sample.party_moods": {"mood": "angry"}}.
 
 Attach points (ATTACH_POINTS): project (project.json), world (world.json), map (a map file), cell (a map file's
-"cell_ext": {plugin: [{"at": [x, y], ...}]}), layer (an entry of a map's "layers"), species, move, item, party,
-presenter (entries of the battle manifest's lists) and asset (an entry of the asset manifest's "assets"). Each
+"cell_ext": {plugin: [{"at": [x, y], ...}]}), layer (an entry of a map's "layers"), battle (the battle manifest),
+species, move, item, party, presenter (entries of the battle manifest's lists), asset (an entry of the asset
+manifest's "assets"), bestiary (the bestiary) and area (an entry of the bestiary's "areas"). Each
 compiler takes the blocks off its records before it checks their keys (without_ext()), so an "ext" anywhere else is
 still an unknown key there; this tool refuses a block whose plugin is not loaded, or does not attach there.
 
@@ -122,6 +123,8 @@ ATTACH_POINTS = {
    "party": AttachPoint("party", "battle.json: an entry of \"parties\" (an opponent's battle): \"ext\"", "party"),
    "presenter": AttachPoint("presenter", "battle.json: an entry of \"presenters\": \"ext\"", "presenter"),
    "asset": AttachPoint("asset", "assets.json: an entry of \"assets\": \"ext\"", "asset"),
+   "bestiary": AttachPoint("bestiary", "the bestiary (project.json \"bestiary\"): \"ext\" (the bestiary as a whole)"),
+   "area": AttachPoint("area", "the bestiary: an entry of \"areas\": \"ext\""),
 }
 ## Battle attach points and the battle list each one's records are in.
 BATTLE_LISTS = {"species": "species", "move": "moves", "item": "items", "party": "parties", "presenter": "presenters"}
@@ -133,7 +136,7 @@ def without_ext(data: Json, kind: str) -> Json:
    """!A manifest with the connector blocks at its attach points taken off (each compiler calls it before checking
    keys, so an "ext" anywhere else stays an unknown key). Returns a copy; the input is not changed.
    @param data  the manifest (stripped of editor data or not)
-   @param kind  "world", "map", "battle" or "assets"
+   @param kind  "world", "map", "battle", "assets" or "bestiary"
    @return the manifest without them
    """
    if not isinstance(data, dict):
@@ -154,6 +157,10 @@ def without_ext(data: Json, kind: str) -> Json:
    elif kind == "assets":
       if isinstance(out.get("assets"), list):
          out["assets"] = [_entry_without(e) for e in out["assets"]]
+   elif kind == "bestiary":
+      out.pop(EXT_KEY, None)   # the "bestiary" attach point: the bestiary's own block
+      if isinstance(out.get("areas"), list):
+         out["areas"] = [_entry_without(a) for a in out["areas"]]
    return out
 
 
@@ -729,14 +736,22 @@ class ConnectorSpec:
       """
       return ListOf(item, max_items, default, title, help)
 
-   def block(self, title: str = "", help: str = "", **fields: Field) -> Block:
+   def block(self, named: Mapping[str, Field] | None = None, /, title: str = "", help: str = "",
+             **fields: Field) -> Block:
       """!An object of named fields (also what attach() takes).
+      @param named   key -> field, in inspector order, before the keyword ones: how a block has a field called
+                     "title" or "help" (c.block({"title": c.text(20)}, title="Source"))
       @param title   inspector label
       @param help    inspector tooltip
       @param fields  key=field, in inspector order
       @return the block
+      @throws ConnectorError when a key is given both ways
       """
-      return Block(fields, REQUIRED, title, help)
+      named = dict(named or {})
+      both = sorted(set(named) & set(fields))
+      if both:
+         raise ConnectorError(f"block(): {', '.join(both)} given both in the mapping and as keywords")
+      return Block({**named, **fields}, REQUIRED, title, help)
 
    # The declarations.
    def attach(self, point: str, schema: Block) -> None:
@@ -932,6 +947,14 @@ class Game:
             if isinstance(entry, dict):
                key = entry.get("key")
                yield "asset", str(key), f"{assets_path}: assets[{n}]", self._asset_number(key), entry.get(EXT_KEY)
+      bestiary_path = self.path_of("bestiary")
+      if bestiary_path is not None:
+         bestiary = self.read(bestiary_path)
+         bestiary = bestiary if isinstance(bestiary, dict) else {}
+         yield "bestiary", "bestiary", str(bestiary_path), None, bestiary.get(EXT_KEY)
+         for n, area in enumerate(bestiary.get("areas") or []):
+            if isinstance(area, dict):
+               yield "area", str(area.get("name")), f"{bestiary_path}: areas[{n}]", None, area.get(EXT_KEY)
 
    def battle(self) -> Json:
       """!The merged battle view (battle.json and its structure), or None.
@@ -1102,6 +1125,14 @@ def targets(game: Game, attach: str) -> list[Target]:
       for n, entry in enumerate(data.get("assets") or [] if isinstance(data, dict) else []):
          if isinstance(entry, dict) and isinstance(entry.get("key"), str):
             out.append(Target("asset", entry["key"], path, ("assets", n)))
+   bestiary_path = game.path_of("bestiary")
+   if attach == "bestiary" and bestiary_path is not None:
+      out.append(Target("bestiary", "bestiary", bestiary_path, ()))
+   if attach == "area" and bestiary_path is not None:
+      data = game.read(bestiary_path)
+      for n, area in enumerate(data.get("areas") or [] if isinstance(data, dict) else []):
+         if isinstance(area, dict) and isinstance(area.get("name"), str):
+            out.append(Target("area", area["name"], bestiary_path, ("areas", n)))
    return out
 
 

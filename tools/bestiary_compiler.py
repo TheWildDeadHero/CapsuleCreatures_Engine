@@ -35,6 +35,8 @@ Manifest keys:
     save image's Bestiary section; its values are play's, so the manifest gives none.
   - areas: named groups of maps (e.g. a region map's sections; a map may be in several), each {"name", "maps":
     [map names of the world]}. Up to 65534.
+  - ext: connector blocks (tools/connectors.py: the bestiary's own, the "bestiary" attach point, and each area's,
+    "area"); load() takes them off.
   - functions: named results the engine computes, each of a function kind. The only kind is "habitat" (at most one):
     for every entry, the areas where its species appears in the world's encounter tables, each with the methods it
     appears by there (bits of the world's encounter_methods) and the conditions every one of its appearances there
@@ -65,6 +67,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import connectors  # noqa: E402
 import encounter_compiler as ec  # noqa: E402
 import text_encoder  # noqa: E402
 import usage  # noqa: E402
@@ -275,7 +278,8 @@ def load(path: str | Path, sources: Sources | None = None) -> dict[str, Any]:
    the rest.
    @param path     the capsule.bestiary/1 file
    @param sources  in-memory manifests replacing files (editors), or None
-   @return the stripped manifest
+   @return the stripped manifest, without its connector blocks (the bestiary's and its areas' "ext": D-10 §4,
+           tools/connectors.py checks them)
    @throws ManifestError when it is not one
    """
    path = Path(path).resolve()
@@ -283,6 +287,7 @@ def load(path: str | Path, sources: Sources | None = None) -> dict[str, Any]:
       data = ec.load_json(path, path.name, sources)
    except ec.ManifestError as e:
       raise ManifestError(str(e)) from None
+   data = connectors.without_ext(data, "bestiary")
    check_keys(data, "file", path.name)
    if data.get("schema") != SCHEMA:
       raise ManifestError(f"{path.name}: schema must be {SCHEMA!r}")

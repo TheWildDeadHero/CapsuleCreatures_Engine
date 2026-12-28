@@ -49,6 +49,8 @@ The sample is `samples/plugins/party_moods`.
 | `battle` | `battle.json`: `"ext"` (the battle data as a whole: game-wide settings) |
 | `species`, `move`, `item`, `party`, `presenter` | `battle.json`: an entry of that list: `"ext"` |
 | `asset` | `assets.json`: an entry of `"assets"`: `"ext"` |
+| `bestiary` | the bestiary (project.json `"bestiary"`): `"ext"` (the bestiary as a whole) |
+| `area` | the bestiary: an entry of `"areas"`: `"ext"` |
 
 Every block is keyed by the plugin's id: `"ext": {"sample.party_moods": {"mood": "angry"}}`. The compilers take
 the blocks off at these points only, so an `"ext"` anywhere else is still an unknown key. A cell's `at` must be
@@ -67,7 +69,7 @@ inside one of the map's chunks (negative cells are allowed); a cell is named `MA
 | `c.text(max_length)` | a string | the string |
 | `c.ref(kind)` | a name: species, move, item, party, presenter, map or asset key | its number, as the compilers number it |
 | `c.list_of(field, max_items)` | a list | the resolved list |
-| `c.block(**fields)` | an object; unknown keys are errors | the resolved object, defaults filled in |
+| `c.block(**fields)`, `c.block({key: field}, **fields)` | an object; unknown keys are errors (the mapping form lets a field be called `title` or `help`, `block()`'s own label keywords) | the resolved object, defaults filled in |
 
 Every helper takes `default`, `title` and `help`; a field without a default is required. The numbers a
 reference resolves to are the compilers' own: map ids follow the world's `"maps"` order, battle lists follow
