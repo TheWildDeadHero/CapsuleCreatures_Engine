@@ -3,7 +3,7 @@
 All notable changes to the CapsuleCreatures Engine. Versions are calendar
 versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
-## 2026.12.28.1260
+## 2026.12.28.1297
 
 - **Connectors**: the `bestiary` and `area` attach points (the bestiary's own `"ext"` and each area's); the
   bestiary compiler takes them off, and `capsule_game()` rebuilds the bestiary when `tools/connectors.py` changes.
