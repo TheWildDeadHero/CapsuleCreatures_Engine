@@ -12,6 +12,7 @@ function(capsule_bestiary_source manifest world out_dir)
       COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/bestiary_compiler.py ${manifest} ${out_dir}/bestiary.cpp
             --ids ${out_dir}/bestiary_ids.h --world ${world} --debug-names --depfile ${out_dir}/bestiary.d
       DEPENDS ${CAPSULE_ROOT}/tools/bestiary_compiler.py ${CAPSULE_ROOT}/tools/encounter_compiler.py
+            ${CAPSULE_ROOT}/tools/connectors.py
             ${CAPSULE_ROOT}/tools/map_compiler.py ${CAPSULE_TEXT_DEPENDS} ${manifest}
       DEPFILE ${out_dir}/bestiary.d
       COMMENT "Compiling the bestiary ${manifest}")

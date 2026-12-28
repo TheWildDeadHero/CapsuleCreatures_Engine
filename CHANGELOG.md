@@ -5,6 +5,9 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Connectors**: the `bestiary` and `area` attach points (the bestiary's own `"ext"` and each area's); the
+  bestiary compiler takes them off, and `capsule_game()` rebuilds the bestiary when `tools/connectors.py` changes.
+  `c.block()` also takes its fields as a mapping, so a field may be called `title` or `help`.
 - **Connectors**: decimal fields (`c.number(min, max)`), free-form JSON fields (`c.json()`, checked by the
   connector's own hooks) and the `battle` attach point (`battle.json`'s own `"ext"`, for game-wide settings);
   the battle compiler takes that block off.

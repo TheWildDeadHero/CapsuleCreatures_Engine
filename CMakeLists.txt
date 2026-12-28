@@ -822,6 +822,7 @@ function(capsule_game dir)
                --ids ${gen}/bestiary_ids.h --depfile ${gen}/bestiary.d ${bestiary_args} ${page_args}
                --usage ${usage}/bestiary.json
          DEPENDS ${CAPSULE_ROOT}/tools/bestiary_compiler.py ${CAPSULE_ROOT}/tools/encounter_compiler.py
+               ${CAPSULE_ROOT}/tools/connectors.py
                ${CAPSULE_ROOT}/tools/map_compiler.py ${CAPSULE_ROOT}/tools/usage.py ${CAPSULE_TEXT_DEPENDS}
                ${bestiary_file} ${page}
          DEPFILE ${gen}/bestiary.d   # the world, its maps and encounter files, the battle manifest

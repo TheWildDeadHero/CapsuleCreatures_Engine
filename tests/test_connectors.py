@@ -18,6 +18,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import battle_compiler  # noqa: E402
+import bestiary_compiler  # noqa: E402
 import connectors  # noqa: E402
 import map_compiler  # noqa: E402
 
@@ -348,6 +349,54 @@ class ConnectorTests(unittest.TestCase):
       self.assertEqual(connectors.AnyJson().check({"a": [1, {"b": None}]}, "rule"), [])
       self.assertTrue(connectors.AnyJson().check({"a": {1, 2}}, "rule"))
       self.assertEqual(number.describe()["type"], "number")
+
+   def test_the_bestiary_points(self) -> None:
+      """!"bestiary" is the bestiary's own "ext" and "area" each area's; the bestiary compiler takes both off.
+      @return None
+      """
+      source = (
+         "def register(c):\n"
+         "   c.attach('bestiary', c.block(source=c.text(20, default='')))\n"
+         "   c.attach('area', c.block(section=c.integer(0, 255, default=0)))\n")
+      self.plugin(source)
+      bestiary = self.game / "data/bestiary.json"   # the sandbox's own (project.json "bestiary")
+      data = read_json(bestiary)
+      names = [a["name"] for a in data["areas"]]
+      data["ext"] = {"acme.probe": {"source": "east"}}
+      data["areas"][1]["ext"] = {"acme.probe": {"section": 7}}
+      write_json(bestiary, data)
+      result = connectors.run(self.project, emit=False)
+      self.assertEqual(self.errors(result), [])
+      by_point = {(r.attach, r.name): r.values for r in result.records["acme.probe"]}
+      self.assertEqual(by_point[("bestiary", "bestiary")], {"source": "east"})
+      self.assertEqual(by_point[("area", names[1])], {"section": 7})
+      game = connectors.Game(self.project)
+      self.assertEqual([t.name for t in connectors.targets(game, "bestiary")], ["bestiary"])
+      self.assertEqual([(t.name, t.pointer) for t in connectors.targets(game, "area")],
+                       [(name, ("areas", n)) for n, name in enumerate(names)])
+      loaded = bestiary_compiler.load(bestiary)   # the blocks are taken off before the keys are checked
+      self.assertNotIn("ext", loaded)
+      self.assertNotIn("ext", loaded["areas"][1])
+      bestiary_compiler.compile_bestiary(bestiary, self.game / "data/world.json", self.battle)
+      # A block of a plugin that does not attach there is refused.
+      data["areas"][0]["ext"] = {"acme.probe": {"source": "x"}}
+      write_json(bestiary, data)
+      self.assertTrue(self.errors(connectors.run(self.project, emit=False)))
+
+   def test_fields_named_title_and_help(self) -> None:
+      """!block() takes its fields as a mapping too, so a field may be called "title" or "help".
+      @return None
+      """
+      self.plugin("def register(c):\n"
+                  "   named = {'title': c.text(20, default=''), 'help': c.boolean(default=False)}\n"
+                  "   c.attach('project', c.block(named, title='Source', note=c.text(20, default='')))\n")
+      self.edit(self.project, lambda p: p.update(ext={"acme.probe": {"title": "east", "help": True}}))
+      result = connectors.run(self.project, emit=False)
+      self.assertEqual(self.errors(result), [])
+      self.assertEqual(result.records["acme.probe"][0].values, {"title": "east", "help": True, "note": ""})
+      spec = connectors.ConnectorSpec("acme.probe")
+      with self.assertRaises(connectors.ConnectorError):
+         spec.block({"x": spec.boolean()}, x=spec.boolean())
 
    def test_command_line(self) -> None:
       """!build writes the files and the depfile; attach-points lists them.

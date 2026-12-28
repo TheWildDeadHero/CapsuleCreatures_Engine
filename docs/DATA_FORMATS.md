@@ -677,6 +677,8 @@ but its weak `data()` (nullptr) and the save image's few lines for an absent sec
   out); a species of the tables that no entry has is left out. Without a world (`"maps"`) the habitat is refused.
 - **Values:** `{entry key: {parameter or function name: value}}`. Unknown entries, parameters, choices, flags,
   species and areas are errors; every message names the file and the entry or parameter.
+- **Connector blocks:** the bestiary's own `"ext"` and each area's (the `bestiary` and `area` attach points,
+  [Connectors](CONNECTORS.md)); the compiler takes them off before it checks the keys.
 
 **Build.** `capsule_game()` runs `tools/bestiary_compiler.py` (standard library only; also a checker on its own:
 `bestiary_compiler.py BESTIARY.json --world WORLD.json` prints each entry's habitat) with the project's world,
