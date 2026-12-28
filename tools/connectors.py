@@ -115,6 +115,7 @@ ATTACH_POINTS = {
    "map": AttachPoint("map", "a map file: \"ext\"", "map"),
    "cell": AttachPoint("cell", "a map file: \"cell_ext\": {plugin: [{\"at\": [x, y], ...}]}"),
    "layer": AttachPoint("layer", "a map file: an entry of \"layers\": \"ext\""),
+   "battle": AttachPoint("battle", "battle.json: \"ext\" (the battle data as a whole: game-wide settings)"),
    "species": AttachPoint("species", "battle.json: an entry of \"species\": \"ext\"", "species"),
    "move": AttachPoint("move", "battle.json: an entry of \"moves\": \"ext\"", "move"),
    "item": AttachPoint("item", "battle.json: an entry of \"items\": \"ext\"", "item"),
@@ -146,6 +147,7 @@ def without_ext(data: Json, kind: str) -> Json:
       if isinstance(out.get("layers"), list):
          out["layers"] = [_entry_without(layer) for layer in out["layers"]]
    elif kind == "battle":
+      out.pop(EXT_KEY, None)   # the "battle" attach point: the battle data's own block
       for key in BATTLE_LISTS.values():
          if isinstance(out.get(key), list):
             out[key] = [_entry_without(e) for e in out[key]]
@@ -280,6 +282,77 @@ class Boolean(Field):
       @return messages
       """
       return [] if isinstance(value, bool) else [f"{where}: true or false is needed, not {value!r}"]
+
+
+class Number(Field):
+   """!A number in a range, whole or decimal (a multiplier, a fraction of something): compiled as written; a game's
+   emit hook scales it to what its tables hold."""
+
+   ## Type name.
+   type_name = "number"
+
+   def __init__(self, minimum: float, maximum: float, default: Json = REQUIRED, title: str = "",
+                help: str = "") -> None:
+      """!Creates the field.
+      @param minimum  smallest value
+      @param maximum  largest value
+      @param default  value when left out, or REQUIRED
+      @param title    inspector label
+      @param help     inspector tooltip
+      """
+      super().__init__(default, title, help)
+      if minimum > maximum:
+         raise ConnectorError(f"number({minimum}, {maximum}): the smallest value is above the largest")
+      ## Smallest value.
+      self.minimum = minimum
+      ## Largest value.
+      self.maximum = maximum
+
+   def check(self, value: Json, where: str) -> list[str]:
+      """!A number within the range.
+      @param value  the value
+      @param where  its location
+      @return messages
+      """
+      if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:   # NaN is not a number
+         return [f"{where}: a number is needed, not {value!r}"]
+      if not self.minimum <= value <= self.maximum:
+         return [f"{where}: {value} is outside {self.minimum}..{self.maximum}"]
+      return []
+
+   def describe(self) -> dict[str, Json]:
+      """!With its range.
+      @return a dict
+      """
+      out = super().describe()
+      low, high = self.minimum, self.maximum
+      out.update({"minimum": low, "maximum": high})
+      return out
+
+
+class AnyJson(Field):
+   """!Any JSON value (a nested rule a connector's own hooks read and check, e.g. a condition tree): the schema checks
+   only that it is JSON; the Studio edits it as JSON text."""
+
+   ## Type name.
+   type_name = "json"
+
+   def check(self, value: Json, where: str) -> list[str]:
+      """!A JSON value (objects with text keys, lists, text, numbers, true / false, null).
+      @param value  the value
+      @param where  its location
+      @return messages
+      """
+      if isinstance(value, dict):
+         bad = [k for k in value if not isinstance(k, str)]
+         if bad:
+            return [f"{where}: keys are text, not {bad[0]!r}"]
+         return [m for k, v in value.items() for m in self.check(v, f"{where}.{k}")]
+      if isinstance(value, list):
+         return [m for n, v in enumerate(value) for m in self.check(v, f"{where}[{n}]")]
+      if value is None or isinstance(value, (bool, int, float, str)):
+         return []
+      return [f"{where}: {type(value).__name__} is not JSON"]
 
 
 class Choice(Field):
@@ -585,6 +658,27 @@ class ConnectorSpec:
       """
       return Integer(minimum, maximum, default, title, help)
 
+   def number(self, minimum: float, maximum: float, default: Json = REQUIRED, title: str = "",
+              help: str = "") -> Field:
+      """!A number field, whole or decimal.
+      @param minimum  smallest value
+      @param maximum  largest value
+      @param default  value when left out
+      @param title    inspector label
+      @param help     inspector tooltip
+      @return the field
+      """
+      return Number(minimum, maximum, default, title, help)
+
+   def json(self, default: Json = REQUIRED, title: str = "", help: str = "") -> Field:
+      """!A field holding any JSON value, which the connector's own hooks check (on_validate).
+      @param default  value when left out
+      @param title    inspector label
+      @param help     inspector tooltip
+      @return the field
+      """
+      return AnyJson(default, title, help)
+
    def boolean(self, default: Json = REQUIRED, title: str = "", help: str = "") -> Field:
       """!A yes / no field.
       @param default  value when left out
@@ -825,6 +919,7 @@ class Game:
       battle = self.battle()
       if battle is not None:
          where = str(self.path_of("battle"))
+         yield "battle", "battle", where, None, battle.get(EXT_KEY)
          for point, key in BATTLE_LISTS.items():
             first = ITEM_FIRST if point == "item" else 0
             for n, entry in enumerate(battle.get(key) or []):
@@ -992,6 +1087,8 @@ def targets(game: Game, attach: str) -> list[Target]:
          for n, layer in enumerate(data.get("layers") or [] if isinstance(data, dict) else []):
             if isinstance(layer, dict):
                out.append(Target("layer", f"{name}/{layer.get('bg', n)}", map_path, ("layers", n)))
+   if attach == "battle" and game.path_of("battle") is not None:
+      out.append(Target("battle", "battle", game.path_of("battle"), ()))
    if attach in BATTLE_LISTS and game.path_of("battle") is not None:
       path = game.path_of("battle")
       key = BATTLE_LISTS[attach]

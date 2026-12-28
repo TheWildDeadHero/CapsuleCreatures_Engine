@@ -316,6 +316,39 @@ class ConnectorTests(unittest.TestCase):
       self.assertEqual(connectors.without_ext({"ext": 1, "cell_ext": 2, "layers": [{"ext": 3, "bg": 1}]}, "map"),
                        {"layers": [{"bg": 1}]})
 
+   def test_numbers_json_and_the_battle_point(self) -> None:
+      """!number() takes whole and decimal values in range, json() any JSON value; the "battle" point is battle.json's
+      own "ext", which the battle compiler takes off.
+      @return None
+      """
+      source = (
+         "def register(c):\n"
+         "   c.attach('battle', c.block(scale=c.integer(1, 100, default=10)))\n"
+         "   c.attach('item', c.block(base=c.number(0, 255, default=1), rule=c.json(default=None)))\n")
+      self.plugin(source)
+      item = read_json(self.battle)["items"][0]["name"]
+      self.edit(self.battle, lambda b: b.update(ext={"acme.probe": {"scale": 20}}))
+      self.edit(self.battle, lambda b: b["items"][0].update(
+         ext={"acme.probe": {"base": 1.5, "rule": {"any": [{"condition": "wild"}, None, 3]}}}))
+      result = connectors.run(self.project, emit=False)
+      self.assertEqual(self.errors(result), [])
+      by_point = {(r.attach, r.name): r.values for r in result.records["acme.probe"]}
+      self.assertEqual(by_point[("battle", "battle")], {"scale": 20})
+      self.assertEqual(by_point[("item", item)]["base"], 1.5)
+      self.assertEqual([t.name for t in connectors.targets(connectors.Game(self.project), "battle")], ["battle"])
+      battle_compiler.compile_battle(self.battle)   # the battle's own "ext" is taken off
+      self.assertEqual(connectors.without_ext({"ext": 1, "items": [{"ext": 2, "name": "x"}]}, "battle"),
+                       {"items": [{"name": "x"}]})
+      # Out of range, not a number, and a value that is not JSON.
+      number = connectors.Number(0, 2)
+      self.assertEqual(number.check(1.25, "base"), [])
+      self.assertTrue(number.check(2.5, "base"))
+      self.assertTrue(number.check(True, "base"))
+      self.assertTrue(number.check("1", "base"))
+      self.assertEqual(connectors.AnyJson().check({"a": [1, {"b": None}]}, "rule"), [])
+      self.assertTrue(connectors.AnyJson().check({"a": {1, 2}}, "rule"))
+      self.assertEqual(number.describe()["type"], "number")
+
    def test_command_line(self) -> None:
       """!build writes the files and the depfile; attach-points lists them.
       @return None

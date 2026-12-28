@@ -5,6 +5,9 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Connectors**: decimal fields (`c.number(min, max)`), free-form JSON fields (`c.json()`, checked by the
+  connector's own hooks) and the `battle` attach point (`battle.json`'s own `"ext"`, for game-wide settings);
+  the battle compiler takes that block off.
 - **Bestiary** (`capsule/bestiary/bestiary.h`, `capsule.bestiary/1`, [Bestiary](docs/DATA_FORMATS.md#bestiary-d-45)):
   a game's entries with the parameters its manifest declares (numbers, texts, choices, flags, species, areas and
   lists; constant or kept per game in the save image's new Bestiary section), any number of dexes with their own

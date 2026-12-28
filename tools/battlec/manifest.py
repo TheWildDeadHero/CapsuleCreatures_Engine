@@ -161,7 +161,8 @@ def read_parts(path: str | Path, sources: Sources | None = None) -> tuple[Json, 
    if moved:
       raise ManifestError(f"{where}: {', '.join(moved)} belong(s) in the structure manifest "
                           f"{Path(battle[STRUCTURE_KEY]).name} ({STRUCTURE_SCHEMA})")
-   check_keys(battle, "battle", where)
+   # the battle data's own connector block (the "battle" attach point, D-10 §4) is not a battle key
+   check_keys({k: v for k, v in battle.items() if k != connectors.EXT_KEY}, "battle", where)
    swhere = st_path.name
    structure = read_json(st_path, sources)
    if not isinstance(structure, dict) or structure.get("schema") != STRUCTURE_SCHEMA:
@@ -188,8 +189,8 @@ def merge(battle: Mapping[str, Json], structure: Mapping[str, Json]) -> Json:
 def read_battle(path: str | Path, sources: Sources | None = None,
                 deps: list[Path] | None = None, keep_ext: bool = False) -> tuple[Json, Path]:
    """!The merged view of a battle manifest and its structure (read_parts() + merge()). The connector blocks of the
-   species, moves, items, parties and presenters (D-10 §4, tools/connectors.py) are taken off unless keep_ext, so the
-   sections' key checks never see them.
+   battle data itself and of its species, moves, items, parties and presenters (D-10 §4, tools/connectors.py) are
+   taken off unless keep_ext, so the sections' key checks never see them.
    @param path      battle.json
    @param sources   {Path: data} replacing files, or None
    @param deps      list collecting the files read (both), or None
