@@ -4,11 +4,10 @@
     migrate_project.py GAME [--check] [--no-backup]
 
 GAME is the game's folder (the one holding reference/project.json, as `./build --game` takes it) or its
-project.json. Every JSON file in it that names a
-capsule schema is upgraded from its own version, step by step (tools/migrations), so it does not matter which
-release made the project. Before anything is written, the files that change are copied to
-upgrade-backups/<UTC time>/ inside the game folder, keeping their paths; then every changed and added file is
-written all or nothing. Nothing is written when one file cannot be upgraded.
+project.json. Every JSON file in it that names a capsule schema is upgraded from its own version, step by step
+(tools/migrations), so it does not matter which release made the project. Before anything is written, the files
+that change are copied to a folder named for the UTC time in the game's upgrade-backups/, keeping their paths; then
+every changed and added file is written all or nothing. Nothing is written when one file cannot be upgraded.
 
 --check only reports what would change (the build and the studio use it to tell that a project is outdated).
 
@@ -56,44 +55,47 @@ EXIT_PENDING = 3
 
 @dataclass
 class FilePlan:
-   """!One file's upgrade.
+   """!One file's upgrade."""
 
-   @var path     its path inside the game folder ("/" between parts)
-   @var upgrade  the upgraded document and the steps applied
-   """
+   ## Its path inside the game folder ("/" between parts).
    path: PurePosixPath
+   ## The upgraded document and the steps applied.
    upgrade: Upgrade
 
 
 @dataclass
 class Plan:
-   """!What an upgrade of a game folder does.
+   """!What an upgrade of a game folder does."""
 
-   @var game     the game folder
-   @var files    the files that change (only those with steps)
-   @var refused  "path: reason" for each file that cannot be read or upgraded
-   """
+   ## The game folder.
    game: Path
+   ## The files that change (only those with steps).
    files: list[FilePlan] = field(default_factory=list)
+   ## "path: reason" for each file that cannot be read or upgraded.
    refused: list[str] = field(default_factory=list)
 
    @property
    def pending(self) -> bool:
-      """!Whether any file would change."""
-      return bool(self.files)
+      """!Whether any file would change.
+      @return True when one would
+      """
+      changed = self.files   # a local name: Doxygen misreads some uses of self.files as a new member
+      return bool(changed)
 
    def notes(self) -> list[str]:
       """!The steps' lines for the person upgrading.
       @return the lines, in file order
       """
-      return [line for f in self.files for line in f.upgrade.notes]
+      changed = self.files   # a local name, as in pending
+      return [line for f in changed for line in f.upgrade.notes]
 
    def lines(self) -> list[str]:
       """!One line per changed file and step, as the command and the studio show them.
       @return the lines
       """
       out = []
-      for f in self.files:
+      changed = self.files   # a local name, as in pending
+      for f in changed:
          for one in f.upgrade.steps:
             out.append(f"{f.path}: {one.kind}/{one.from_version} -> {one.to_version} ({one.release}): "
                        f"{one.summary}")

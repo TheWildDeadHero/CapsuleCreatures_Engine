@@ -4,7 +4,7 @@ A project made with an older engine and studio holds files in the formats of tha
 which format it is in with its "schema" key, "capsule.<kind>/<version>" (capsule.map/2), so a project needs no
 record of the release that made it: each file is upgraded from its own version to the current one, one step at a
 time. A step turns version N of one kind into version N + 1; the steps live in the modules of the steps/ package,
-one module per kind (steps/map.py holds every capsule.map step), and register themselves with @step.
+one module per kind (steps/map.py holds every capsule.map step), and register themselves with the step() decorator.
 
 Steps are written when a release is made, not while formats change between releases: the release workflow
 (the umbrella's .github/scripts/release_changes.py) compares each kind's newest version with the previous
@@ -47,14 +47,13 @@ class MigrationError(ValueError):
 
 @dataclass
 class StepContext:
-   """!What a step may know and ask for besides the document itself.
+   """!What a step may know and ask for besides the document itself."""
 
-   @var path         the document's path inside the project, "/" between parts (data/maps/route1.json)
-   @var extra_files  files the step adds beside the document: (path inside the project, JSON value) pairs
-   @var notes        lines for the person upgrading (what the step could not decide and left as a default)
-   """
+   ## The document's path inside the project, "/" between parts (data/maps/route1.json).
    path: PurePosixPath
+   ## Files the step adds beside the document: (path inside the project, JSON value) pairs.
    extra_files: list[tuple[PurePosixPath, Json]] = field(default_factory=list)
+   ## Lines for the person upgrading (what the step could not decide and left as a default).
    notes: list[str] = field(default_factory=list)
 
    def add_file(self, relative: str, data: Json) -> None:
@@ -79,23 +78,24 @@ StepFunction = Callable[[Json, StepContext], Json]
 
 @dataclass(frozen=True)
 class Step:
-   """!One upgrade: kind `kind` from version `from_version` to the next.
+   """!One upgrade: kind `kind` from version `from_version` to the next."""
 
-   @var kind          the schema kind, "capsule.map"
-   @var from_version  the version it upgrades from (to from_version + 1)
-   @var release       the release that introduced from_version + 1 (YYYY.MM.DD.MMMM)
-   @var summary       one sentence for the person upgrading: what changes in their files
-   @var upgrade       the function
-   """
+   ## The schema kind, "capsule.map".
    kind: str
+   ## The version it upgrades from (to from_version + 1).
    from_version: int
+   ## The release that introduced from_version + 1 (YYYY.MM.DD.MMMM).
    release: str
+   ## One sentence for the person upgrading: what changes in their files.
    summary: str
+   ## The function.
    upgrade: StepFunction
 
    @property
    def to_version(self) -> int:
-      """!The version the step produces."""
+      """!The version the step produces.
+      @return from_version + 1
+      """
       return self.from_version + STEP_SIZE
 
 
@@ -196,16 +196,15 @@ def missing_steps(kind: str, from_version: int, to_version: int) -> list[int]:
 
 @dataclass
 class Upgrade:
-   """!The result of upgrading one document.
+   """!The result of upgrading one document."""
 
-   @var data         the upgraded document
-   @var steps        the steps applied, in order (empty when it was current)
-   @var extra_files  files the steps asked for, (path inside the project, value)
-   @var notes        lines for the person upgrading
-   """
+   ## The upgraded document.
    data: Json
+   ## The steps applied, in order (empty when it was current).
    steps: list[Step]
+   ## Files the steps asked for, (path inside the project, value).
    extra_files: list[tuple[PurePosixPath, Json]]
+   ## Lines for the person upgrading.
    notes: list[str]
 
 
