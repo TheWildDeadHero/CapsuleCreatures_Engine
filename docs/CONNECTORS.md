@@ -46,6 +46,7 @@ The sample is `samples/plugins/party_moods`.
 | `map` | a map file: `"ext"` |
 | `cell` | a map file: `"cell_ext": {"PLUGIN_ID": [{"at": [x, y], ...}]}` |
 | `layer` | a map file: an entry of `"layers"`: `"ext"` |
+| `battle` | `battle.json`: `"ext"` (the battle data as a whole: game-wide settings) |
 | `species`, `move`, `item`, `party`, `presenter` | `battle.json`: an entry of that list: `"ext"` |
 | `asset` | `assets.json`: an entry of `"assets"`: `"ext"` |
 
@@ -59,6 +60,8 @@ inside one of the map's chunks (negative cells are allowed); a cell is named `MA
 | Helper | Value in the manifest | Value the hooks see |
 |---|---|---|
 | `c.integer(min, max)` | an integer in range | the integer |
+| `c.number(min, max)` | a number in range, whole or decimal | the number (an emit hook scales it to its tables) |
+| `c.json()` | any JSON value | the value as written (the connector's own `on_validate` checks its shape) |
 | `c.boolean()` | `true` / `false` | the boolean |
 | `c.choice(*names)` | one of the names | its index |
 | `c.text(max_length)` | a string | the string |
