@@ -6,7 +6,12 @@ points**, checks them with hooks, and writes outputs. The engine's tool is `tool
 the same declarations to build its inspector (the toolkit's Plugin data panel) and runs the same checks live.
 
 Connectors are pure Python and use the standard library only: no native modules, no non-`py3-none-any` wheels,
-no `ctypes`, `cffi` or Qt imports. A plugin that breaks this is refused before its code is imported.
+no `ctypes`, `cffi` or Qt imports. A plugin that breaks this is refused before its code is imported: that covers
+`import` statements and `importlib.import_module(...)` / `__import__(...)` with a literal name. What a connector
+loads at run time (a computed name, or another module that imports one) is caught once it has run: after the
+connector is imported and registered, and after each hook. That covers `cffi` and Qt; `ctypes` is refused only in
+the connector's own imports, since standard library modules load it themselves on some systems. A process that had such a module loaded already (the
+Studio has PySide6) cannot tell; the game's headless build can, and refuses it.
 
 ## 1. A plugin with a connector
 

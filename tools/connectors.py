@@ -47,7 +47,7 @@ import importlib.util
 import json
 import re
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -83,6 +83,11 @@ NATIVE_SUFFIXES = {".so", ".pyd", ".dll", ".dylib"}
 PURE_WHEEL = "py3-none-any"
 ## Modules connector code must not import (no native bindings; builds run headless).
 REFUSED_IMPORTS = ("ctypes", "cffi", "PySide6", "shiboken6", "PyQt5", "PyQt6")
+## The module that standard library modules may load themselves on some platforms: refused in a connector's own
+## imports (check_purity), not when it is loaded at run time (refused_loaded).
+STDLIB_LOADED = ("ctypes",)
+## The calls that import a module named by a string (check_purity reads their first argument when it is one).
+IMPORT_CALLS = ("import_module", "__import__")
 ## Width of a map chunk in cells (map_compiler's CHUNK_CELLS): a cell block must lie in one of the map's chunks.
 CHUNK_CELLS = 8
 ## Numbers in a cell position.
@@ -1285,10 +1290,36 @@ def check_purity(plugin_id: str, folder: Path, sources: Sequence[Path], wheels: 
             names = [a.name for a in node.names]
          elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             names = [node.module]
+         elif isinstance(node, ast.Call) and _call_name(node.func) in IMPORT_CALLS and node.args and \
+               isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+            names = [node.args[0].value]   # importlib.import_module("PySide6"), __import__("ctypes")
          for name in names:
             if name.split(".")[0] in REFUSED_IMPORTS:
                raise ConnectorError(f"plugin {plugin_id}: {f.relative_to(folder)}:{node.lineno} imports {name}; "
                                     "connectors are pure Python and run in headless builds")
+
+
+def _call_name(func: ast.expr) -> str:
+   """!The name a call is made by (import_module for importlib.import_module(...), __import__ for __import__(...)).
+   @param func  the call's function expression
+   @return the name, or ""
+   """
+   if isinstance(func, ast.Name):
+      return func.id
+   if isinstance(func, ast.Attribute):
+      return func.attr
+   return ""
+
+
+def refused_loaded(before: Set[str]) -> list[str]:
+   """!The refused modules (REFUSED_IMPORTS, but STDLIB_LOADED) loaded since a snapshot of sys.modules: what plugin
+   code pulled in at run time (a computed name, another module importing one). A process that loaded one before
+   (the Studio has PySide6) shows nothing here; a headless build does.
+   @param before  the module names loaded before
+   @return the top-level names, sorted
+   """
+   watched = set(REFUSED_IMPORTS) - set(STDLIB_LOADED)
+   return sorted({m.split(".")[0] for m in set(sys.modules) - before if m.split(".")[0] in watched})
 
 
 def _import_connector(plugin_id: str, folder: Path, module: str) -> Any:
@@ -1357,6 +1388,7 @@ def load_plugin(folder: str | Path) -> Plugin | None:
    top = module.split(".")[0]
    sources = sorted((folder / top).rglob("*.py")) if (folder / top).is_dir() else [folder / f"{top}.py"]
    check_purity(pid, folder, sources, info.get("pure_python_deps", []))
+   loaded_before = set(sys.modules)
    connector = _import_connector(pid, folder, module)
    register = getattr(connector, "register", None)
    if not callable(register):
@@ -1368,6 +1400,10 @@ def load_plugin(folder: str | Path) -> Plugin | None:
       raise
    except Exception as e:
       raise ConnectorError(f"plugin {pid}: register() failed: {type(e).__name__}: {e}") from None
+   refused = refused_loaded(loaded_before)
+   if refused:
+      raise ConnectorError(f"plugin {pid}: loading its connector loaded {', '.join(refused)} (a run-time import, or "
+                           "through another module); connectors are pure Python and run in headless builds")
    if not spec.attach_points:
       raise ConnectorError(f"plugin {pid}: its connector attaches nowhere (c.attach(point, c.block(...)))")
    return Plugin(pid, folder, spec, str(info.get("title") or pid), [manifest_path] + list(sources))
@@ -1633,12 +1669,17 @@ def _call(plugin: Plugin, stage: str, problems: list[Problem], hook: Callable[..
    @param args      its arguments
    @return None
    """
+   loaded_before = set(sys.modules)
    try:
       hook(*args)
    except ConnectorError as e:
       problems.append(Problem("error", plugin.plugin_id, str(e)))
    except Exception as e:   # a plugin's bug: named, the build fails cleanly
       problems.append(Problem("error", plugin.plugin_id, f"its {stage} hook failed: {type(e).__name__}: {e}"))
+   refused = refused_loaded(loaded_before)
+   if refused:
+      problems.append(Problem("error", plugin.plugin_id, f"its {stage} hook loaded {', '.join(refused)}; "
+                              "connectors are pure Python and run in headless builds"))
 
 
 def _deps(game: Game, plugins: Sequence[Plugin]) -> list[Path]:

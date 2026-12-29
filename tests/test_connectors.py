@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from typing import Any
 
@@ -252,6 +253,8 @@ class ConnectorTests(unittest.TestCase):
       cases = [
          ("import ctypes\ndef register(c):\n   pass\n", 3, "imports ctypes"),
          ("from PySide6 import QtCore\ndef register(c):\n   pass\n", 3, "imports PySide6"),
+         ("import importlib\nQt = importlib.import_module('PySide6.QtCore')\n", 3, "imports PySide6.QtCore"),
+         ("__import__('ctypes')\n", 3, "imports ctypes"),
          ("def register(c):\n   c.attach('map', c.block())\n", 2, "for plugin API 2"),
          ("def register(c):\n   pass\n", 3, "attaches nowhere"),
          ("def register(c):\n   c.attach('galaxy', c.block())\n", 3, "'galaxy' is no attach point"),
@@ -271,6 +274,52 @@ class ConnectorTests(unittest.TestCase):
       with self.assertRaises(connectors.ConnectorError) as caught:
          connectors.run(self.project)
       self.assertIn("native.so is native code", str(caught.exception))
+
+   def test_run_time_imports(self) -> None:
+      """!A refused module loaded at run time (a computed name, or through another module) is caught after the
+      connector loads and after each hook; a module loaded before (the Studio's PySide6) is not counted.
+      @return None
+      """
+      probe_root = self.root / "probe_modules"
+      (probe_root / "refused_probe").mkdir(parents=True)
+      (probe_root / "refused_probe" / "__init__.py").write_text("", encoding="utf-8")
+      (probe_root / "helper_probe.py").write_text("import refused_probe\n", encoding="utf-8")
+      sys.path.insert(0, str(probe_root))
+      self.addCleanup(sys.path.remove, str(probe_root))
+      refused = connectors.REFUSED_IMPORTS + ("refused_probe",)
+
+      def forget() -> None:
+         """!Unloads the probes and the connector.
+         @return None
+         """
+         for name in [n for n in sys.modules if n.startswith(("capsule_connector_", "refused_probe", "helper_probe"))]:
+            del sys.modules[name]
+
+      cases = [
+         ("import importlib\nimportlib.import_module('refused' + '_probe')\n"
+          "def register(c):\n   c.attach('map', c.block())\n", "loading its connector loaded refused_probe"),
+         ("import helper_probe\ndef register(c):\n   c.attach('map', c.block())\n",
+          "loading its connector loaded refused_probe"),
+      ]
+      with unittest.mock.patch.object(connectors, "REFUSED_IMPORTS", refused):
+         for source, message in cases:
+            folder = self.plugin(source)
+            with self.assertRaises(connectors.ConnectorError) as caught:
+               connectors.run(self.project)
+            self.assertIn(message, str(caught.exception))
+            shutil.rmtree(folder)
+            forget()
+         folder = self.plugin("def register(c):\n   c.attach('project', c.block())\n   c.on_validate(check)\n"
+                              "def check(record, ctx):\n   __import__('refused' + '_probe')\n")
+         self.edit(self.project, lambda p: p.update(ext={"acme.probe": {}}))
+         result = connectors.run(self.project, emit=False)
+         self.assertTrue(any("its validate hook loaded refused_probe" in m for m in self.errors(result)),
+                         self.errors(result))
+         forget()
+         import refused_probe  # noqa: F401  (loaded before: a process that has it already is not refused)
+         self.assertEqual(self.errors(connectors.run(self.project, emit=False)), [])
+         shutil.rmtree(folder)
+         forget()
 
    def test_outputs_and_hook_crashes(self) -> None:
       """!write() takes relative names with known suffixes, once each; a crashing hook is reported, not raised.
