@@ -1,7 +1,7 @@
 /// @file
 /// The bestiary (D-45): a game's entries, the parameters its manifest declares for them, any number of dexes (each its
-/// own numbering over the entries) and the functions the engine computes for them (the first: the habitat, the areas
-/// where an entry's species appears in the world's encounter tables).
+/// own numbering over the entries) and the functions the engine computes for them (the habitat, the areas where an
+/// entry's species appears in the world's encounter tables; the held items, the unowned held items of its species).
 ///
 /// The engine fixes no field: a project's `capsule.bestiary/1` manifest (project.json `"bestiary"`) declares every
 /// parameter (number, text, choice, flags, species, area, or a list of one of them), where it is kept (`"rom"`:
@@ -14,11 +14,16 @@
 /// Entries are numbered 1 to entries() in the manifest's order, the same numbering as the dex's seen and caught sets
 /// (capsule/dex/dex.h): a bestiary gives the project's dex its entry count.
 ///
+/// D-51: the habitat's records may carry spawn-rarity tiers (the manifest's named tiers, from each method's share of
+/// its tables: tier()), and a reveal function decides which parameters and functions an entry shows from its dex
+/// state and its save counters (shown()).
+///
 /// Every function is inline over data() and reads the ROM tables with the little-endian helpers (P-19), so a program
 /// links only what it calls.
 #pragma once
 
 #include "capsule/core/endian.h"
+#include "capsule/dex/dex.h"
 #include "capsule/text/encode.h"
 
 #include <cstdint>
@@ -42,6 +47,12 @@ inline constexpr uint32_t kWordBits = 32;          ///< Bits of a 32-bit value.
 inline constexpr uint32_t kU16Bytes = 2;           ///< Bytes of a 16-bit value.
 inline constexpr uint32_t kU32Bytes = 4;           ///< Bytes of a 32-bit value.
 inline constexpr uint32_t kParamReserved = 3;      ///< Param's reserved bytes (it is 32 bytes).
+inline constexpr uint8_t kNoTier = 0xFF;           ///< D-51: a record's method without a tier (or no such method).
+inline constexpr int32_t kAnyMethod = -1;          ///< D-51: tier()'s method for the record's most common tier.
+inline constexpr uint32_t kTiersReserved = 3;      ///< D-51: Tiers' reserved bytes.
+inline constexpr uint8_t kFunctionSubject = 0x80;  ///< D-51: a function's subject id: this plus its index (shown()).
+inline constexpr uint32_t kRevealTestReserved = 2; ///< D-51: RevealTest's reserved bytes (it is 8 bytes).
+inline constexpr uint32_t kMethodBits = 16;        ///< D-51: Record::methods' bits.
 ///@}
 
 /// A parameter's kind (tools/bestiary_compiler.py KINDS, in this order).
@@ -102,6 +113,16 @@ struct Record
                           ///< condition i; 0: none, or an added area).
 };
 
+/// D-51: the habitat's spawn-rarity tiers (the manifest's "tiers": tier 0 the most common, the last the rarest).
+/// Each record holds one value per method bit it has, in bit order; an added area (methods 0) holds none.
+struct Tiers
+{
+   const uint8_t* values;      ///< The tier of each method of each record, record by record.
+   const uint16_t* first;      ///< entries() + 1 offsets: entry e's values are [first[e - 1], first[e]).
+   uint8_t count;              ///< The tiers (bestiary_ids.h NUM_BESTIARY_TIERS).
+   uint8_t reserved[kTiersReserved];   ///< 0.
+};
+
 /// The habitat function's result (tools/bestiary_compiler.py: the world's encounter tables, then the overrides).
 struct Habitat
 {
@@ -109,6 +130,58 @@ struct Habitat
    const uint16_t* first;      ///< entries() + 1 offsets: entry e's records are [first[e - 1], first[e]).
    const uint8_t* hidden;      ///< One bit per entry (entry e: bit (e - 1) % 8 of byte (e - 1) / 8): its habitat
                                ///< is hidden (it has no records).
+   const Tiers* tiers;         ///< D-51: the records' tiers, or nullptr (the manifest declares none).
+};
+
+/// D-51: what one reveal condition asks (tools/bestiary_compiler.py REVEAL_WHENS, in this order).
+enum class RevealWhen : uint8_t
+{
+   Seen,      ///< The entry was seen (or caught: capsule::dex).
+   Caught,    ///< The entry was caught.
+   AtLeast,   ///< A save parameter of the entry (a counter) is at least RevealTest::at_least.
+   NUM_WHENS  ///< Number of conditions.
+};
+
+/// D-51: one condition of a reveal rule.
+struct RevealTest
+{
+   int32_t at_least;      ///< AtLeast: the least value.
+   RevealWhen when;       ///< What it asks.
+   uint8_t param;         ///< AtLeast: the save parameter (bestiary_ids.h BESTIARY_PARAM_...).
+   uint8_t reserved[kRevealTestReserved];   ///< 0.
+};
+
+/// D-51: one rule of the reveal for one subject: shown when all its conditions hold.
+struct RevealRule
+{
+   uint8_t subject;       ///< A parameter's id, or kFunctionSubject + a function's (BESTIARY_FUNCTION_...).
+   uint8_t count;         ///< Its conditions.
+   uint16_t first;        ///< The first in Reveal::tests.
+};
+
+/// D-51: the reveal function's result (a subject no rule names is always shown).
+struct Reveal
+{
+   const RevealRule* rules;    ///< rule_count rules, a manifest rule once per subject it names.
+   const RevealTest* tests;    ///< Their conditions.
+   uint16_t rule_count;        ///< The rules.
+   uint16_t reserved;          ///< 0.
+};
+
+/// One unowned held item of an entry (the held_items function: its species' `unowned_items`).
+struct HeldItem
+{
+   uint16_t item;    ///< The item (an item id of the battle data, 1 and up).
+   uint16_t share;   ///< Its share of the battle's draw (of HeldItems::out_of).
+};
+
+/// The held_items function's result (tools/bestiary_compiler.py: the battle manifest's species `unowned_items`).
+struct HeldItems
+{
+   const HeldItem* list;     ///< Every entry's items, entry by entry, each entry's in its species' order.
+   const uint16_t* first;    ///< entries() + 1 offsets: entry e's items are [first[e - 1], first[e]).
+   uint16_t out_of;          ///< The draw's outcomes a share is of (the structure's unowned_item_roll).
+   uint16_t reserved;        ///< 0.
 };
 
 /// Names for debugging (project.json "debug_names"; else Data::names is nullptr).
@@ -136,6 +209,7 @@ struct Data
    uint8_t* save;                ///< The save parameters' columns (EWRAM, save_bytes bytes; nullptr: none).
    uint32_t save_bytes;          ///< Their bytes.
    const Habitat* habitat;       ///< The habitat function's result, or nullptr (the manifest declares none).
+   const Reveal* reveal;         ///< D-51: the reveal function's result, or nullptr (every subject shown).
    const Names* names;           ///< Debug names, or nullptr.
 };
 
@@ -143,6 +217,11 @@ struct Data
 /// answers nullptr).
 /// @return it, or nullptr when the project names none
 const Data* data();
+
+/// The held_items function's result (link time: a bestiary declaring the function defines it in its generated
+/// source; the engine's weak default, src/save/save.cpp, answers nullptr).
+/// @return it, or nullptr (no bestiary, or it declares no held_items function)
+const HeldItems* held_items_data();
 
 /// @name Entries
 ///@{
@@ -507,6 +586,185 @@ inline const Record* record_in(uint16_t entry, uint16_t area)
 inline bool in_area(uint16_t entry, uint16_t area)
 {
    return record_in(entry, area) != nullptr;
+}
+
+/// D-51: the habitat's tiers.
+/// @return their count (0: no habitat, or no tiers)
+inline uint8_t tier_count()
+{
+   const Data* d = data();
+   return d != nullptr && d->habitat != nullptr && d->habitat->tiers != nullptr ? d->habitat->tiers->count : 0;
+}
+
+/// D-51: the methods of a mask below a bit (a record's tier values before that method's).
+/// @param methods  a record's methods
+/// @param below    the bit
+/// @return how many of its bits are below it
+inline uint32_t methods_below(uint16_t methods, uint32_t below)
+{
+   uint32_t n = 0;
+   for (uint32_t b = 0; b < below && b < kMethodBits; ++b)
+   {
+      n += (methods >> b) & 1u;
+   }
+   return n;
+}
+
+/// D-51: an entry's spawn-rarity tier in an area, by one method (the manifest's tiers: 0 the most common).
+/// @param entry   1 to entries()
+/// @param area    the area (bestiary_ids.h BESTIARY_AREA_...)
+/// @param method  the encounter method (encounter_ids.h), or kAnyMethod: the record's most common tier
+/// @return the tier (bestiary_ids.h BESTIARY_TIER_<HABITAT>_<NAME>), or kNoTier (no tiers, the species does not
+///         appear there by that method, or an added area)
+inline uint8_t tier(uint16_t entry, uint16_t area, int32_t method)
+{
+   if (tier_count() == 0 || (method != kAnyMethod && (method < 0 || method >= static_cast<int32_t>(kMethodBits))))
+   {
+      return kNoTier;
+   }
+   const Tiers& t = *data()->habitat->tiers;
+   const Span s = habitat(entry);
+   uint32_t at = s.count != 0 ? t.first[entry - 1u] : 0;
+   for (uint16_t i = 0; i < s.count; ++i)
+   {
+      const uint16_t methods = s.records[i].methods;
+      if (s.records[i].area != area)
+      {
+         at += methods_below(methods, kMethodBits);   // past this record's values
+         continue;
+      }
+      if (method != kAnyMethod)
+      {
+         const bool has = ((methods >> method) & 1u) != 0;
+         return has ? t.values[at + methods_below(methods, static_cast<uint32_t>(method))] : kNoTier;
+      }
+      uint8_t best = kNoTier;   // the lowest index: the most common
+      for (uint32_t k = 0; k < methods_below(methods, kMethodBits); ++k)
+      {
+         best = t.values[at + k] < best ? t.values[at + k] : best;
+      }
+      return best;
+   }
+   return kNoTier;
+}
+
+///@}
+/// @name Reveal
+///@{
+
+/// D-51: whether one reveal condition holds for an entry.
+/// @param test   the condition
+/// @param entry  1 to entries()
+/// @return true when it does
+inline bool reveal_holds(const RevealTest& test, uint16_t entry)
+{
+   switch (test.when)
+   {
+   case RevealWhen::Seen:
+      return capsule::dex::seen(entry) || capsule::dex::caught(entry);
+   case RevealWhen::Caught:
+      return capsule::dex::caught(entry);
+   case RevealWhen::AtLeast:
+      return number(entry, test.param) >= test.at_least;
+   case RevealWhen::NUM_WHENS:
+      break;
+   }
+   return false;
+}
+
+/// D-51: whether an entry shows a parameter or a function (the reveal function's rules over its dex state, the dex's
+/// seen and caught sets, and its save counters). A subject no rule names is always shown; one that rules name is
+/// shown when every condition of one of them holds.
+/// @param entry    1 to entries()
+/// @param subject  a parameter (BESTIARY_PARAM_...) or a function (BESTIARY_FUNCTION_...)
+/// @return true when it is shown (false: no such entry)
+inline bool shown(uint16_t entry, uint8_t subject)
+{
+   if (!valid(entry))
+   {
+      return false;
+   }
+   const Reveal* r = data()->reveal;
+   if (r == nullptr)
+   {
+      return true;
+   }
+   bool named = false;
+   for (uint16_t i = 0; i < r->rule_count; ++i)
+   {
+      const RevealRule& rule = r->rules[i];
+      if (rule.subject != subject)
+      {
+         continue;
+      }
+      named = true;
+      bool all = true;
+      for (uint16_t k = 0; k < rule.count && all; ++k)
+      {
+         all = reveal_holds(r->tests[rule.first + k], entry);
+      }
+      if (all)
+      {
+         return true;
+      }
+   }
+   return !named;
+}
+
+///@}
+
+/// @name Held items
+///@{
+
+/// The chance scale of held_chance(): hundredths of a percent (10000: always).
+inline constexpr uint32_t kChanceScale = 10000;
+
+/// An entry's unowned held items.
+struct HeldSpan
+{
+   const HeldItem* items;   ///< The first one (nullptr: none).
+   uint16_t count;          ///< How many.
+};
+
+/// An entry's unowned held items: the items a creature of its species met without an owner holds, each with its share.
+/// @param entry  1 to entries()
+/// @return its items (none: no held_items function, no such entry, or its species lists none)
+inline HeldSpan held_items(uint16_t entry)
+{
+   const HeldItems* h = held_items_data();
+   if (h == nullptr || !valid(entry))
+   {
+      return HeldSpan{nullptr, 0};
+   }
+   const uint16_t first = h->first[entry - 1u];
+   const auto count = static_cast<uint16_t>(h->first[entry] - first);
+   return HeldSpan{count != 0 ? &h->list[first] : nullptr, count};
+}
+
+/// One of an entry's unowned held items.
+/// @param entry  1 to entries()
+/// @param k      0 to held_items().count - 1
+/// @return the item id, or 0 (no such item)
+inline uint16_t held_item(uint16_t entry, uint16_t k)
+{
+   const HeldSpan s = held_items(entry);
+   return k < s.count ? s.items[k].item : uint16_t{0};
+}
+
+/// The chance of one of an entry's unowned held items, scaled.
+/// @param entry  1 to entries()
+/// @param k      0 to held_items().count - 1
+/// @param scale  what the whole draw is worth (kChanceScale: hundredths of a percent)
+/// @return share * scale / out_of, rounded down (0: no such item)
+inline uint32_t held_chance(uint16_t entry, uint16_t k, uint32_t scale = kChanceScale)
+{
+   const HeldSpan s = held_items(entry);
+   if (k >= s.count)
+   {
+      return 0;
+   }
+   const uint32_t out_of = held_items_data()->out_of;
+   return out_of != 0 ? s.items[k].share * scale / out_of : 0;
 }
 
 ///@}

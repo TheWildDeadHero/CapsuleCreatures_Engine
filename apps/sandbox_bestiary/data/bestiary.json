@@ -1,7 +1,7 @@
 {
  "schema": "capsule.bestiary/1",
  "editor": {
-  "notes": "The bestiary sandbox's manifest: eight entries of the Starter's creatures (Sproutle twice, as its Bloom form), two dexes (national: every entry; valley: five in its own order), a parameter of every kind (category text, height number, color choice, marks flags, rival species, home area, a list of sizes) and one save parameter (met, bumped by A), four areas over the sandbox world and the habitat with overrides (Glimmet added to the ridge, Starmote hidden, Voltmink's pond removed)."
+  "notes": "The bestiary sandbox's manifest: eight entries of the Starter's creatures (Sproutle twice, as its Bloom form), two dexes (national: every entry; valley: five in its own order), a parameter of every kind (category text, height number, color choice, marks flags, rival species, home area, a list of sizes) and one save parameter (met, bumped by A), four areas over the sandbox world and the habitat with overrides (Glimmet added to the ridge, Starmote hidden, Voltmink's pond removed), and the held items (the Starter's unowned_items: Tidepup's two, Glimmet's one); D-51: three spawn-rarity tiers on the habitat (common from 60%, uncommon from 40%, rare) and a reveal function (category and habitat once seen; height, color, marks, rival, home and the held items once caught; the sizes once caught and met twice)."
  },
  "entries": [
   {"key": "sproutle", "species": "Sproutle"},
@@ -33,7 +33,16 @@
   {"name": "cave", "maps": ["cave"]},
   {"name": "ridge", "maps": []}
  ],
- "functions": [{"name": "habitat", "kind": "habitat"}],
+ "functions": [
+  {"name": "habitat", "kind": "habitat",
+   "tiers": [{"name": "common", "min": "60%"}, {"name": "uncommon", "min": "40%"}, {"name": "rare", "min": 0}]},
+  {"name": "reveal", "kind": "reveal", "rules": [
+   {"params": ["category", "habitat"], "when": "seen"},
+   {"params": ["height", "color", "marks", "rival", "home", "held"], "when": "caught"},
+   {"params": ["sizes"], "when": ["caught", {"param": "met", "at_least": 2}]}
+  ]},
+  {"name": "held", "kind": "held_items"}
+ ],
  "values": {
   "sproutle": {"category": "Seed", "height": 4, "color": "green", "marks": ["footprint"], "rival": "Emberkit",
                "home": "meadow", "sizes": [3, 4, 5]},

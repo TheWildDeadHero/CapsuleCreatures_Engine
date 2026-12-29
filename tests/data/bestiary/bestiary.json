@@ -1,6 +1,6 @@
 {
  "schema": "capsule.bestiary/1",
- "editor": {"notes": "The bestiary fixture (tests/test_bestiary_compiler.py, tests/bestiary_tests.cpp): seven entries (Sproutle twice, as a second form), two dexes, parameters of every kind (two save parameters, one signed), four areas over the fixture's world (the house, which has no tables, in none) and the habitat with overrides (Glimmet added to the heights, Clodbun hidden, Voltmink's pond removed)."},
+ "editor": {"notes": "The bestiary fixture (tests/test_bestiary_compiler.py, tests/bestiary_tests.cpp): seven entries (Sproutle twice, as a second form), two dexes, parameters of every kind (two save parameters, one signed), four areas over the fixture's world (the house, which has no tables, in none) and the habitat with overrides (Glimmet added to the heights, Clodbun hidden, Voltmink's pond removed); D-51: three spawn-rarity tiers on the habitat and a reveal function (the category and habitat once seen, height and weight once caught, the sizes once caught with 3 defeats or with 10)."},
  "entries": [
   {"key": "sproutle", "species": "Sproutle"},
   {"key": "duskowl", "species": "Duskowl"},
@@ -32,7 +32,16 @@
   {"name": "heights", "maps": []},
   {"name": "cave", "maps": ["cave"]}
  ],
- "functions": [{"name": "habitat", "kind": "habitat"}],
+ "functions": [
+  {"name": "habitat", "kind": "habitat",
+   "tiers": [{"name": "common", "min": "60%"}, {"name": "uncommon", "min": "3/10"}, {"name": "rare", "min": 0}]},
+  {"name": "reveal", "kind": "reveal", "rules": [
+   {"params": ["category", "habitat"], "when": "seen"},
+   {"params": ["height", "weight"], "when": "caught"},
+   {"params": ["sizes"], "when": ["caught", {"param": "defeated", "at_least": 3}]},
+   {"params": ["sizes"], "when": {"param": "defeated", "at_least": 10}}
+  ]}
+ ],
  "values": {
   "sproutle": {"category": "Seed", "height": 7, "weight": 40, "color": "green", "marks": ["footprint"],
                "rival": "Duskowl", "home": "meadow", "sizes": [3, 5, 7]},

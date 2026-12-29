@@ -112,7 +112,7 @@ uint8_t item_holder(const State& s, uint8_t i, const Action& a, inventory::Targe
 } // namespace
 
 /// Runs a battler's Item action: the UseItem event, the item's use_battle hook (holder = the target, other = the
-/// user) and its consumption when the run did not fail (never a key item).
+/// user) and its consumption when the run did not fail (never a key item, nor one whose logic said `keep_item`).
 /// @param s  battle
 /// @param i  the user
 /// @param a  the action (item, target)
@@ -134,16 +134,19 @@ void item_action(State& s, uint8_t i, const Action& a)
                        ? s.battlers[holder].moves[a.slot] : kNone16;
    s.recruit.item = a.item;   // effect `recruit` runs only now
    s.recruit.user = i;
+   s.item_kept = 0;           // D-51: `keep_item` keeps it
    const HookCtx c = run_own(s, data().items[a.item].owner, effect::Hook::UseBattle, holder, i, 0, move);
    s.recruit.item = kNone16;
    s.recruit.user = kBench;
    const bool failed = c.stopped == kRunFailed;
+   const bool kept = s.item_kept != 0;
+   s.item_kept = 0;
    if (failed && s.ev_count == before)
    {
       say(s, Msg::Failed, i);   // a run that failed without a word says the engine's message
    }
-   // a use that had an effect takes one (a key item never goes)
-   if (!failed && (in->flags & inventory::kItemConsumed) != 0 && (in->flags & inventory::kItemKey) == 0)
+   // a use that had an effect takes one (a key item never goes; D-51: nor one its logic kept)
+   if (!failed && !kept && (in->flags & inventory::kItemConsumed) != 0 && (in->flags & inventory::kItemKey) == 0)
    {
       take(party, a.item);
    }

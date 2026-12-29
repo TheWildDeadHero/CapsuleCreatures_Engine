@@ -262,6 +262,9 @@ OPS = [
    # An inheritance primitive of the combine hook (mode = INHERIT_KINDS, subj = the input, role; two operands;
    # pushes 1 when it changed the result's record)
    ("Inherit", ["subj", "role", "mode"], 2, 1),
+   # D-51: recruit with an addend to the rate (bonus, rate), whether a battler's species would transform with an
+   # item now (the item; pushes 0 / 1), the Item action in progress keeps its item
+   ("RecruitRate", ["subj"], 2, 1), ("TransformsWith", ["subj"], 1, 1), ("KeepItem", [], 0, 0),
 ]
 ## Opcode number by name.
 OP = {name: i for i, (name, _operands, _pops, _pushes) in enumerate(OPS)}
@@ -281,7 +284,9 @@ REFS = ["hp", "max_hp", "level", "stat", "stage", "status", "status_counter", "s
         "value", "dealt", "move", "owner", "acted", "locked", "resource", "resource_max", "move_cost", "targeted_by",
         "delayed_turns", "human", "unowned", "gene", "player_side", "absorbed",
         # F1: a timed field effect's state (capsule/script/field_effects.h)
-        "field_effect_active", "field_effect_remaining"]
+        "field_effect_active", "field_effect_remaining",
+        # D-51: what the battle is about (Setup::context), the clock's time of day, the dex, a species' base stat
+        "encounter_method", "map_kind", "battle_kind", "time_of_day", "caught", "base_stat"]
 ## Has kinds (HasKind order).
 HAS_KINDS = ["status", "volatile", "tag", "type", "move_flag", "side_cond", "field_cond"]
 ## Battler sets (BattlerSet order).
@@ -337,6 +342,12 @@ HATCH_HOOK = "hatch"
 HATCH_OWNERS = {"global", "passive", "item"}
 ## The most steps an egg cycle takes off a counter (the 16-bit hatch counter role's range).
 MAX_HATCH_STEPS = 0xFFFF
+## The hook a recruit device's after-catch effects run in (D-51; src/battle/recruit.cpp).
+RECRUITED_HOOK = "recruited"
+## The battler read whose argument is an item: emitted as the item pushed and the TransformsWith op (D-51).
+TRANSFORMS_WITH_REF = "transforms_with"
+## The range of `recruit WHO BONUS rate N`'s rate (recruit_odds' rate_bonus input; the engine clamps it too).
+RECRUIT_RATE_RANGE = (-U8_MAX, U8_MAX)
 ## A hook catalog entry: who may hold it, its context bindings, its value (None: no value; modify is not
 ## allowed), the verdicts it accepts and the engine's own draws around it.
 HookSpec = dict[str, Any]
@@ -461,6 +472,10 @@ HOOKS = [
          "not an egg (a field context; the game's global rules, then its passive, then its held item), value = the "
          "steps each egg's hatch counter loses this run (the egg cycle's every); modify changes it (`modify by 2`: "
          "hatching twice as fast); the largest answer of the members counts", value=(0, MAX_HATCH_STEPS)),
+   # D-51: a recruit with this item succeeded: after-catch effects on the new record before it is placed
+   _hook(RECRUITED_HOOK, {"item"}, "a recruit with this item succeeded (G3, D-51): holder = the recruited creature "
+         "(its new record: `holder.role(NAME) = ...` writes it; restore / cure carry over), other = the user's "
+         "battler; runs before the record goes to the party or the boxes"),
 ]
 ## Hook number by name.
 HOOK = {h["name"]: i for i, h in enumerate(HOOKS)}
@@ -557,6 +572,10 @@ BATTLER_REFS = {
    # On the human player's side (the side of the first human party), whoever controls the battler
    "player_side": _ref("player_side", "bool", rng=BOOL_RANGE),
    "gene": _ref("gene", arg="stats", rng=BYTE_RANGE),
+   # D-51: its species is in the dex's caught set (battle::species_caught()), a base stat of its species (its form's),
+   # whether an item_use transformation rule of its species holds now with an item (TRANSFORMS_WITH_REF)
+   "caught": _ref("caught", "bool", rng=BOOL_RANGE), "base": _ref("base_stat", arg="stats"),
+   "transforms_with": _ref(None, "bool", arg="items", rng=BOOL_RANGE),
 }
 ## Move fields: move.FIELD (the context move).
 MOVE_REFS = {
@@ -580,6 +599,12 @@ FIELD_REFS = {
    # The combination method a combine handler runs for (the hook's value) and its input count
    COMBINE_METHOD_REF: _ref("value", "combine_method", rng=(0, MAX_COMBINE_METHOD)),
    COMBINE_INPUTS_REF: _ref("dealt", rng=(0, MAX_COMBINE_INPUTS)),
+   # D-51: what the battle is about (the game's battle::Setup::context; none out of battle) and the clock's time of
+   # day, named by the structure's battle_context lists (`field.map_kind == underwater`)
+   "encounter_method": _ref("encounter_method", "encounter_method", rng=BYTE_RANGE),
+   "map_kind": _ref("map_kind", "map_kind", rng=BYTE_RANGE),
+   "battle_kind": _ref("battle_kind", "battle_kind", rng=BYTE_RANGE),
+   "time_of_day": _ref("time_of_day", "time_of_day", rng=BYTE_RANGE),
 }
 ## Side fields: side(SUBJECT).FIELD.
 SIDE_REFS = {
@@ -602,12 +627,17 @@ VALUE_KINDS = {"type": "types", "category": "categories", "status": "statuses", 
                # A step effect's name (`field.step_effect == NAME`)
                "step_effect": "step_effects",
                # A combination method's name (`field.combine_method == NAME`)
-               "combine_method": "combine_methods"}
+               "combine_method": "combine_methods",
+               # D-51: the battle context's names (structure battle_context)
+               "encounter_method": "encounter_methods", "map_kind": "map_kinds", "battle_kind": "battle_kinds",
+               "time_of_day": "times_of_day"}
 ## The word for "none" of a kind (`user.targeted_by == none`): what a ref of that kind reads when there is none.
 NONE_WORD = "none"
 ## Its value per kind: 16-bit ids read 65535, 8-bit ones 255 (the engine's kNone16 / kNone8).
 NONE_VALUES = {"move": U16_MAX, "item": U16_MAX, "species": U16_MAX, "type": U8_MAX, "category": U8_MAX,
-               "status": U8_MAX, "weather": U8_MAX, "passive": U8_MAX}
+               "status": U8_MAX, "weather": U8_MAX, "passive": U8_MAX,
+               # D-51: a battle without an encounter method, map kind or battle kind (battle::kNone8)
+               "encounter_method": U8_MAX, "map_kind": U8_MAX, "battle_kind": U8_MAX}
 ## Kinds `holder.has(NAME)` looks a name up in, in order.
 HAS_LOOKUP = [("volatile", "volatiles"), ("tag", "tags"), ("status", "statuses")]
 
@@ -684,7 +714,10 @@ PRIMITIVES: dict[str, list[tuple[str, str]]] = {
    "teach": [("who", "subj"), ("move", "expr")],
    # An item's use_battle logic tries to recruit a battler (structure recruit: the checks
    # against the ruleset's recruit_odds with this bonus; success ends the battle; refused: the run fails)
-   "recruit": [("who", "subj"), ("bonus", "expr")],
+   "recruit": [("who", "subj"), ("bonus", "expr"), ("rate", "kw:rate")],
+   # D-51: the Item action in progress does not use its item up (a device kept after it broke open: `recruit holder
+   # 10; chance 1 / 2 { keep_item; }`)
+   "keep_item": [],
    # A form by name (`base`: the species' own; pushes 1 when it changed), the running item's
    # item_use transformation rules on a field context's member (none holds: the run fails), a training value
    # within the structure's caps (pushes the change made)
@@ -786,6 +819,7 @@ PRIMITIVE_OPS = {"damage_hp": "DamageHp", "self_hit": "SelfHit", "heal": "Heal",
                  "announce": "Announce", "cue": "Cue", "restore": "Restore", "raise": "Raise",
                  "reset_stages": "ResetStages", "delay": "Delay", "reward": "Reward", "end_battle": "EndBattle",
                  "teach": "Teach", "delay_hit": "DelayHit", "absorb": "Absorb", "recruit": "Recruit",
+                 "keep_item": "KeepItem",
                  "form": "Form", "transform": "Transform", "train": "Train",
                  # F1: every encounter primitive is the Encounter op (its mode), field_effect start the FieldEffect op
                  **{k: "Encounter" for k in ENCOUNTER_KINDS}, "field_effect": "FieldEffect",
@@ -821,7 +855,7 @@ OP_EVENTS: dict[str, tuple[int, list[str]]] = {
    "teach": (1, []),
    "delay_hit": (0, []), "absorb": (0, []),
    # An event per check, the outcome and where the record went (and a refusal's message)
-   "recruit": (RECRUIT_EVENTS, []),
+   "recruit": (RECRUIT_EVENTS, [RECRUITED_HOOK]), "keep_item": (0, []),
    # A form change, a transformation (with the learn messages of its level), a training change
    "form": (FORM_EVENTS, []), "transform": (TRANSFORM_EVENTS, []), "train": (TRAIN_EVENTS, []),
    # F1: the encounter primitives change the roll's plan, field_effect a script variable (no events)
@@ -891,6 +925,8 @@ MESSAGES = {
    "pure-hook": "{hook} handlers are pure (the AI runs them to score moves): {what} is not allowed",
    "absorb-context": "absorb only in a before_damage handler (a decoy taking the hit)",
    "recruit-context": "recruit only in an item's use_battle handler (the battle's Item action)",
+   "keep-context": "keep_item only in an item's use_battle handler (the battle's Item action)",
+   "rate-range": "recruit's rate is {lo} to {hi} (recruit_odds' rate_bonus input), got {value}",
    "encounter-context": "{what} only in an encounter or encounter_made handler (an encounter roll out of battle)",
    "steps-context": "field.step_effect only in a steps handler (a step effect's run out of battle)",
    # The combine hook's reads, subjects and primitives
@@ -2071,7 +2107,9 @@ LIST_KEYS = ["types", "categories", "statuses", "volatiles", "weathers", "side_c
              "step_effects",
              # The combination methods (`field.combine_method == NAME`) and their slot roles (`input.ROLE`:
              # entries {"name", "input": index or None when two methods disagree})
-             "combine_methods", "combine_slots"]
+             "combine_methods", "combine_slots",
+             # D-51: the battle context's names (structure battle_context; `field.map_kind == NAME`, ...)
+             "encounter_methods", "map_kinds", "battle_kinds", "times_of_day"]
 
 
 class Catalog:
@@ -3304,6 +3342,12 @@ class Compiler:
             self.err("unknown-id", e, what="role", name=e["arg"])
             return None
          return ("role", spec, subj, (self.catalog.roles[e["arg"]] & BYTE_MASK, e.get("index", 0)))
+      if field == TRANSFORMS_WITH_REF:
+         # D-51: an item id (16 bits) is an operand, not the Get op's argument byte
+         if not isinstance(e.get("arg"), str) or "index" in e:
+            self.err("ref-arg", e, ref=ref, need="needs an item name")
+            return None
+         return ("item_query", spec, subj, self.lookup_id("items", e["arg"], e, "item", MAX_ID16))
       return self.ref_arg("get", spec, subj, e)
 
    def ref_arg(self, form: str, spec: RefSpec, subj: int, e: Mapping[str, Any]) -> tuple[str, RefSpec, int, Any]:
@@ -3367,10 +3411,10 @@ class Compiler:
 
    def emit_read(self, form: str, spec: RefSpec, subj: int, arg: Any) -> None:
       """!Emits a resolved read.
-      @param form  'get', 'has' or 'role'
+      @param form  'get', 'has', 'role' or 'item_query'
       @param spec  the ref spec
       @param subj  subj8
-      @param arg   arg byte, (kind, id) or (role, element)
+      @param arg   arg byte, (kind, id), (role, element) or the item id
       @return None
       """
       a = self.prog.asm
@@ -3378,6 +3422,9 @@ class Compiler:
          a.emit("Has", arg[0], subj, arg[1])
       elif form == "role":
          a.emit("RoleGet", subj, arg[0], arg[1])
+      elif form == "item_query":
+         a.push(arg)
+         a.emit("TransformsWith", subj)
       else:
          a.emit("Get", REFS.index(spec.ref), subj, arg)
 
@@ -3676,6 +3723,8 @@ class Compiler:
          self.err("absorb-context", s)
       if k == "recruit" and not (ctx["owner_kind"] == "item" and ctx["hook"] == "use_battle"):
          self.err("recruit-context", s)
+      if k == "keep_item" and not (ctx["owner_kind"] == "item" and ctx["hook"] == "use_battle"):
+         self.err("keep-context", s)
       if k in ENCOUNTER_KINDS:
          return self.encounter_primitive(s)
       if k in INHERIT_KINDS:
@@ -3787,6 +3836,14 @@ class Compiler:
          self.value(s["amount"])
       elif k in ("recruit",):
          self.value(s["bonus"])
+         if "rate" in s:
+            # D-51: an addend to the recruit rate (the RecruitRate op); a constant out of its range is refused
+            r = self.range_of(s["rate"])
+            lo, hi = RECRUIT_RATE_RANGE
+            if r is not None and r[0] == r[1] and not lo <= r[0] <= hi:
+               self.err("rate-range", s["rate"] if isinstance(s["rate"], dict) else s, lo=lo, hi=hi, value=r[0])
+            self.value(s["rate"])
+            op = "RecruitRate"
       elif k == "field_effect":
          # F1: the steps or minutes; a constant amount the effect's variable cannot hold is refused (the
          # script compiler's check; a computed one is clamped by the engine, below 1 it does not start)
@@ -4181,9 +4238,9 @@ class Compiler:
       if k == "ask":
          return seq(Seg(OP_EVENTS["ask"][0]), YIELD_SEG)
       if k == "switch" and s.get("mode") in ("ask", "pass"):
-         return seq(seq(Seg(OP_EVENTS["ask"][0]), YIELD_SEG), self.primitive_cost(s, depth))
+         return seq(seq(Seg(OP_EVENTS["ask"][0]), YIELD_SEG), self.primitive_cost(s, depth, p))
       if k in OP_EVENTS:
-         c = self.primitive_cost(s, depth)
+         c = self.primitive_cost(s, depth, p)
          return seq(c, YIELD_SEG) if k == "damage" and repeat else c
       return Seg(0)
 
@@ -4199,10 +4256,11 @@ class Compiler:
          acc = seq(acc, body)
       return alt(Seg(0), acc)
 
-   def primitive_cost(self, s: Mapping[str, Any], depth: int) -> Seg:
+   def primitive_cost(self, s: Mapping[str, Any], depth: int, p: Program | None = None) -> Seg:
       """!Events of a primitive: its own plus the hooks it triggers one level deeper.
       @param s      the node
       @param depth  nesting depth of the run executing it
+      @param p      the program running it (D-51: a recruit runs its own item's recruited handler), or None: any
       @return the summary (no yields)
       """
       own, triggers = OP_EVENTS[s["stmt"]]
@@ -4212,6 +4270,11 @@ class Compiler:
       for t in triggers:
          if t == "before_damage" and s["stmt"] == "damage_hp" and not s.get("typed"):
             continue   # only a typed hit runs the target's before_damage hooks
+         if t == RECRUITED_HOOK:
+            # D-51: a recruit runs only its own item's `on recruited` handler
+            owner = self.owners[p.owner]["name"] if p is not None else None
+            total += self.own_cost("items", owner, [t], depth + 1)
+            continue
          if t.startswith("own:"):
             _, key, which = t.split(":")
             field = {"statuses": "status", "volatiles": "volatile", "side_conditions": "condition",
@@ -4382,6 +4445,9 @@ class PureBuilder:
             return ("has", arg[0], subj, arg[1])
          if form == "role":
             c.err("pure", e, what="record roles")
+            return ("const", 0)
+         if form == "item_query":
+            c.err("pure", e, what=f"{TRANSFORMS_WITH_REF}() (transformation rules)")
             return ("const", 0)
          return ("get", REFS.index(spec.ref), subj, arg)
       if "call" in e:

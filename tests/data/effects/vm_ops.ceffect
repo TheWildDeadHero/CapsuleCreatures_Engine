@@ -314,10 +314,19 @@ item "Stone" {
    }
 }
 
-# G3: an item's battle use recruiting the battler it is used on (the battle's Item action)
+# G3: an item's battle use recruiting the battler it is used on (the battle's Item action); D-51: the battle context,
+# the dex, a base stat and the transformation rules it may read, the rate addend, the item kept, the after-recruit hook
 item "Net" {
    on use_battle {
-      recruit holder 10;
+      if field.map_kind == deep or field.encounter_method == wade or field.battle_kind == roaming {
+         recruit holder 10 rate 20;
+      } else if field.time_of_day == dark and holder.caught and holder.base(atk) > 10 or holder.transforms_with(Stone) {
+         recruit holder 10;
+      }
+      keep_item;
+   }
+   on recruited {
+      holder.role(bond) = 1;
    }
 }
 

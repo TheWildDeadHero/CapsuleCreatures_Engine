@@ -722,7 +722,8 @@ Outcome execute_port(Context& c, Op op, const uint8_t* p, const uint8_t* base)
    case Op::Dex:
    {
       // C21: kind8, regional8, [not EnableNational: var16], [SeenSpecies / CaughtSpecies: operand (species)];
-      // D-45: [Param / Area / Number: operand, operand]
+      // D-45: [Param / Area / Number / HeldItem / HeldChance: operand, operand]; D-51: [Shown: operand, operand],
+      // [Tier: three operands]
       const auto kind = static_cast<DexOp>(*p++);
       const bool regional = *p++ != 0;
       if (kind == DexOp::EnableNational)
@@ -735,9 +736,12 @@ Outcome execute_port(Context& c, Op op, const uint8_t* p, const uint8_t* base)
       p += kU16Bytes;
       const bool one = kind == DexOp::SeenSpecies || kind == DexOp::CaughtSpecies;
       const int32_t species = one ? operand(p) : 0;
-      const bool two = kind == DexOp::Param || kind == DexOp::Area || kind == DexOp::Number;
+      const bool three = kind == DexOp::Tier;
+      const bool two = kind == DexOp::Param || kind == DexOp::Area || kind == DexOp::Number || kind == DexOp::Shown ||
+                       kind == DexOp::HeldItem || kind == DexOp::HeldChance || three;
       const int32_t first = two ? operand(p) : 0;
       const int32_t second = two ? operand(p) : 0;
+      const int32_t third = three ? operand(p) : 0;
       next();
       int32_t answer = 0;
       switch (kind)
@@ -764,6 +768,18 @@ Outcome execute_port(Context& c, Op op, const uint8_t* p, const uint8_t* base)
          break;
       case DexOp::Number:
          answer = dex::number(first, second);
+         break;
+      case DexOp::Tier:
+         answer = dex::tier(first, second, third);
+         break;
+      case DexOp::Shown:
+         answer = dex::shown(first, second);
+         break;
+      case DexOp::HeldItem:
+         answer = dex::held_item(first, second);
+         break;
+      case DexOp::HeldChance:
+         answer = dex::held_chance(first, second);
          break;
       case DexOp::EnableNational:
       case DexOp::NUM_DEX_OPS:

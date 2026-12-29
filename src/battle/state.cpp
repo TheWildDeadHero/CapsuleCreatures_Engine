@@ -432,6 +432,7 @@ bool start(State& s, const Setup& setup)
    // G3: the storage boxes a recruited creature may go to; no Item action in progress
    s.storage = setup.storage;
    s.recruit = RecruitState{kNone16, kBench, kBench, 0, Placed::Nowhere, 0};
+   s.context = setup.context;   // D-51: what the battle is about (effect logic's field.encounter_method, ...)
    if (setup.format >= data().format_count || setup.count == 0 || setup.count > kMaxParties)
    {
       return false;
@@ -575,6 +576,8 @@ bool start(State& s, const Setup& setup)
       s.weather = setup.weather;
       s.weather_turns = 0;
    }
+   // The unowned battlers' unowned held items: one draw each from the battle's stream (none without a table)
+   roll_unowned_items(s);
    s.phase = Phase::Intro;
    s.sub = 0;   // the first party's intro
    return true;

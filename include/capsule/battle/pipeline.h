@@ -136,6 +136,8 @@ struct RecruitOddsInputs
    int32_t target_level;     ///< Its level.
    int32_t user_level;       ///< The level of the battler using the item.
    int32_t turn;             ///< The turn number.
+   int32_t rate_bonus;       ///< D-51: what the item's logic adds to the recruit rate (`recruit WHO BONUS rate N`;
+                             ///< 0 without; the pipeline decides how it applies).
 };
 
 /// Inputs of rules::encounter_rate() (F1, D-27 section 1): the trigger odds of one encounter roll (per step of a

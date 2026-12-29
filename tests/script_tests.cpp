@@ -463,6 +463,47 @@ int32_t number(int32_t dex, int32_t entry)
    return dex + entry;
 }
 
+/// D-51: the stub's tier.
+/// @param entry   the entry
+/// @param area    the area
+/// @param method  the method
+/// @return entry * 100 + area * 10 + method
+int32_t tier(int32_t entry, int32_t area, int32_t method)
+{
+   return (entry * kParamScale + area) * kParamScale + method;
+}
+
+/// D-51: the stub's reveal.
+/// @param entry    the entry
+/// @param subject  the parameter or function
+/// @return entry + subject
+int32_t shown(int32_t entry, int32_t subject)
+{
+   return entry + subject;
+}
+
+/// The stub's held item.
+/// @param entry  the entry
+/// @param k      the item's index
+/// @return none (the stub's bestiary lists no held items)
+int32_t held_item(int32_t entry, int32_t k)
+{
+   (void)entry;
+   (void)k;
+   return 0;
+}
+
+/// The stub's held item chance.
+/// @param entry  the entry
+/// @param k      the item's index
+/// @return 0
+int32_t held_chance(int32_t entry, int32_t k)
+{
+   (void)entry;
+   (void)k;
+   return 0;
+}
+
 } // namespace capsule::script::dex
 
 namespace capsule::script::world
@@ -2742,7 +2783,8 @@ void test_dex_queries()
    CHECK(script::dex::g_national && script::var(VAR_OUT) == 1);
 }
 
-/// D-45: `dex param`, `dex area` and `dex number` pass their two operands to the port and store its answer.
+/// D-45: `dex param`, `dex area` and `dex number` pass their two operands to the port and store its answer; D-51:
+/// `dex tier` its three, `dex shown` its two.
 void test_bestiary_queries()
 {
    script::clear_all();
@@ -2752,6 +2794,8 @@ void test_bestiary_queries()
    CHECK(script::var(VAR_V16) == 3 * script::dex::kParamScale + 9);   // dex param 3 9
    CHECK(script::var(VAR_ANSWER) == 1);                              // dex area 2 1
    CHECK(script::var(VAR_NUM) == 3);                                 // dex number 1 2
+   CHECK(script::var(VAR_V8) == (2 * script::dex::kParamScale + 1) * script::dex::kParamScale + 3);   // dex tier 2 1 3
+   CHECK(script::var(VAR_OUT) == 4 + 5);                             // dex shown 4 5
 }
 
 /// C22: `battle prepare ... event` passes kPrepareEvent; `encounters roll` answers the port's roll; `encounters on`

@@ -250,6 +250,9 @@ def battle_catalog(names: Mapping[str, Sequence[str]], stage_names: Sequence[str
       # B1: the combination methods (`field.combine_method == NAME`) and their slot roles (`input.ROLE`)
       "combine_methods": list(names.get("combine_methods", [])),
       "combine_slots": [dict(e) for e in names.get("combine_slots", [])],
+      # D-51: the battle context's names (`field.encounter_method == NAME`, map_kind, battle_kind, time_of_day)
+      "encounter_methods": list(names.get("encounter_methods", [])), "map_kinds": list(names.get("map_kinds", [])),
+      "battle_kinds": list(names.get("battle_kinds", [])), "times_of_day": list(names.get("times_of_day", [])),
    })
 
 

@@ -202,7 +202,9 @@ Q8_ONE = 256
 ## Combine modes of the type chart's scaling tiers (capsule::battle::Combine order).
 COMBINE_MODES = ["exponent", "multiply", "sequential"]
 ## Inputs a run_pipeline() caller may leave out, with the value the engine passes for "none".
-INPUT_DEFAULTS = {"offense_stage_id": NO_STAGE, "defense_stage_id": NO_STAGE, "speed_stage_id": NO_STAGE}
+INPUT_DEFAULTS = {"offense_stage_id": NO_STAGE, "defense_stage_id": NO_STAGE, "speed_stage_id": NO_STAGE,
+                  # D-51: no addend to the recruit rate (a plain `recruit WHO BONUS`)
+                  "rate_bonus": 0}
 ## pow2(): most doublings.
 POW2_MAX_UP = 8
 ## pow2(): most halvings.
@@ -283,7 +285,9 @@ PIPELINES = {
    # The odds of one recruit check (effect `recruit`; structure recruit.checks draws, each
    # chance in out_of; sure: no draw, it succeeds); optional
    "recruit_odds": {"inputs": ["target_hp", "target_max_hp", "recruit_rate", "bonus", "status_bonus", "target_level",
-                               "user_level", "turn"],
+                               "user_level", "turn",
+                               # D-51: the item logic's addend to the rate (`recruit WHO BONUS rate N`)
+                               "rate_bonus"],
                     "outputs": {"sure": BOOL_RANGE, "chance": (0, DRAW_SPAN), "out_of": (1, DRAW_SPAN)},
                     "struct": "RecruitOddsInputs"},
    # F1: an encounter roll's trigger odds and its creature's level, run out of battle on the lead
@@ -1469,7 +1473,7 @@ def pipeline_inputs(battle: Mapping[str, Any]) -> dict[str, dict[str, Range]]:
       # The battle narrows recruit_rate to its species field's range and status_bonus to its table's
       "recruit_odds": {"target_hp": (0, stats[1]), "target_max_hp": stats, "recruit_rate": (0, BYTE_MAX),
                        "bonus": (0, BYTE_MAX), "status_bonus": (0, BYTE_MAX), "target_level": level,
-                       "user_level": level, "turn": (0, U16_MAX)},
+                       "user_level": level, "turn": (0, U16_MAX), "rate_bonus": (-BYTE_MAX, BYTE_MAX)},
       # F1: the encounter pipelines (no lead: lead_level 0)
       "encounter_rate": {"rate_n": (0, U16_MAX), "rate_m": (1, U16_MAX), "rate_scale": (0, MAX_RATE_SCALE),
                          "lead_level": (0, level[1]), "method": (0, MAX_ENCOUNTER_METHOD)},

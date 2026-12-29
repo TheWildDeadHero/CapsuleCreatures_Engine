@@ -926,6 +926,7 @@ void start_scenario(int row)
    su.count = kParticipants;
    if (row < bt::kData.party_count)
    {
+      su.context.kind = g_game->party_kind;   // D-51: what effect logic's field.battle_kind reads
       su.format = row == g_game->double_party ? g_game->double_format : g_game->single_format;
       su.participants[1] = bt::Participant{&bt::kData.parties[row], nullptr, nullptr, bt::Controller::Ai, 1, 0, 0};
    }
@@ -951,6 +952,7 @@ void start_scenario(int row)
                                                : g_game->exhibition_format;
       su.participants[1] =
          bt::Participant{nullptr, &g_unowned, nullptr, bt::Controller::Ai, 1, 1u << bt::PARTY_UNOWNED, 0};
+      su.context.kind = extra == EX_EXHIBITION ? g_game->exhibition_kind : g_game->unowned_kind;
       if (extra == EX_EXHIBITION)
       {
          // Exhibition: a copy of the party fought by the AI (the real party is untouched).

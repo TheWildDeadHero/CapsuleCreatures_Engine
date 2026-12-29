@@ -2,7 +2,8 @@
 
 The Starter game's battles, played with the battle sandbox kit's minimal presentation: three rivals (one of them a
 duo in 2 vs 2), unowned creatures in 1 vs 1 and 2 vs 2, a 2 vs 2 the AI plays on both sides, "Heal party",
-recruiting with Orbs and the storage boxes. The engine builds it as `capsule_starter_battle`, one of the release's
+recruiting with Orbs (and the Dusk and Care Orbs, which read the battle's kind, the clock and base stats, roll back
+and act on the creature they recruit) and the storage boxes. The engine builds it as `capsule_starter_battle`, one of the release's
 sample downloads; [the engine's docs/APPS.md](https://github.com/TheWildDeadHero/CapsuleCreatures_Engine/blob/main/docs/APPS.md#starter-battle) describes it in full.
 
 ## Controls

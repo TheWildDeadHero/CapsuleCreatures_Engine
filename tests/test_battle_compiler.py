@@ -184,7 +184,7 @@ class BattleTests(unittest.TestCase):
       self.assertEqual(len(c["types"]), 9)
       self.assertEqual(len(c["statuses"]), 5)   # + none
       # + none (G2: the bag's supplies, the orb, the key item; G4: 3 charms; F1: the Ward charm)
-      self.assertEqual(len(c["items"]), 14)
+      self.assertEqual(len(c["items"]), 16)   # D-51: the Dusk and Care Orbs
       self.assertEqual(c["layout"]["bytes"], FIXTURE_RECORD_BYTES)
       keys = [s["key"] for s in c["species"]]
       self.assertEqual(keys, sorted(keys))

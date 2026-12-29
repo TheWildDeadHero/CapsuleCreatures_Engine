@@ -1,0 +1,123 @@
+# Neutral fixture logic of the recruit devices' context reads and recruit results (D-51): tests/recruit_context_tests.cpp.
+# holder = the battler aimed at, other = the user. A device that "works" passes the sure bonus (255), else 0 (it
+# breaks free at once).
+
+item "Lure" {
+   on use_battle {
+      recruit holder 10;
+   }
+}
+
+item "Snare" {
+   on use_battle {
+      recruit holder 255;
+   }
+}
+
+# the field item whose item_use rule makes a Blob a Cube (`holder.transforms_with(Prism)` asks about it)
+item "Prism" {
+   on use_field {
+      transform holder;
+   }
+}
+
+# the battle context (battle::Setup::context): the map's kind, the encounter method and the battle's kind
+item "Diver" {
+   on use_battle {
+      if field.map_kind == deep {
+         recruit holder 255;
+      } else {
+         recruit holder 0;
+      }
+   }
+}
+
+item "Wader" {
+   on use_battle {
+      if field.encounter_method == wade and field.battle_kind == roaming {
+         recruit holder 255;
+      } else {
+         recruit holder 0;
+      }
+   }
+}
+
+# the game's clock port
+item "Dusk" {
+   on use_battle {
+      if field.time_of_day == dark {
+         recruit holder 255;
+      } else {
+         recruit holder 0;
+      }
+   }
+}
+
+# the dex's caught set
+item "Echo" {
+   on use_battle {
+      if holder.caught {
+         recruit holder 255;
+      } else {
+         recruit holder 0;
+      }
+   }
+}
+
+# a base stat of the species
+item "Swift" {
+   on use_battle {
+      if holder.base(pace) >= 25 {
+         recruit holder 255;
+      } else {
+         recruit holder 0;
+      }
+   }
+}
+
+# the species' item_use transformation rules
+item "Moon" {
+   on use_battle {
+      if holder.transforms_with(Prism) {
+         recruit holder 255;
+      } else {
+         recruit holder 0;
+      }
+   }
+}
+
+# a record role against the user's (the other value of a two-valued role, none = 0 matches nothing)
+item "Pair" {
+   on use_battle {
+      if holder.role(mark) != 0 and other.role(mark) != 0 and holder.role(mark) != other.role(mark) {
+         recruit holder 255;
+      } else {
+         recruit holder 0;
+      }
+   }
+}
+
+# recruit results: an addend to the recruit rate, a device kept after it broke open, effects after the recruit
+item "Weight" {
+   on use_battle {
+      recruit holder 10 rate 50;
+   }
+}
+
+item "Kept" {
+   on use_battle {
+      recruit holder 0;
+      keep_item;
+   }
+}
+
+item "Cradle" {
+   on use_battle {
+      recruit holder 255;
+   }
+   on recruited {
+      holder.role(bond) = 200;
+      restore holder hp;
+      cure holder;
+   }
+}

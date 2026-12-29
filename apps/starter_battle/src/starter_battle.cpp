@@ -9,10 +9,13 @@
 /// backdrop, shapes only) and this configuration: the starting party, the formats and the unowned scenarios.
 /// Everything else the kit shows comes from the data (8 move slots paged four at a time, each move's EP or MP
 /// cost, the battler's MP and EP, the free fallback Strike). G3: a bag of Orbs and Tonics (BAG; an Orb recruits an
-/// unowned creature into the party, else the storage boxes the menu's "Storage boxes" page shows).
+/// unowned creature into the party, else the storage boxes the menu's "Storage boxes" page shows). D-51: the Dusk and
+/// Care Orbs read the battle's kind (the scenarios' kinds in kGame), the clock (always the evening here) and the
+/// creature's base stats, add to the recruit rate, roll back and act on the recruited record.
 #include "battle_kit.h"
 
 #include "battle_ids.h"
+#include "capsule/core/clock.h"
 #include "capsule/core/memory.h"
 #include "capsule/storage/storage.h"
 
@@ -45,14 +48,21 @@ constexpr StartMember kStart[] = {{battle_ids::SPECIES_EMBERKIT, kLeadLevel},
                                   {battle_ids::SPECIES_VOLTMINK, kBenchLevel},
                                   {battle_ids::SPECIES_STARMOTE, kBenchLevel}};
 
-/// @name The starting bag (G3: Orbs recruit, Tonics heal in battle)
+/// @name The starting bag (G3: Orbs recruit, Tonics heal in battle; D-51: the Dusk and Care Orbs)
 ///@{
 constexpr uint16_t kStartOrbs = 10;     ///< Orbs.
 constexpr uint16_t kStartTonics = 5;    ///< Tonics.
+constexpr uint16_t kStartOddOrbs = 3;   ///< Each of the D-51 orbs.
 ///@}
 
 /// The starting bag.
-constexpr StartItem kBag[] = {{battle_ids::ITEM_ORB, kStartOrbs}, {battle_ids::ITEM_TONIC, kStartTonics}};
+constexpr StartItem kBag[] = {{battle_ids::ITEM_ORB, kStartOrbs},
+                              {battle_ids::ITEM_TONIC, kStartTonics},
+                              {battle_ids::ITEM_DUSK_ORB, kStartOddOrbs},
+                              {battle_ids::ITEM_CARE_ORB, kStartOddOrbs}};
+
+/// D-51: the sandbox has no clock: every battle takes place in the evening (the Dusk Orb's time).
+constexpr uint8_t kSandboxPeriod = battle_ids::CONTEXT_TIME_OF_DAY_EVENING;
 
 /// The storage boxes' bytes, sized from the Starter's manifest (8 boxes of 30; C6: not the platform's 32 KB).
 CAPSULE_EWRAM_BSS capsule::storage::Buffer<battle_ids::STORAGE_BYTES, battle_ids::STORAGE_USED_BYTES> g_box_bytes;
@@ -89,10 +99,23 @@ constexpr GameConfig kGame = {"STARTER BATTLE",
                               sizeof(kBag) / sizeof(kBag[0]),
                               &g_boxes,
                               kAbout,
-                              sizeof(kAbout) / sizeof(kAbout[0])};
+                              sizeof(kAbout) / sizeof(kAbout[0]),
+                              battle_ids::BATTLE_KIND_UNOWNED,
+                              battle_ids::BATTLE_KIND_RIVAL,
+                              battle_ids::BATTLE_KIND_EXHIBITION};
 static_assert(sizeof(kAbout) / sizeof(kAbout[0]) <= capsule::battle_kit::kAboutMaxLines);
 
 } // namespace
+
+namespace capsule::clock
+{
+/// D-51: the sandbox's time of day (the engine's default answers the first period).
+/// @return kSandboxPeriod
+uint8_t time_of_day()
+{
+   return kSandboxPeriod;
+}
+} // namespace capsule::clock
 
 /// Runs the sandbox.
 /// @return 0

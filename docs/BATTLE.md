@@ -578,6 +578,35 @@ the placeholders the engine fills for it (`{party}` and `{passive}` among them).
 at build time (clamped, never decreasing). The engine itself contains no
 game's formulas (P-13): the test and sandbox rulesets are invented.
 
+### Unowned held items
+
+A species may list the items a creature of it met without an owner holds (`tools/battlec/unowned_items.py`,
+`capsule/battle/data/unowned_items.h`):
+
+```json
+{"name": "Tidepup", "...": "...",
+ "unowned_items": [{"item": "Mana Drop", "chance": "50%"}, {"item": "Focus Lens", "chance": "5%"}]}
+```
+
+Each entry names a holdable item of the manifest (each item once) and its `chance`, written as every odds of the
+battle manifest (`"1/20"`, `"5%"` or `[n, m]`); up to 4 entries, the chances adding up to at most 1 (the rest is the
+chance of no item). When a battle starts (`battle::start()`), every battler of an unowned party (`PARTY_UNOWNED`)
+that holds no item makes **one** draw from the battle's stream against its species' list and holds the item it falls
+on for the battle (`Battler::item`: what item-taking and -giving effects read and change, and what a recruited
+creature keeps). A creature that already holds an item (a scripted encounter's record) keeps it; a species whose one
+item has the whole chance holds it without a draw; a species without a list draws nothing, so data without unowned held
+items keeps every golden run's draws. Setup flag `SETUP_NO_UNOWNED_ITEMS` skips the draws of one battle;
+`battle::roll_unowned_item(species, stream)` makes the same draw for a creature game code makes itself.
+
+The structure's optional `unowned_item_roll` lays the draw out: `{"out_of": N, "empty": "last" | "first"}`. The draw
+is 0 to `out_of` - 1 (by default the least common multiple of every chance's denominator, at most 65535; each chance
+times `out_of` must be whole); the items take their shares in the list's order from 0 and the share of no item
+comes after them (`"last"`, the default) or before them (`"first"`: a classic `draw < 45: nothing, < 95: the first
+item, else the second` is `out_of` 100, `"first"`, chances 50% and 5%). The table (`unowned_item_data()`) is generated
+only when a species lists items; without any the engine's weak default answers none and costs no ROM. The Starter's
+Tidepup (Mana Drop 50%, Focus Lens 5%) and Glimmet (Remedy, always) list items under that classic draw; a bestiary's
+`held_items` function shows them ([Data formats: Bestiary](DATA_FORMATS.md#bestiary-d-45)).
+
 ## Starting a new game from the Starter sample
 
 `samples/starter/` is the engine's neutral sample game (D-25, E9): a complete battle data set with invented
@@ -812,6 +841,59 @@ party and bag (pools and status per member, the four pockets, item use with
 member and move-slot choice and a learn question, the shops, the save image
 on the platform's medium). L / R change page; the Save page writes (A), reads
 (START) and resets (SELECT).
+
+## Recruit devices: what their logic reads and the recruit results (D-51)
+
+A recruit device is an item whose `on use_battle` logic says `recruit WHO BONUS;` (G3: the structure's `recruit`
+section, the ruleset pipeline `recruit_odds`). D-51 gives that logic more to read and the recruit more results;
+every addition is optional (a game that uses none of them changes nothing: the battle data, the save image and the
+ruleset stay as they were) and generic.
+
+**What the battle is about** (`capsule::battle::Setup::context`, a `BattleContext`): the game fills it when it sets a
+battle up, and effect logic reads it as field values named by the structure's `battle_context` section
+(`tools/battlec/context.py`):
+
+```json
+"battle_context": {"encounter_methods": ["walk", "wade"], "map_kinds": ["meadow", "deep"],
+                   "battle_kinds": ["roaming", "party"], "times_of_day": ["light", "dark"]}
+```
+
+| Read | Value | Names |
+|---|---|---|
+| `field.encounter_method` | `Setup::context.encounter_method`: the world's encounter method that started the battle | `encounter_methods`: the world's, in its order (the world's compile checks they match when it names its own) |
+| `field.map_kind` | `Setup::context.map_kind`: the map's kind - 1 (`map::MapHeader::kind`, D-36 §3.2 F2) | `map_kinds`: the world's, in its order (checked the same way when the world names map kinds) |
+| `field.battle_kind` | `Setup::context.kind`: the game's kind of battle | `battle_kinds` (battle_ids.h `BATTLE_KIND_<NAME>`) |
+| `field.time_of_day` | `clock::time_of_day()` now (the game's clock port, D-26 decision 3) | `times_of_day` (default: the transformation's `time_of_day` context value's values) |
+
+A value the battle does not have reads `none` (`field.map_kind == none`; the default context, and every field
+context out of battle). Each list is optional; a name of a list the structure does not give is an error.
+
+**The dex and species data**: `holder.caught` is 1 when the battler's species is in the dex's caught set
+(`battle::species_caught()`, a link-time port: the engine library's `src/battle/caught_dex.cpp` reads
+`capsule/dex/dex.h` at the bestiary's first entry of the species, else at the species index + 1; a program with the
+battle modules alone answers never). `holder.base(STAT)` is a base stat of its species (its form's).
+`holder.transforms_with(ITEM)` is 1 when one of its species' `item_use` transformation rules would hold now with
+that item (growth::find() over its record: its own, else a fresh one of its species and level): the "transforms
+with an item" a device may ask about. Record roles were readable before (`holder.role(NAME)`); a role against the
+user's is plain arithmetic (`holder.role(mark) != other.role(mark) and holder.role(mark) != 0`: the other value of a
+role whose 0 means none).
+
+**Recruit results**:
+
+- `recruit WHO BONUS rate N;` (op `RecruitRate`) passes `recruit_odds` an addend to the recruit rate: the pipeline's
+  input `rate_bonus` (-255 to 255, 0 for a plain `recruit`); the ruleset decides how it applies (the Starter:
+  `max(0, recruit_rate + rate_bonus)`). A ruleset that does not read it ignores it.
+- `keep_item;` (op `KeepItem`; an item's `use_battle` only) keeps the Item action's item in the bag: after a
+  recruit that broke free (the logic goes on only then), `chance 1/2 { keep_item; }` gives salvage odds.
+- `on recruited` (item-owned hook) runs after every check passed, before the record is placed: holder = the
+  recruited battler, whose role reads and writes reach its new record (`holder.role(bond) = 100;`), other = the
+  user; its restores and cures carry over into the record even where the rules keep hit points and status. Its
+  events count in the recruit's budget.
+
+`recruit_odds_preview(s, user, target, bonus, rate_bonus)` previews the odds with the addend. Tests:
+`tests/recruit_context_tests.cpp` on `tests/data/recruit_context`, `tests/test_battle_recruit.py` ContextTests,
+`tests/test_effect_compiler.py` CaptureReadTests; the Starter's Dusk and Care Orbs are the sandbox's
+(`apps/starter_battle`: its battles take place in the evening, each scenario names its battle kind).
 
 ## Growth: transformations, forms and training values (G4, D-26 section 4)
 

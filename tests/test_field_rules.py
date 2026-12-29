@@ -226,9 +226,9 @@ class EncounterLogicTests(unittest.TestCase):
       for name in ("encounter", "encounter_made"):
          self.assertEqual(specs[name]["owners"], {"passive", "item", "global"})
          self.assertEqual(specs[name]["results"], {"block"})
-      # F3: the steps hook follows them (B1: then the combine hook)
-      self.assertEqual([h["name"] for h in ec.HOOKS][-5:], ["encounter", "encounter_made", "steps", "combine",
-                                                            "hatch"])
+      # F3: the steps hook follows them (B1: then the combine hook; D-51: the recruited hook last)
+      self.assertEqual([h["name"] for h in ec.HOOKS][-6:], ["encounter", "encounter_made", "steps", "combine",
+                                                            "hatch", "recruited"])
 
 
 class PipelineTests(unittest.TestCase):

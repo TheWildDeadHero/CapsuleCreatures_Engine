@@ -212,6 +212,13 @@ its own; capsule-studio's encounter editor and the map editor's Encounters
 tab edit them. Not built yet: encounter modifier sets (genes, traits),
 hidden nodes (a rare-catch spot on a few cells), ambushes, chains, swarms' triggers.
 
+**The battle's context** (D-51): a battle structure may name the world's encounter methods and map kinds in its
+`"battle_context"` section (`{"encounter_methods": [...], "map_kinds": [...], "battle_kinds": [...],
+"times_of_day": [...]}`, `tools/battlec/context.py`) so that effect logic compares `field.encounter_method` and
+`field.map_kind` with names; the encounter compiler checks that each list the structure gives is the world's, in
+its order, when the world names its own (a world without map kinds leaves a template's list unchecked) (`ENCOUNTER_METHOD_<NAME>` and the map kinds then number the game's `battle::Setup::context` too: a map's
+kind - 1). See [BATTLE.md](BATTLE.md#recruit-devices-what-their-logic-reads-and-the-recruit-results-d-51).
+
 ### Encounter leads and timed field effects (F1, D-27 sections 1 and 2)
 
 The tables, methods and conditions above stay as they are; a game layers
@@ -637,8 +644,8 @@ order, the engine's default profile (`src/overworld/field_default.json`).
 
 `capsule::bestiary` (`include/capsule/bestiary/bestiary.h`) holds a game's **entries**, the **parameters** its
 manifest declares for every entry, any number of **dexes** (each its own numbering over the entries) and the
-**functions** the engine computes for them; the first function kind is the **habitat**, the areas where an entry's
-species appears in the world's encounter tables. The engine fixes no field: a monster game's category, height,
+**functions** the engine computes for them: the **habitat**, the areas where an entry's species appears in the
+world's encounter tables, and the **held items**, the unowned held items of its species. The engine fixes no field: a monster game's category, height,
 weight or flavour texts are its manifest's parameters. A project names its bestiary in its `capsule.project/1`
 (`"bestiary": "data/bestiary.json"`, relative to the game's folder); without one nothing of the module is linked
 but its weak `data()` (nullptr) and the save image's few lines for an absent section: no table, no RAM.
@@ -661,7 +668,12 @@ but its weak `data()` (nullptr) and the save image's few lines for an absent sec
    {"name": "defeated", "kind": "number", "bits": 16, "storage": "save"}],
  "areas": [{"name": "meadow", "maps": ["meadow_east", "meadow_west"]}, {"name": "pond", "maps": ["pond"]},
            {"name": "ridge", "maps": []}],
- "functions": [{"name": "habitat", "kind": "habitat"}],
+ "functions": [
+   {"name": "habitat", "kind": "habitat",
+    "tiers": [{"name": "common", "min": "60%"}, {"name": "uncommon", "min": "3/10"}, {"name": "rare", "min": 0}]},
+   {"name": "reveal", "kind": "reveal",
+    "rules": [{"params": ["category", "habitat"], "when": "seen"},
+              {"params": ["sizes"], "when": ["caught", {"param": "defeated", "at_least": 3}]}]}],
  "values": {"sproutle": {"category": "Seed", "height": 7, "color": "green", "sizes": [3, 5],
                          "habitat": {"add": ["ridge"], "remove": [], "hidden": false}}}}
 ```
@@ -693,7 +705,8 @@ but its weak `data()` (nullptr) and the save image's few lines for an absent sec
   yet.
 - **Areas:** named groups of the world's maps (a region map's sections: a map may be in several, an area may have
   none, for one only the overrides fill), up to 65534. A map that is not in the world is an error.
-- **Functions:** `{"name", "kind"}`; the only kind is `habitat` (at most one). For each entry it lists the areas
+- **Functions:** `{"name", "kind", ...}`, at most one of each kind: `habitat`, `reveal` and `held_items`. The
+  **habitat**, for each entry, lists the areas
   where the entry's species appears in the world's encounter tables, one record per area: the **methods** it
   appears by there (bit i: the world's `encounter_methods` i) and the **conditions** every one of its appearances
   there requires (bit i: `encounter_conditions` i; 0 as soon as one appearance needs none; `excludes` and
@@ -701,6 +714,29 @@ but its weak `data()` (nullptr) and the save image's few lines for an absent sec
   (methods and conditions 0: gifts, events, roaming), `remove` areas, `hidden: true` (no records; the game shows
   the habitat as unknown). A map with encounter tables in no area is reported as a warning (its species are left
   out); a species of the tables that no entry has is left out. Without a world (`"maps"`) the habitat is refused.
+  The **held items** (`held_items`) list, for each entry, the **unowned held items** of its species (the battle
+  manifest's species `unowned_items`, [Battle: unowned held items](BATTLE.md#unowned-held-items)): each item with its
+  share of the battle's draw of `out_of` outcomes (the structure's `unowned_item_roll`), in the species' order; an
+  entry without a species or whose species lists none has none. It reads the battle manifest (the project's
+  `"battle"`, else the world's; without one it is refused) and takes no value in `values`.
+- **Spawn-rarity tiers** (D-51): the habitat's optional `"tiers"`, 1 to 32 `{"name", "min"}` from the most common to
+  the rarest, `min` the least **share** of a table the tier needs (`"20%"`, `"1/5"`, `0.2` or `0`, as encounter
+  rates are written; 0 to 1, each below the one before). Each method of a record gets the first tier whose `min`
+  the species' share reaches; a share below every `min` gets the last tier (give the last `min: 0` to make that
+  plain). The **share** of a species in one table is its weight over the table's, from the base weights: a table's
+  entries may need conditions, so it is its best share over the condition sets the table's entries `require`, each
+  taken as the only conditions active (the entries that can then appear: their `requires` within the set, their
+  `excludes` outside it); modifiers are left out. Where several tables of an area hold it by one method (maps,
+  slots), the best share counts. An area the override adds has no tier (`kNoTier`, 255). Ids:
+  `BESTIARY_TIER_<HABITAT>_<NAME>` (its index; 0 the most common) and `NUM_BESTIARY_TIERS`. Without tiers the
+  records and their layout are as before (one null pointer more).
+- **Reveal** (D-51): which parameters and functions (the **subjects**) an entry shows, from its dex state and its
+  save counters: `"rules"`, each `{"params": [parameter or function names], "when": W}` where `W` is `"seen"` (the
+  entry was seen or caught, `capsule/dex/dex.h`), `"caught"`, `{"param": a save number parameter, "at_least": N}`,
+  or a list of these (all must hold). A subject is shown when one rule naming it holds (rules naming one subject
+  are alternatives); a subject no rule names is always shown. The reveal function is not a subject itself (the
+  habitat and held items functions are). Ids: a parameter's `BESTIARY_PARAM_*`; a function's
+  `BESTIARY_FUNCTION_<NAME>` = 0x80 + its index (above every parameter id: one subject space).
 - **Values:** `{entry key: {parameter or function name: value}}`. Unknown entries, parameters, choices, flags,
   species and areas are errors; every message names the file and the entry or parameter.
 - **Connector blocks:** the bestiary's own `"ext"` and each area's (the `bestiary` and `area` attach points,
@@ -710,23 +746,35 @@ but its weak `data()` (nullptr) and the save image's few lines for an absent sec
 `bestiary_compiler.py BESTIARY.json --world WORLD.json` prints each entry's habitat) with the project's world,
 battle manifest, dex count, code page and `debug_names`. It writes `generated/<game>/bestiary.cpp`
 (`bestiary::data()`) and `bestiary_ids.h` (namespace `bestiary_ids`: `BESTIARY_PARAM_*`, `BESTIARY_CHOICE_*`,
-`BESTIARY_FLAG_*`, `BESTIARY_DEX_*`, `BESTIARY_AREA_*`, `BESTIARY_ENTRY_*` and their `NUM_` counts), prints a line
+`BESTIARY_FLAG_*`, `BESTIARY_DEX_*`, `BESTIARY_AREA_*`, `BESTIARY_ENTRY_*`, `BESTIARY_FUNCTION_*`, `BESTIARY_TIER_*`
+and their `NUM_` counts), prints a line
 with the ROM, RAM and save bytes, and records them in its usage record (`bestiary.feature`, `bestiary.bytes`).
 `tools/save_layout.py --bestiary` adds the save section to the image's size. The studio calls `load()`,
 `compile_bestiary()` (its result keeps each entry's `computed` habitat before the override beside the `records`
-after it) and `save_section_bytes()`.
+after it; per record the `shares` and `tiers` of its methods; the `reveal` rules), `reveal_shown()` (an entry's
+subject by a given state, for previews) and `save_section_bytes()`.
 
 **ROM layout.** One byte blob holds every ROM parameter's column (a scalar's value per entry, little-endian; a
 text's offset into the text blob, identical texts stored once; a list's item offsets per entry, then its items);
 one table of parameter descriptions (`Param`: kind, storage, widths, range, save key); per dex with a list its
 entries by number and each entry's number; the entries' species; the habitat as one packed list of `Record`s
-(area, methods, conditions: 8 bytes) with each entry's first record (16 bits) and a hidden bit per entry.
+(area, methods, conditions: 8 bytes) with each entry's first record (16 bits) and a hidden bit per entry. With
+tiers, `Tiers`: one byte per method of each record (in bit order; none for an added area), record by record, and
+each entry's first (16 bits). With a reveal, `Reveal`: one `RevealRule` (subject, condition count, first: 4 bytes)
+per subject a rule names, and the rules' `RevealTest`s (what, the counter, the least value: 8 bytes).
+A `held_items` function adds its own table (`HeldItems`, `held_items_data()`, only then: a weak default answers
+nullptr): the items as one list of `HeldItem`s (item, share: 4 bytes) with each entry's first one (16 bits) and the
+draw's `out_of`.
 
 **Run time** (`capsule/bestiary/bestiary.h`, inline over `data()`): `entries()`, `valid()`, `species(entry)`,
 `entry_of(species)`; `number()` (number, choice, flags, species, area; ROM or save), `choice()`, `flags()`, `flag()`,
 `text()`, `list_count()`, `list_item()`, `param()`; save parameters `set()` (kept within the range), `add()`,
 `clear()`; `dex_count()`, `dex_size(dex)`, `number_in(dex, entry)` (0: absent), `entry_at(dex, number)`;
-`habitat(entry)` (a `Span` of `Record`s), `habitat_hidden()`, `record_in(entry, area)`, `in_area()`.
+`habitat(entry)` (a `Span` of `Record`s), `habitat_hidden()`, `record_in(entry, area)`, `in_area()`;
+`held_items(entry)` (a `HeldSpan` of `HeldItem`s), `held_item(entry, k)` (0: none), `held_chance(entry, k, scale)`
+(the share scaled, by default to `kChanceScale` = 10000, hundredths of a percent); D-51 `tier_count()`,
+`tier(entry, area, method)` (`kAnyMethod`: the record's most common; `kNoTier`: none) and `shown(entry, subject)`
+(the dex's seen and caught sets and the entry's save values).
 
 **Save image.** The Bestiary section (version 1, present when the bestiary has save parameters): the entry count
 (2), the save parameter count (1), per parameter its key (FNV-1a 32 of `bestiary:NAME`) and width byte (its bytes,
@@ -738,7 +786,10 @@ refused (`OtherShape`). The GBA reads it through the 2 KB built-in stage with th
 **Scripts** (through the Dex statement's port, `capsule::script::dex`, defaults over the bestiary in
 `src/script/script_dex.cpp`): `dex param <entry> <param> -> var(v);` (a number, choice, flags, species or area
 value), `dex area <entry> <area> -> var(v);` (1 when the habitat lists the area), `dex number <dex> <entry> ->
-var(v);` (0 when absent). Their operands are numbers, variables or constants: the script compiler does not read the
+var(v);` (0 when absent), `dex held item <entry> <k> -> var(v);` (the entry's k-th unowned held item, from 0; 0: none)
+and `dex held chance <entry> <k> -> var(v);` (its chance in hundredths of a percent); D-51 `dex tier <entry> <area>
+<method> -> var(v);` (method -1: the most common; 255: none) and `dex shown <entry> <param or function> -> var(v);`
+(1 or 0). Their operands are numbers, variables or constants: the script compiler does not read the
 bestiary, so the ids of `bestiary_ids.h` are not script names yet.
 
 The bestiary's sandbox is `apps/sandbox_bestiary` ([Apps](APPS.md#bestiary-sandbox)); the map sample

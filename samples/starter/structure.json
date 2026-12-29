@@ -1218,5 +1218,16 @@
   "slots": 2,
   "method": "grove",
   "check": "grove_check"
+ },
+ "unowned_item_roll": {
+  "out_of": 100,
+  "empty": "first"
+ },
+ "battle_context": {
+  "battle_kinds": [
+   "unowned",
+   "rival",
+   "exhibition"
+  ]
  }
 }

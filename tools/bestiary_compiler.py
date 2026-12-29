@@ -37,10 +37,26 @@ Manifest keys:
     [map names of the world]}. Up to 65534.
   - ext: connector blocks (tools/connectors.py: the bestiary's own, the "bestiary" attach point, and each area's,
     "area"); load() takes them off.
-  - functions: named results the engine computes, each of a function kind. The only kind is "habitat" (at most one):
-    for every entry, the areas where its species appears in the world's encounter tables, each with the methods it
-    appears by there (bits of the world's encounter_methods) and the conditions every one of its appearances there
-    requires (bits of the world's encounter_conditions; 0 when any appearance needs none); then the overrides.
+  - functions: named results the engine computes, each of a function kind (at most one of each kind):
+      habitat     for every entry, the areas where its species appears in the world's encounter tables, each with
+                  the methods it appears by there (bits of the world's encounter_methods) and the conditions every
+                  one of its appearances there requires (bits of the world's encounter_conditions; 0 when any
+                  appearance needs none); then the overrides. D-51: optional "tiers", spawn-rarity tiers from the
+                  most common to the rarest, each {"name", "min": the least share of a table, "20%", "1/5", 0.2 or
+                  0}, mins falling: each method of a record gets the first tier whose min the species' share reaches
+                  (a share below every min: the last tier). The share is its weight over the table's
+                  (table_shares(): its best over the condition sets the table's entries require; modifiers left
+                  out), the best of the area's tables (maps and slots) of that method. An added area's record has no
+                  tier.
+      reveal      D-51: which parameters and functions (the subjects) an entry shows: "rules", each {"params":
+                  [names of parameters or functions], "when": "seen" | "caught" | {"param": a save number
+                  parameter, "at_least": N} or a list of them (all must hold)}. A subject is shown when one rule
+                  naming it holds; one no rule names is always shown. "seen" holds for a caught entry too. It
+                  takes no per-entry value.
+      held_items  for every entry, the unowned held items of its species (the battle manifest's species
+                  `unowned_items`, tools/battlec/unowned_items.py): each item with its share of the battle's draw (the
+                  structure's unowned_item_roll out_of); an entry without a species, or whose species lists none, has
+                  none. Its values take no override.
   - values: {entry key: {parameter name: value, function name: override}}; a parameter an entry leaves out takes
     its default (number 0 or its min, the first choice, no flags, empty text or list, no species or area). A habitat
     override is {"add": [areas], "remove": [areas], "hidden": true | false}: added areas (methods and conditions 0)
@@ -50,19 +66,23 @@ Manifest keys:
 A map of the world with encounter tables that is in no area is reported (a warning, the build goes on); a species
 of the tables that no entry has is left out.
 
-Outputs: OUT.cpp defines capsule::bestiary::data(); --ids writes bestiary_ids.h (namespace bestiary_ids:
+Outputs: OUT.cpp defines capsule::bestiary::data() (and, with a held_items function,
+capsule::bestiary::held_items_data()); --ids writes bestiary_ids.h (namespace bestiary_ids:
 BESTIARY_PARAM_<NAME>, BESTIARY_CHOICE_<PARAM>_<NAME>, BESTIARY_FLAG_<PARAM>_<NAME> (bit index), BESTIARY_DEX_<NAME>,
-BESTIARY_AREA_<NAME>, BESTIARY_ENTRY_<KEY> and their NUM_ counts); --usage writes a usage record (bestiary.feature:
+BESTIARY_AREA_<NAME>, BESTIARY_ENTRY_<KEY>, D-51 BESTIARY_FUNCTION_<NAME> (0x80 + its index: the reveal's subject id
+of a function), BESTIARY_TIER_<HABITAT>_<NAME> and their NUM_ counts); --usage writes a usage record (bestiary.feature:
 the counts; bestiary.bytes: rom, ram and save bytes). The summary line names the ROM, RAM and save bytes.
 
 Editors call load() (the checked manifest), compile_bestiary() (everything, with the derived habitat per entry before
-and after its override) and save_section_bytes() (the save section's size, tools/save_layout.py).
+and after its override, and the held items per entry), describe_held() and save_section_bytes() (the save section's
+size, tools/save_layout.py).
 """
 from __future__ import annotations
 
 import json
 import sys
 from collections.abc import Mapping, Sequence
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -83,7 +103,37 @@ STORAGES = ("rom", "save")
 ## The kinds a save parameter may have (a value of up to 4 bytes).
 SAVE_KINDS = ("number", "choice", "flags", "species", "area")
 ## The function kinds the engine provides.
-FUNCTION_KINDS = ("habitat",)
+FUNCTION_KINDS = ("habitat", "reveal", "held_items")
+## The habitat function's kind.
+HABITAT_KIND = "habitat"
+## D-51: the reveal function's kind (which parameters an entry shows, by its dex state and save counters).
+REVEAL_KIND = "reveal"
+## The function kind listing an entry's unowned held items (its records come from the battle manifest).
+HELD_ITEMS_KIND = "held_items"
+## D-51: most spawn-rarity tiers of a habitat function (8-bit tier indices; kNoTier stays free).
+MAX_TIERS = 32
+## D-51: a habitat record's method without a tier (capsule::bestiary::kNoTier: an added area, or no tiers).
+NO_TIER = 0xFF
+## D-51: most tier values in all (16-bit offsets per entry).
+MAX_TIER_VALUES = 0xFFFF
+## D-51: the reveal conditions' words, in capsule::bestiary::RevealWhen order (the last is a save counter's
+## {"param", "at_least"}).
+REVEAL_WHENS = ("seen", "caught", "at_least")
+## D-51: a function's id in the reveal's subject space (bestiary_ids.h BESTIARY_FUNCTION_<NAME>): this plus its
+## index, above every parameter id (capsule::bestiary::kFunctionSubject).
+FUNCTION_SUBJECT = 0x80
+## D-51: most reveal rule records (one per subject a rule names) and conditions in all (16-bit offsets).
+MAX_REVEAL_RECORDS = 0xFFFF
+## D-51: most conditions of one rule (an 8-bit count).
+MAX_REVEAL_CONDITIONS = 255
+## Bytes of one capsule::bestiary::HeldItem (item, share).
+HELD_ITEM_BYTES = 4
+## Bytes of capsule::bestiary::HeldItems.
+HELD_ITEMS_STRUCT_BYTES = 12
+## A percentage's denominator (describe_held()).
+PERCENT = 100
+## Decimal steps a percentage is shown with before it is shown as a fraction (two decimals).
+DECIMAL_STEPS = 100
 ## The dex word for every entry in order.
 ALL_ENTRIES = "all"
 ## The default dex's name (a manifest without "dexes").
@@ -157,10 +207,21 @@ PARAM_STRUCT_BYTES = 32
 DEX_STRUCT_BYTES = 12
 ## Bytes of one capsule::bestiary::Record.
 RECORD_BYTES = 8
-## Bytes of capsule::bestiary::Data and capsule::bestiary::Habitat together.
-DATA_STRUCT_BYTES = 56
+## Bytes of capsule::bestiary::Data and capsule::bestiary::Habitat together (D-51: with their tiers and reveal
+## pointers).
+DATA_STRUCT_BYTES = 64
+## D-51: bytes of capsule::bestiary::Tiers.
+TIERS_STRUCT_BYTES = 12
+## D-51: bytes of capsule::bestiary::Reveal.
+REVEAL_STRUCT_BYTES = 12
+## D-51: bytes of one capsule::bestiary::RevealRule.
+REVEAL_RULE_BYTES = 4
+## D-51: bytes of one capsule::bestiary::RevealTest.
+REVEAL_TEST_BYTES = 8
 ## Values per line in the emitted byte arrays.
 BYTES_PER_LINE = 16
+## D-51: in habitat_from_tables()'s found records [methods, conditions, shares], the best shares by method.
+FOUND_SHARES = 2
 ## Exit status: done.
 EXIT_OK = 0
 ## Exit status: the manifest is not valid.
@@ -186,6 +247,12 @@ KEYS = {
    "dex": {"name", "entries"},
    "area": {"name", "maps"},
    "function": {"name", "kind"},
+   "held_items": {"name", "kind"},
+   "habitat": {"name", "kind", "tiers"},
+   "tier": {"name", "min"},
+   "reveal": {"name", "kind", "rules"},
+   "reveal_rule": {"params", "when"},
+   "at_least": {"param", "at_least"},
    "override": {"add", "remove", "hidden"},
    "number": {"name", "kind", "storage", "default", "bits", "min", "max"},
    "text": {"name", "kind", "storage", "default", "max"},
@@ -375,10 +442,10 @@ def compile_dexes(raw: Json, entries: Sequence[Mapping[str, Any]], where: str) -
 
 
 def compile_functions(raw: Json, where: str) -> list[dict[str, Any]]:
-   """!The functions.
+   """!The functions (their outline; a reveal function's rules are resolved by compile_reveal()).
    @param raw    the "functions" value, or None
    @param where  the file's name
-   @return [{"name", "kind"}]
+   @return [{"name", "kind"}, with a habitat's "tiers" (compile_tiers()) and a reveal's raw "rules"]
    """
    raw = [] if raw is None else raw
    if not isinstance(raw, list):
@@ -386,15 +453,167 @@ def compile_functions(raw: Json, where: str) -> list[dict[str, Any]]:
    out, names = [], set()
    for i, f in enumerate(raw):
       w = f"{where}: functions[{i}]"
-      check_keys(f, "function", w)
+      if not isinstance(f, dict):
+         raise ManifestError(f"{w}: expected an object")
       n = name_of(f, "name", w, names)
       kind = f.get("kind")
       if kind not in FUNCTION_KINDS:
          raise ManifestError(f"{w} ({n}): kind must be one of {', '.join(FUNCTION_KINDS)}")
+      check_keys(f, kind if kind in KEYS else "function", w)   # each kind's own keys
       if any(o["kind"] == kind for o in out):
          raise ManifestError(f"{w} ({n}): a bestiary has at most one {kind} function")
-      out.append({"name": n, "kind": kind})
+      fn: dict[str, Any] = {"name": n, "kind": kind}
+      if kind == HABITAT_KIND:   # D-51: its spawn-rarity tiers (none: no tiers)
+         fn["tiers"] = compile_tiers(f.get("tiers"), f"{w} ({n}) tiers")
+      if kind == REVEAL_KIND:    # D-51: resolved once the parameters are known
+         fn["rules"] = f.get("rules")
+      out.append(fn)
    return out
+
+
+def compile_tiers(raw: Json, where: str) -> list[dict[str, Any]]:
+   """!D-51: a habitat function's spawn-rarity tiers, most common first.
+   @param raw    the "tiers" value, or None
+   @param where  location
+   @return [{"name", "min": Fraction (the least share of a table the tier needs), "text": the manifest's min}]
+   """
+   if raw is None:
+      return []
+   if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_TIERS:
+      raise ManifestError(f"{where}: lists 1 to {MAX_TIERS} tiers, most common first")
+   out: list[dict[str, Any]] = []
+   names: set[str] = set()
+   for i, t in enumerate(raw):
+      w = f"{where}[{i}]"
+      check_keys(t, "tier", w)
+      n = name_of(t, "name", w, names)
+      if "min" not in t:
+         raise ManifestError(f"{w} ({n}): needs a min (the least share of a table, e.g. \"20%\", \"1/5\", 0.2 or 0)")
+      try:
+         least = ec.fraction(t["min"], f"{w} ({n}) min")
+      except ec.ManifestError as e:
+         raise ManifestError(str(e)) from None
+      if least > 1:
+         raise ManifestError(f"{w} ({n}): min {t['min']!r} is above the whole table (1, \"100%\")")
+      if out and least >= out[-1]["min"]:
+         raise ManifestError(f"{w} ({n}): min must be below the tier before's ({out[-1]['name']}); tiers go from "
+                             "the most common to the rarest")
+      out.append({"name": n, "min": least, "text": t["min"]})
+   return out
+
+
+def tier_of(share: Fraction, tiers: Sequence[Mapping[str, Any]]) -> int:
+   """!D-51: the tier a share of a table falls in: the first (most common) whose min it reaches; a share below every
+   min takes the last (rarest) tier.
+   @param share  the species' share of a table
+   @param tiers  compile_tiers() result (not empty)
+   @return the tier's index
+   """
+   for k, t in enumerate(tiers):
+      if share >= t["min"]:
+         return k
+   return len(tiers) - 1
+
+
+def compile_reveal(fn: Mapping[str, Any], functions: Sequence[Mapping[str, Any]],
+                   params: Sequence[Mapping[str, Any]], where: str) -> list[dict[str, Any]]:
+   """!D-51: a reveal function's rules: which parameters and functions (the subjects) an entry shows, and when.
+   @param fn         compile_functions() entry of the reveal function
+   @param functions  compile_functions() result
+   @param params     compile_parameters() result
+   @param where      the file's name
+   @return [{"params": subject names, "subjects": their ids (a parameter's index, or FUNCTION_SUBJECT + a function's
+           index), "when": [(REVEAL_WHENS index, save parameter index or 0, least value or 0)] (all must hold)}]
+   """
+   w0 = f"{where}: function {fn['name']!r} rules"
+   raw = fn["rules"]
+   if not isinstance(raw, list):
+      raise ManifestError(f"{w0}: a list of {{\"params\": [names], \"when\": ...}}")
+   by_param = {p["name"]: k for k, p in enumerate(params)}
+   by_fn = {f["name"]: k for k, f in enumerate(functions) if f["kind"] != REVEAL_KIND}
+   out: list[dict[str, Any]] = []
+   for i, r in enumerate(raw):
+      w = f"{w0}[{i}]"
+      check_keys(r, "reveal_rule", w)
+      names = r.get("params")
+      if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names) or \
+            len(set(names)) != len(names):
+         raise ManifestError(f"{w}: params lists the parameters and functions it shows, each once")
+      subjects = []
+      for n in names:
+         if n in by_param:
+            subjects.append(by_param[n])
+         elif n in by_fn:
+            subjects.append(FUNCTION_SUBJECT + by_fn[n])
+         else:
+            known = ", ".join(list(by_param) + list(by_fn)) or "the manifest declares none"
+            raise ManifestError(f"{w}: unknown parameter or function {n!r} ({known})")
+      when = r.get("when")
+      if when is None:
+         raise ManifestError(f"{w}: needs a when: \"seen\", \"caught\", {{\"param\": counter, \"at_least\": N}} "
+                             "or a list of them (all must hold)")
+      conds = when if isinstance(when, list) else [when]
+      if not 1 <= len(conds) <= MAX_REVEAL_CONDITIONS:
+         raise ManifestError(f"{w}: when lists 1 to {MAX_REVEAL_CONDITIONS} conditions")
+      tests = []
+      for j, c in enumerate(conds):
+         cw = f"{w} when[{j}]"
+         if c in REVEAL_WHENS[:-1]:
+            tests.append((REVEAL_WHENS.index(c), 0, 0))
+            continue
+         if not isinstance(c, dict):
+            raise ManifestError(f"{cw}: \"seen\", \"caught\" or {{\"param\": counter, \"at_least\": N}}, got {c!r}")
+         check_keys(c, "at_least", cw)
+         pn = c.get("param")
+         if pn not in by_param or params[by_param[pn]]["storage"] != "save" or \
+               params[by_param[pn]]["kind"] != "number":
+            counters = ", ".join(p["name"] for p in params if p["storage"] == "save" and p["kind"] == "number")
+            raise ManifestError(f"{cw}: param names a save number parameter (a counter: "
+                                f"{counters or 'the manifest declares none'}), got {pn!r}")
+         least = integer(c.get("at_least"), INT32_MIN, INT32_MAX, f"{cw} at_least")
+         tests.append((len(REVEAL_WHENS) - 1, by_param[pn], least))
+      out.append({"params": list(names), "subjects": subjects, "when": tests})
+   if sum(len(r["subjects"]) for r in out) > MAX_REVEAL_RECORDS or \
+         sum(len(r["subjects"]) * len(r["when"]) for r in out) > MAX_REVEAL_RECORDS:
+      raise ManifestError(f"{w0}: too many rules (at most {MAX_REVEAL_RECORDS} rule records and conditions)")
+   return out
+
+
+def reveal_shown(rules: Sequence[Mapping[str, Any]], subject: int, seen: bool, caught: bool,
+                 counters: Mapping[int, int] | None = None) -> bool:
+   """!D-51: whether an entry shows a subject (capsule::bestiary::shown(), for editors' previews): a subject no rule
+   names is always shown; else shown when every condition of one of the rules naming it holds.
+   @param rules     compile_reveal() result
+   @param subject   a parameter's index, or FUNCTION_SUBJECT + a function's index
+   @param seen      the entry was seen (or caught)
+   @param caught    the entry was caught
+   @param counters  the entry's save parameter values by parameter index (absent: 0)
+   @return True when it is shown
+   """
+   named = False
+   for r in rules:
+      if subject not in r["subjects"]:
+         continue
+      named = True
+      if all(reveal_holds(t, seen, caught, counters or {}) for t in r["when"]):
+         return True
+   return not named
+
+
+def reveal_holds(test: tuple[int, int, int], seen: bool, caught: bool, counters: Mapping[int, int]) -> bool:
+   """!D-51: whether one reveal condition holds.
+   @param test      (REVEAL_WHENS index, save parameter, least value)
+   @param seen      the entry was seen (or caught)
+   @param caught    the entry was caught
+   @param counters  the entry's save parameter values by parameter index
+   @return True when it does
+   """
+   kind, param, least = test
+   if REVEAL_WHENS[kind] == "seen":
+      return seen or caught
+   if REVEAL_WHENS[kind] == "caught":
+      return caught
+   return counters.get(param, 0) >= least
 
 
 # -- parameters ---------------------------------------------------------------------------------------------------
@@ -655,8 +874,8 @@ def habitat_from_tables(world_path: Path, areas: Sequence[Mapping[str, Any]], de
    @param areas       compile_areas() result
    @param deps        read files list, or None
    @param sources     in-memory manifests, or None
-   @return {"by_species": {species key: {area index: [methods, conditions]}}, "methods": names,
-           "conditions": names, "unplaced": map names with tables in no area}
+   @return {"by_species": {species key: {area index: [methods, conditions, {method: best share}]}}, "methods":
+           names, "conditions": names, "unplaced": map names with tables in no area}
    """
    import map_compiler as mc
    try:
@@ -670,8 +889,9 @@ def habitat_from_tables(world_path: Path, areas: Sequence[Mapping[str, Any]], de
    for k, a in enumerate(areas):
       for m in a["maps"]:
          in_areas.setdefault(m, []).append(k)
-   found: dict[int, dict[int, list[int]]] = {}
+   found: dict[int, dict[int, list[Any]]] = {}
    unplaced = []
+   shares_of: dict[int, dict[int, Fraction]] = {}   # table index -> species index -> its best share (D-51)
    for map_name, refs in enc["refs"].items():
       if not refs:
          continue
@@ -681,17 +901,45 @@ def habitat_from_tables(world_path: Path, areas: Sequence[Mapping[str, Any]], de
          continue
       for _slot, method, table in refs:
          _rate_n, _rate_m, table_entries = enc["tables"][table]
+         if table not in shares_of:
+            shares_of[table] = table_shares(table_entries)
          for sp, _lo, _hi, _w, required, _excluded, _mods in table_entries:
             key = ec.key_of("species", enc["species"][sp], "encounter species")
+            share = shares_of[table][sp]
             for area in where:
                rec = found.setdefault(key, {}).get(area)
                if rec is None:
-                  found[key][area] = [1 << method, required]
+                  found[key][area] = [1 << method, required, {method: share}]
                else:
                   rec[0] |= 1 << method
                   rec[1] &= required   # every appearance there requires these
+                  best = rec[FOUND_SHARES]
+                  best[method] = max(best.get(method, share), share)   # the best of the area's tables
    return {"by_species": found, "methods": [m["name"] for m in enc["methods"]], "conditions": enc["conditions"],
            "unplaced": sorted(unplaced)}
+
+
+def table_shares(table_entries: Sequence[tuple[Any, ...]]) -> dict[int, Fraction]:
+   """!D-51: each species' share of one encounter table (its spawn rarity there), from the base weights. A table's
+   entries may need conditions, so a species' share is its best one over the condition sets the table's entries
+   require, each taken as the only conditions active: its weight among the entries that can then appear (those whose
+   requires are within the set and whose excludes are not) over their total. Modifiers are left out.
+   @param table_entries  the table's compiled entries (species, lo, hi, weight, required, excluded, modifiers)
+   @return species index -> share (0 to 1)
+   """
+   out: dict[int, Fraction] = {}
+   for _sp, _lo, _hi, _w, active, _exc, _mods in table_entries:
+      total, mine = 0, {}
+      for sp, _l, _h, weight, required, excluded, _m in table_entries:
+         if required & ~active or excluded & active:
+            continue   # cannot appear when only `active` holds
+         total += weight
+         mine[sp] = mine.get(sp, 0) + weight
+      for sp, weight in mine.items():
+         share = Fraction(weight, total)
+         if sp not in out or share > out[sp]:
+            out[sp] = share
+   return out
 
 
 def world_map_names(world_path: Path, sources: Sources | None) -> list[str]:
@@ -722,6 +970,51 @@ def world_battle(world_path: Path, sources: Sources | None) -> Path | None:
    return (world_path.parent / rel).resolve() if isinstance(rel, str) else None
 
 
+def method_bits(methods: int) -> list[int]:
+   """!D-51: the methods of a record's method mask, in bit order.
+   @param methods  the mask
+   @return the set bits' indices
+   """
+   return [b for b in range(methods.bit_length()) if methods >> b & 1]
+# -- held items ---------------------------------------------------------------------------------------------------
+
+def held_items_of(battle_path: Path | None, entries: Sequence[Mapping[str, Any]], fn_name: str, where: str,
+                  deps: list[Path] | None, sources: Sources | None) -> dict[str, Any]:
+   """!The held_items function's result: each entry's unowned held items, from its species' `unowned_items`.
+   @param battle_path  the battle manifest (resolved), or None
+   @param entries      compile_entries() result
+   @param fn_name      the function's name (messages)
+   @param where        the file's name
+   @param deps         read files list, or None
+   @param sources      in-memory manifests, or None
+   @return {"out_of": the draw's outcomes (1 when no species lists items), "items": the battle's item names (id k at
+           [k - 1]), "records": per entry [(item id, share of out_of)], "chances": per entry [Fraction]}
+   """
+   if battle_path is None:
+      raise ManifestError(f"{where}: the {fn_name!r} function reads the battle manifest's species, but the project "
+                          "names no battle manifest (\"battle\")")
+   from battlec.common import ManifestError as BattleManifestError
+   from battlec.manifest import read_battle
+   from battlec.unowned_items import unowned_item_table
+   try:
+      merged, _structure = read_battle(battle_path, sources, deps)
+      table = unowned_item_table(merged, battle_path.name, "structure")
+   except BattleManifestError as e:
+      raise ManifestError(f"{where}: {fn_name!r}: {e}") from None
+   if table is None:
+      items = [e.get("name") for e in merged.get("items", []) if isinstance(e, dict)]
+      return {"out_of": 1, "items": items, "records": [[] for _e in entries], "chances": [[] for _e in entries]}
+   by_key = {ec.key_of("species", name, "species"): rows for name, rows in table["by_species"].items()}
+   records, chances = [], []
+   for e in entries:
+      rows = by_key.get(ec.key_of("species", e["species"], "entry species"), []) if e["species"] is not None else []
+      records.append([(ident, share) for ident, share, _c in rows])
+      chances.append([c for _i, _s, c in rows])
+   if sum(len(r) for r in records) > MAX_RECORDS:
+      raise ManifestError(f"{where}: {sum(len(r) for r in records)} held item records; at most {MAX_RECORDS}")
+   return {"out_of": table["out_of"], "items": table["items"], "records": records, "chances": chances}
+
+
 # -- compiling ----------------------------------------------------------------------------------------------------
 
 def compile_bestiary(path: str | Path, world: str | Path | None = None, battle: str | Path | None = None,
@@ -738,7 +1031,12 @@ def compile_bestiary(path: str | Path, world: str | Path | None = None, battle: 
    @return {"file", "entries", "dexes", "params", "areas", "functions", "species" (index per entry or NO_VALUE),
            "values" (per parameter, per entry), "habitat" (None, or {"computed": per entry [(area, methods,
            conditions)] from the tables, "records": per entry after its override, "hidden": per entry,
-           "overrides": per entry or None, "methods", "conditions"}), "warnings", "save_bytes"}
+           "overrides": per entry or None, "methods", "conditions", D-51: "shares": per entry, per record, the best
+           share (Fraction) of each of its methods in bit order (an added area: ()), "tiers": likewise their tier
+           indices (() without tiers), "tier_names", "computed_shares" and "computed_tiers" (the same for the
+           computed records)}), "reveal" (None, or {"name", "rules": compile_reveal()}), "held_items" (None, or
+           held_items_of()),
+           "warnings", "save_bytes"}
    @throws ManifestError naming the file and the entry, parameter or area
    """
    path = Path(path).resolve()
@@ -789,6 +1087,7 @@ def compile_bestiary(path: str | Path, world: str | Path | None = None, battle: 
    values = [[d] * len(entries) for d in defaults]
    overrides: list[dict[str, Any] | None] = [None] * len(entries)
    habitat_fn = next((f for f in functions if f["kind"] == "habitat"), None)
+   held_fn = next((f for f in functions if f["kind"] == HELD_ITEMS_KIND), None)
    for key, given in raw_values.items():
       ew = f"{where}: entry {key!r}"
       if not isinstance(given, dict):
@@ -798,6 +1097,11 @@ def compile_bestiary(path: str | Path, world: str | Path | None = None, battle: 
          if habitat_fn is not None and name == habitat_fn["name"]:
             overrides[e] = compile_override(v, res, f"{ew} {name}")
             continue
+         if held_fn is not None and name == held_fn["name"]:
+            raise ManifestError(f"{ew}: {name!r} is the held_items function: its items come from the battle "
+                                "manifest's species (unowned_items), an entry gives no value for it")
+         if name in fn_names and name not in by_param:
+            raise ManifestError(f"{ew}: {name!r} is a function that takes no per-entry value")
          if name not in by_param:
             known = ", ".join(list(by_param) + sorted(fn_names)) or "the manifest declares none"
             raise ManifestError(f"{ew}: unknown parameter {name!r} ({known})")
@@ -817,12 +1121,13 @@ def compile_bestiary(path: str | Path, world: str | Path | None = None, battle: 
       for m in tables["unplaced"]:
          warnings.append(f"{where}: warning: map {m!r} has encounter tables but is in no area (its species are left "
                          "out of the habitat)")
-      computed, records, hidden = [], [], []
+      tiers = habitat_fn["tiers"]
+      computed, records, hidden, shares, rec_tiers, computed_shares, computed_tiers = [], [], [], [], [], [], []
       for k, e in enumerate(entries):
-         found: dict[int, list[int]] = {}
+         found: dict[int, list[Any]] = {}
          if e["species"] is not None:
             found = tables["by_species"].get(ec.key_of("species", e["species"], "entry species"), {})
-         base = sorted((a, m, c) for a, (m, c) in found.items())
+         base = sorted((a, m, c) for a, (m, c, _s) in found.items())
          computed.append(base)
          o = overrides[k]
          rec = dict((a, (m, c)) for a, m, c in base)
@@ -835,16 +1140,38 @@ def compile_bestiary(path: str | Path, world: str | Path | None = None, battle: 
                rec = {}
          records.append(sorted((a, m, c) for a, (m, c) in rec.items()))
          hidden.append(o is not None and o["hidden"])
+         # D-51: per record, the best share and the tier of each of its methods (in bit order; an added area none)
+         shares.append([tuple(found[a][FOUND_SHARES][b] for b in method_bits(m)) if m else ()
+                        for a, m, _c in records[-1]])
+         rec_tiers.append([tuple(tier_of(x, tiers) for x in xs) if tiers else () for xs in shares[-1]])
+         # the same for the computed records (editors show the tiers of an area the override takes out too)
+         computed_shares.append([tuple(found[a][FOUND_SHARES][b] for b in method_bits(m)) for a, m, _c in base])
+         computed_tiers.append([tuple(tier_of(x, tiers) for x in xs) if tiers else () for xs in computed_shares[-1]])
       if sum(len(r) for r in records) > MAX_RECORDS:
          raise ManifestError(f"{where}: {sum(len(r) for r in records)} habitat records; at most {MAX_RECORDS}")
+      if sum(len(t) for ts in rec_tiers for t in ts) > MAX_TIER_VALUES:
+         raise ManifestError(f"{where}: {sum(len(t) for ts in rec_tiers for t in ts)} habitat tier values; at most "
+                             f"{MAX_TIER_VALUES}")
       habitat = {"computed": computed, "records": records, "hidden": hidden, "overrides": overrides,
-                 "methods": tables["methods"], "conditions": tables["conditions"]}
+                 "methods": tables["methods"], "conditions": tables["conditions"], "shares": shares,
+                 "tiers": rec_tiers, "tier_names": [t["name"] for t in tiers], "computed_shares": computed_shares,
+                 "computed_tiers": computed_tiers}
    elif any(o is not None for o in overrides):
       raise ManifestError(f"{where}: values give a habitat override, but the manifest declares no habitat function")
 
+   # D-51: the reveal rules (which parameters and functions an entry shows, by its dex state and counters)
+   reveal_fn = next((f for f in functions if f["kind"] == REVEAL_KIND), None)
+   reveal = None
+   if reveal_fn is not None:
+      reveal = {"name": reveal_fn["name"], "rules": compile_reveal(reveal_fn, functions, params, where)}
+
+   held = None
+   if held_fn is not None:
+      held = held_items_of(battle_path, entries, held_fn["name"], where, deps, sources)
+
    result = {"file": where, "entries": entries, "dexes": dexes, "params": params, "areas": areas,
              "functions": functions, "species": entry_species, "values": values, "habitat": habitat,
-             "warnings": warnings,
+             "reveal": reveal, "held_items": held, "warnings": warnings,
              "species_names": species.names if species is not None else []}
    result["save_bytes"] = save_bytes(result)
    return result
@@ -995,6 +1322,15 @@ def sizes(b: Mapping[str, Any], lay: Mapping[str, Any]) -> dict[str, int]:
    h = b["habitat"]
    if h is not None:
       rom += sum(len(r) for r in h["records"]) * RECORD_BYTES + (n + 1) * U16_BYTES + (n + BYTE_BITS - 1) // BYTE_BITS
+      if h["tier_names"]:   # D-51: the tiers, one byte per record method, and each entry's first
+         rom += TIERS_STRUCT_BYTES + sum(len(t) for ts in h["tiers"] for t in ts) + (n + 1) * U16_BYTES
+   r = b.get("reveal")
+   if r is not None:   # D-51: one rule record per subject, its conditions each
+      rom += REVEAL_STRUCT_BYTES + sum(len(x["subjects"]) * (REVEAL_RULE_BYTES + len(x["when"]) * REVEAL_TEST_BYTES)
+                                       for x in r["rules"])
+   held = b.get("held_items")
+   if held is not None:
+      rom += HELD_ITEMS_STRUCT_BYTES + sum(len(r) for r in held["records"]) * HELD_ITEM_BYTES + (n + 1) * U16_BYTES
    return {"rom": rom, "ram": lay["save_bytes"], "save": save_section_bytes(b)}
 
 
@@ -1098,9 +1434,47 @@ def emit_cpp(b: Mapping[str, Any], debug_names: bool = False) -> str:
       L.append("constexpr uint8_t kHidden[] = {")
       L += byte_lines(hidden)
       L.append("};")
+      tiers = "nullptr"
+      if h["tier_names"]:   # D-51: each record method's tier, record by record, and each entry's first
+         values, starts = [], []
+         for ts in h["tiers"]:
+            starts.append(len(values))
+            values += [x for t in ts for x in t]
+         starts.append(len(values))
+         L.append("/// The habitat's spawn-rarity tiers: one per method of each record, record by record.")
+         L.append("constexpr uint8_t kTierValues[] = {")
+         L += byte_lines(values or [NO_TIER])
+         L.append("};")
+         L.append("/// Each entry's first tier value (and the end).")
+         L.append("constexpr uint16_t kTierFirst[] = {")
+         L += byte_lines(starts, "{}")
+         L.append("};")
+         L.append("/// The tiers (" + ", ".join(h["tier_names"]) + ").")
+         L.append(f"constexpr Tiers kTiers = {{kTierValues, kTierFirst, {len(h['tier_names'])}, {{0, 0, 0}}}};")
+         tiers = "&kTiers"
       L.append("/// The habitat function's result.")
-      L.append("constexpr Habitat kHabitat = {kRecords, kFirst, kHidden};")
+      L.append(f"constexpr Habitat kHabitat = {{kRecords, kFirst, kHidden, {tiers}}};")
       habitat = "&kHabitat"
+   reveal = "nullptr"
+   if b.get("reveal") is not None:   # D-51: a rule record per subject a rule names, then the rules' conditions
+      rule_lines, test_lines = [], []
+      for x in b["reveal"]["rules"]:
+         for subject in x["subjects"]:
+            rule_lines.append(f"    {{{subject}, {len(x['when'])}, {len(test_lines)}}},")
+            for kind, param, least in x["when"]:
+               test_lines.append(f"    {{{cint(least)}, RevealWhen::{REVEAL_WHENS[kind].title().replace('_', '')}, "
+                                 f"{param}, {{0, 0}}}},")
+      L.append("/// The reveal's rules: per subject, its conditions (all must hold).")
+      L.append("constexpr RevealRule kRevealRules[] = {")
+      L += rule_lines or ["    {0, 0, 0},"]
+      L.append("};")
+      L.append("/// The rules' conditions.")
+      L.append("constexpr RevealTest kRevealTests[] = {")
+      L += test_lines or ["    {0, RevealWhen::Seen, 0, {0, 0}},"]
+      L.append("};")
+      L.append(f"/// The reveal function {b['reveal']['name']!r}.")
+      L.append(f"constexpr Reveal kReveal = {{kRevealRules, kRevealTests, {len(rule_lines)}, 0}};")
+      reveal = "&kReveal"
    save = "nullptr"
    if lay["save_bytes"]:
       L.append("/// The save parameters' columns (sized by the build).")
@@ -1121,12 +1495,42 @@ def emit_cpp(b: Mapping[str, Any], debug_names: bool = False) -> str:
       L.append("constexpr Names kNames = {kEntryNames, kParamNames, kDexNames, kAreaNames};")
       names = "&kNames"
    params = "kParams" if b["params"] else "nullptr"
+   held = b.get("held_items")
+   if held is not None:
+      L += emit_held_items(held)
    L.append("/// The build's bestiary.")
    L.append(f"const Data kBestiary = {{{n}, {len(b['areas'])}, {len(b['params'])}, {len(b['dexes'])}, 0, {params}, "
-            f"kDexes, kSpecies, kRom, kTexts, {save}, {lay['save_bytes']}u, {habitat}, {names}}};")
+            f"kDexes, kSpecies, kRom, kTexts, {save}, {lay['save_bytes']}u, {habitat}, {reveal}, {names}}};")
    L += ["", "} // namespace", "", "const capsule::bestiary::Data* capsule::bestiary::data()", "{",
          "   return &kBestiary;", "}", ""]
+   if held is not None:
+      L += ["const capsule::bestiary::HeldItems* capsule::bestiary::held_items_data()", "{",
+            "   return &kHeldItems;", "}", ""]
    return "\n".join(L)
+
+
+def emit_held_items(held: Mapping[str, Any]) -> list[str]:
+   """!The held_items function's tables (capsule::bestiary::held_items_data(), defined after data()).
+   @param held  compile_bestiary()'s "held_items"
+   @return lines (in the anonymous namespace)
+   """
+   first, total = [], 0
+   for rows in held["records"]:
+      first.append(total)
+      total += len(rows)
+   first.append(total)
+   rows = [r for rs in held["records"] for r in rs]
+   L = ["/// The held items' records, entry by entry: {item, share of out_of}."]
+   L.append("constexpr HeldItem kHeldList[] = {")
+   L += [f"    {{{i}, {s}}},   // {held['items'][i - 1]}" for i, s in rows] or ["    {0, 0},"]
+   L.append("};")
+   L.append("/// Each entry's first held item (and the end).")
+   L.append("constexpr uint16_t kHeldFirst[] = {")
+   L += byte_lines(first, "{}")
+   L.append("};")
+   L.append("/// The held_items function's result.")
+   L.append(f"constexpr HeldItems kHeldItems = {{kHeldList, kHeldFirst, {held['out_of']}, 0}};")
+   return L
 
 
 def emit_ids(b: Mapping[str, Any]) -> str:
@@ -1166,6 +1570,15 @@ def emit_ids(b: Mapping[str, Any]) -> str:
    for k, e in enumerate(b["entries"]):
       put(f"BESTIARY_ENTRY_{ec.ident(e['key'])}", "uint16_t", k + 1, f"entry {e['key']!r}")
    L.append(f"inline constexpr int NUM_BESTIARY_ENTRIES = {len(b['entries'])};")
+   L.append("")
+   # D-51: the functions' ids in the reveal's subject space, and the habitat's tiers
+   for k, f in enumerate(b["functions"]):
+      put(f"BESTIARY_FUNCTION_{ec.ident(f['name'])}", "uint8_t", FUNCTION_SUBJECT + k, f"function {f['name']!r}")
+   h = b["habitat"]
+   fn = next((f["name"] for f in b["functions"] if f["kind"] == HABITAT_KIND), None)
+   for k, t in enumerate(h["tier_names"] if h is not None else []):
+      put(f"BESTIARY_TIER_{ec.ident(fn)}_{ec.ident(t)}", "uint8_t", k, f"tier {fn}.{t}")
+   L.append(f"inline constexpr int NUM_BESTIARY_TIERS = {len(h['tier_names']) if h is not None else 0};")
    L += ["", "} // namespace bestiary_ids", ""]
    return "\n".join(L)
 
@@ -1184,24 +1597,55 @@ def bestiary_usage(b: Mapping[str, Any], size: Mapping[str, int]) -> dict[str, d
       usage.count(used, "bestiary.feature", f"{p['storage']}_{LIST_KIND if p['list'] else p['kind']}")
    for f in b["functions"]:
       usage.count(used, "bestiary.feature", f["kind"])
+   if b["habitat"] is not None and b["habitat"]["tier_names"]:   # D-51
+      usage.count(used, "bestiary.feature", "tiers", len(b["habitat"]["tier_names"]))
+   if b.get("reveal") is not None:
+      usage.count(used, "bestiary.feature", "reveal_rules", len(b["reveal"]["rules"]))
    for k, v in size.items():
       if v:
          usage.count(used, "bestiary.bytes", k, v)
    return used
 
 
-def describe_record(b: Mapping[str, Any], rec: tuple[int, int, int]) -> str:
+def describe_record(b: Mapping[str, Any], rec: tuple[int, int, int], tiers: Sequence[int] = ()) -> str:
    """!One habitat record as text.
-   @param b    compile_bestiary() result
-   @param rec  (area, methods, conditions)
-   @return "area (methods; requires conditions)"
+   @param b      compile_bestiary() result
+   @param rec    (area, methods, conditions)
+   @param tiers  D-51: the record's tier per method in bit order (the habitat's "tiers"), or () for none
+   @return "area (methods; requires conditions)", each method with its tier ("walk: common")
    """
    area, methods, conds = rec
    h = b["habitat"]
    ms = [m for k, m in enumerate(h["methods"]) if methods >> k & 1]
+   if tiers:
+      ms = [f"{m}: {h['tier_names'][t]}" for m, t in zip(ms, tiers)]
    cs = [c for k, c in enumerate(h["conditions"]) if conds >> k & 1]
    text = b["areas"][area]["name"] + (f" ({', '.join(ms)}" if ms else " (added")
    return text + (f"; requires {', '.join(cs)})" if cs else ")")
+
+
+def describe_held(b: Mapping[str, Any], entry: int) -> str:
+   """!An entry's unowned held items as text.
+   @param b      compile_bestiary() result (with a held_items function)
+   @param entry  the entry's index (0 = entry 1)
+   @return "item 50%, item 5%" (empty: none)
+   """
+   h = b["held_items"]
+   return ", ".join(f"{h['items'][i - 1]} {chance_text(c)}"
+                    for (i, _s), c in zip(h["records"][entry], h["chances"][entry]))
+
+
+def chance_text(c: Any) -> str:
+   """!A chance as a percentage (exact, else as a fraction).
+   @param c  a Fraction
+   @return "50%", "12.5%" or "1/3"
+   """
+   pct = c * PERCENT
+   if pct.denominator == 1:
+      return f"{pct.numerator}%"
+   if (pct * DECIMAL_STEPS).denominator == 1:
+      return f"{float(pct):g}%"
+   return f"{c.numerator}/{c.denominator}"
 
 
 def summary(b: Mapping[str, Any], size: Mapping[str, int]) -> str:
@@ -1211,8 +1655,10 @@ def summary(b: Mapping[str, Any], size: Mapping[str, int]) -> str:
    @return text
    """
    recs = sum(len(r) for r in b["habitat"]["records"]) if b["habitat"] else 0
+   held = b.get("held_items")
+   held_text = f", held items {sum(len(r) for r in held['records'])}" if held is not None else ""
    return (f"bestiary: entries {len(b['entries'])}, dexes {len(b['dexes'])}, parameters {len(b['params'])}, "
-           f"areas {len(b['areas'])}, habitat records {recs}; ROM {size['rom']} B, RAM {size['ram']} B, "
+           f"areas {len(b['areas'])}, habitat records {recs}{held_text}; ROM {size['rom']} B, RAM {size['ram']} B, "
            f"save {size['save']} B")
 
 
@@ -1276,8 +1722,14 @@ def main(argv: Sequence[str]) -> int:
          if b["habitat"] is None:
             break
          recs = b["habitat"]["records"][k]
-         shown = "hidden" if b["habitat"]["hidden"][k] else ", ".join(describe_record(b, r) for r in recs) or "none"
+         ts = b["habitat"]["tiers"][k]
+         shown = "hidden" if b["habitat"]["hidden"][k] else \
+            ", ".join(describe_record(b, r, t) for r, t in zip(recs, ts)) or "none"
          print(f"  {k + 1:3} {e['key']}: {shown}")
+      for k, e in enumerate(b["entries"]):
+         if b["held_items"] is None:
+            break
+         print(f"  {k + 1:3} {e['key']} holds: {describe_held(b, k) or 'nothing'}")
    if "--ids" in opts:
       write_if_changed(Path(opts["--ids"]), ids)
    if "--usage" in opts:

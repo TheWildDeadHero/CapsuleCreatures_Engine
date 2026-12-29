@@ -5,7 +5,8 @@
 ///
 /// The browser holds a dex and a cursor in it: the cursor's entry is the one shown (its parameters, its habitat on
 /// the area grid). Bumping changes the entry's save parameter (met); saving and loading go through the engine save
-/// image.
+/// image. D-51: the entry's seen and caught marks (the dex's sets) decide what it shows (the bestiary's reveal
+/// rules), and each lit area carries the entry's spawn-rarity tier there.
 #pragma once
 
 #include "capsule/save/save.h"
@@ -26,7 +27,9 @@ enum class Action : uint8_t
    Unbump,      ///< Its met count - 1.
    Save,        ///< Writes the save image.
    Load,        ///< Reads it back.
-   Reset,       ///< Every save parameter to its default (a new game).
+   Reset,       ///< Every save parameter to its default and every dex mark clear (a new game).
+   Seen,        ///< D-51: toggles the entry's seen mark (capsule::dex).
+   Caught,      ///< D-51: toggles its caught mark.
    NUM_ACTIONS  ///< Number of actions.
 };
 
@@ -66,5 +69,17 @@ void act(Browser& b, Action a);
 /// @param area  the area
 /// @return true when it does
 bool lit(const Browser& b, uint16_t area);
+
+/// D-51: the shown entry's spawn-rarity tier in an area (its most common over the methods there).
+/// @param b     the browser
+/// @param area  the area
+/// @return the tier (bestiary_ids.h BESTIARY_TIER_HABITAT_...), or capsule::bestiary::kNoTier (not there, added)
+uint8_t tier(const Browser& b, uint16_t area);
+
+/// D-51: whether the shown entry shows a parameter or function (the reveal rules over its marks and met count).
+/// @param b        the browser
+/// @param subject  bestiary_ids.h BESTIARY_PARAM_... or BESTIARY_FUNCTION_...
+/// @return true when it does
+bool shown(const Browser& b, uint8_t subject);
 
 } // namespace sandbox_bestiary

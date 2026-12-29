@@ -844,8 +844,9 @@ int32_t poll();
 
 /// C21: the species records (the Dex statement). G3: the defaults (src/script/script_dex.cpp) answer from the
 /// engine's records (capsule/dex/dex.h: every entry for both counts, the id as the entry); "regional", "complete"
-/// and the national mode are the game's own rules (0 and nothing by default). D-45: param(), in_area() and number()
-/// answer from the project's bestiary (capsule/bestiary/bestiary.h; 0 without one).
+/// and the national mode are the game's own rules (0 and nothing by default). D-45: param(), in_area(), number(),
+/// held_item() and held_chance() answer from the project's bestiary (capsule/bestiary/bestiary.h; 0 without one);
+/// D-51: tier() and shown() too.
 namespace capsule::script::dex
 {
 
@@ -886,11 +887,39 @@ int32_t param(int32_t entry, int32_t id);
 /// @return 1 or 0
 int32_t in_area(int32_t entry, int32_t area);
 
+/// One of a bestiary entry's unowned held items (`dex held item`; default: capsule::bestiary::held_item()).
+/// @param entry  the bestiary entry
+/// @param k      the item's index in its list (0 first)
+/// @return the item id, or 0 (none: no such item, or the bestiary declares no held_items function)
+int32_t held_item(int32_t entry, int32_t k);
+
+/// The chance of one of a bestiary entry's unowned held items (`dex held chance`; default:
+/// capsule::bestiary::held_chance()).
+/// @param entry  the bestiary entry
+/// @param k      the item's index in its list
+/// @return hundredths of a percent (10000: always; 0: no such item)
+int32_t held_chance(int32_t entry, int32_t k);
+
 /// D-45: a bestiary entry's number in a dex (`dex number`; default: capsule::bestiary::number_in()).
 /// @param dex    the dex (bestiary_ids.h BESTIARY_DEX_...)
 /// @param entry  the bestiary entry
 /// @return its number, or 0 (not in that dex)
 int32_t number(int32_t dex, int32_t entry);
+
+/// D-51: a bestiary entry's spawn-rarity tier in an area by a method (`dex tier`; default:
+/// capsule::bestiary::tier()).
+/// @param entry   the bestiary entry
+/// @param area    the area (bestiary_ids.h BESTIARY_AREA_...)
+/// @param method  the encounter method (encounter_ids.h), or -1: the record's most common tier
+/// @return the tier (bestiary_ids.h BESTIARY_TIER_...), or 255 (none)
+int32_t tier(int32_t entry, int32_t area, int32_t method);
+
+/// D-51: whether a bestiary entry shows a parameter or function by the reveal rules (`dex shown`; default:
+/// capsule::bestiary::shown()).
+/// @param entry    the bestiary entry
+/// @param subject  the parameter (BESTIARY_PARAM_...) or function (BESTIARY_FUNCTION_...)
+/// @return 1 or 0
+int32_t shown(int32_t entry, int32_t subject);
 
 } // namespace capsule::script::dex
 

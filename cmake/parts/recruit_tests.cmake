@@ -10,3 +10,11 @@ capsule_battle_test(recruit_tests ${CAPSULE_ROOT}/tests/data/recruit/battle.json
                     DIR recruit)
 add_test(NAME battle_recruit_tests
          COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_battle_recruit.py)
+
+# D-51: the recruit devices' reads (the battle context, the clock, the dex, base stats, transformation rules, roles)
+# and results (the rate addend, keep_item, `on recruited`) on tests/data/recruit_context; the dex through the engine
+# library's port (src/battle/caught_dex.cpp) over the test's own dex::data().
+capsule_battle_test(recruit_context_tests ${CAPSULE_ROOT}/tests/data/recruit_context/battle.json
+                    SOURCES tests/recruit_context_tests.cpp src/battle/caught_dex.cpp src/save/save.cpp
+                            src/hal/common/save_memory.cpp src/script/script_empty.cpp
+                    DIR recruit_context)

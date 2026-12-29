@@ -10,8 +10,13 @@
 ///     older images (tests/test_bestiary_compiler.py writes them): more entries and a removed parameter (dropped,
 ///     noted), a wider value past the range (kept within it), fewer entries (the rest at their defaults), a width no
 ///     build writes (refused);
-///   - the Dex statement's port defaults (src/script/script_dex.cpp): `dex param`, `dex area`, `dex number`.
+///   - the Dex statement's port defaults (src/script/script_dex.cpp): `dex param`, `dex area`, `dex number`, and
+///     `dex held item` / `dex held chance` without a held_items function;
+///   - D-51: the habitat's spawn-rarity tiers (per method, the most common of a record, none for an added area) and
+///     the reveal rules over the dex's seen and caught sets (this test's own dex, switched on for those checks only:
+///     the save checks run without one) and a save counter; `dex tier` and `dex shown`.
 #include "capsule/bestiary/bestiary.h"
+#include "capsule/dex/dex.h"
 #include "capsule/hal/save.h"
 #include "capsule/hal/system.h"
 #include "capsule/save/save.h"
@@ -29,6 +34,11 @@ namespace
 namespace bs = capsule::bestiary;
 namespace save = capsule::save;
 using namespace bestiary_ids;
+
+/// D-51: the test dex's sets (the fixture's 7 entries: one byte each).
+uint8_t g_seen[capsule::dex::set_bytes(NUM_BESTIARY_ENTRIES)] = {};
+uint8_t g_caught[capsule::dex::set_bytes(NUM_BESTIARY_ENTRIES)] = {};   ///< Likewise.
+bool g_dex_on = false;   ///< D-51: dex::data() answers the test dex (else none: the save checks' images hold no dex).
 
 int g_failures = 0;   ///< Failed checks.
 int g_checks = 0;     ///< Checks run.
@@ -261,9 +271,79 @@ void test_script_port()
    CHECK(port::number(BESTIARY_DEX_VALLEY, BESTIARY_ENTRY_TIDEPUP) == 3);
    CHECK(port::number(BESTIARY_DEX_VALLEY, BESTIARY_ENTRY_GLIMMET) == 0);
    CHECK(port::number(-1, BESTIARY_ENTRY_TIDEPUP) == 0);
+   // the fixture declares no held_items function: no held items (the weak default table)
+   CHECK(bs::held_items_data() == nullptr && bs::held_items(BESTIARY_ENTRY_TIDEPUP).count == 0);
+   CHECK(port::held_item(BESTIARY_ENTRY_TIDEPUP, 0) == 0 && port::held_chance(BESTIARY_ENTRY_TIDEPUP, 0) == 0);
+}
+
+void test_tiers()
+{
+   constexpr int32_t kWalk = 0;   // the fixture world's methods' indices
+   constexpr int32_t kSwim = 1;
+   constexpr int32_t kLure = 2;
+   CHECK(bs::tier_count() == NUM_BESTIARY_TIERS && NUM_BESTIARY_TIERS == 3);
+   CHECK(bs::tier(BESTIARY_ENTRY_SPROUTLE, BESTIARY_AREA_MEADOW, kWalk) == BESTIARY_TIER_HABITAT_COMMON);
+   CHECK(bs::tier(BESTIARY_ENTRY_DUSKOWL, BESTIARY_AREA_MEADOW, kWalk) == BESTIARY_TIER_HABITAT_COMMON);
+   CHECK(bs::tier(BESTIARY_ENTRY_DUSKOWL, BESTIARY_AREA_CAVE, kWalk) == BESTIARY_TIER_HABITAT_UNCOMMON);
+   CHECK(bs::tier(BESTIARY_ENTRY_VOLTMINK, BESTIARY_AREA_MEADOW, kWalk) == BESTIARY_TIER_HABITAT_RARE);
+   CHECK(bs::tier(BESTIARY_ENTRY_TIDEPUP, BESTIARY_AREA_POND, kSwim) == BESTIARY_TIER_HABITAT_COMMON);
+   CHECK(bs::tier(BESTIARY_ENTRY_TIDEPUP, BESTIARY_AREA_POND, kLure) == BESTIARY_TIER_HABITAT_COMMON);
+   CHECK(bs::tier(BESTIARY_ENTRY_TIDEPUP, BESTIARY_AREA_POND, kWalk) == bs::kNoTier);     // not by that method
+   CHECK(bs::tier(BESTIARY_ENTRY_TIDEPUP, BESTIARY_AREA_MEADOW, kSwim) == bs::kNoTier);   // not in that area
+   CHECK(bs::tier(BESTIARY_ENTRY_DUSKOWL, BESTIARY_AREA_CAVE, bs::kAnyMethod) == BESTIARY_TIER_HABITAT_UNCOMMON);
+   CHECK(bs::tier(BESTIARY_ENTRY_GLIMMET, BESTIARY_AREA_HEIGHTS, bs::kAnyMethod) == bs::kNoTier);   // added
+   CHECK(bs::tier(BESTIARY_ENTRY_CLODBUN, BESTIARY_AREA_CAVE, kWalk) == bs::kNoTier);   // hidden
+   CHECK(bs::tier(0, BESTIARY_AREA_MEADOW, kWalk) == bs::kNoTier);
+   CHECK(bs::tier(BESTIARY_ENTRY_SPROUTLE, BESTIARY_AREA_MEADOW, -2) == bs::kNoTier);
+   CHECK(bs::tier(BESTIARY_ENTRY_SPROUTLE, BESTIARY_AREA_MEADOW, 16) == bs::kNoTier);
+}
+
+void test_reveal()
+{
+   namespace dex = capsule::dex;
+   g_dex_on = true;
+   std::memset(g_seen, 0, sizeof(g_seen));
+   std::memset(g_caught, 0, sizeof(g_caught));
+   bs::clear();
+   constexpr uint16_t e = BESTIARY_ENTRY_SPROUTLE;
+   CHECK(bs::shown(e, BESTIARY_PARAM_COLOR));             // no rule names it
+   CHECK(!bs::shown(e, BESTIARY_PARAM_CATEGORY));         // unseen
+   CHECK(!bs::shown(e, BESTIARY_FUNCTION_HABITAT));
+   CHECK(!bs::shown(0, BESTIARY_PARAM_COLOR));            // no such entry
+   dex::mark(false, e, true);
+   CHECK(bs::shown(e, BESTIARY_PARAM_CATEGORY) && bs::shown(e, BESTIARY_FUNCTION_HABITAT));
+   CHECK(!bs::shown(e, BESTIARY_PARAM_HEIGHT));           // caught only
+   CHECK(!bs::shown(BESTIARY_ENTRY_DUSKOWL, BESTIARY_PARAM_CATEGORY));   // another entry's state
+   dex::mark(false, e, false);
+   dex::mark(true, e, true);
+   CHECK(bs::shown(e, BESTIARY_PARAM_CATEGORY));          // caught counts as seen
+   CHECK(bs::shown(e, BESTIARY_PARAM_HEIGHT) && bs::shown(e, BESTIARY_PARAM_WEIGHT));
+   CHECK(!bs::shown(e, BESTIARY_PARAM_SIZES));            // caught, but fewer than 3 defeats
+   bs::set(e, BESTIARY_PARAM_DEFEATED, 3);
+   CHECK(bs::shown(e, BESTIARY_PARAM_SIZES));
+   dex::mark(true, e, false);
+   CHECK(!bs::shown(e, BESTIARY_PARAM_SIZES));            // 3 defeats alone: not caught
+   bs::set(e, BESTIARY_PARAM_DEFEATED, 10);
+   CHECK(bs::shown(e, BESTIARY_PARAM_SIZES));             // the second rule: 10 defeats
+   namespace port = capsule::script::dex;
+   CHECK(port::shown(e, BESTIARY_PARAM_SIZES) == 1 && port::shown(e, BESTIARY_PARAM_HEIGHT) == 0);
+   CHECK(port::shown(-1, BESTIARY_PARAM_COLOR) == 0);
+   CHECK(port::tier(BESTIARY_ENTRY_VOLTMINK, BESTIARY_AREA_MEADOW, 0) == BESTIARY_TIER_HABITAT_RARE);
+   CHECK(port::tier(BESTIARY_ENTRY_TIDEPUP, BESTIARY_AREA_POND, -1) == BESTIARY_TIER_HABITAT_COMMON);
+   CHECK(port::tier(BESTIARY_ENTRY_GLIMMET, BESTIARY_AREA_HEIGHTS, -1) == bs::kNoTier);
+   bs::clear();
+   g_dex_on = false;
 }
 
 } // namespace
+
+/// D-51: the test dex (the engine's default answers none), on while test_reveal() runs.
+/// @return it, or nullptr
+const capsule::dex::Data* capsule::dex::data()
+{
+   static const capsule::dex::Data kDex = {NUM_BESTIARY_ENTRIES, g_seen, g_caught};
+   return g_dex_on ? &kDex : nullptr;
+}
 
 int main(int argc, char** argv)
 {
@@ -279,6 +359,8 @@ int main(int argc, char** argv)
    test_save_parameters();
    test_older_images();
    test_script_port();
+   test_tiers();
+   test_reveal();
    std::printf("bestiary tests: %d checks, %d failures\n", g_checks, g_failures);
    return g_failures == 0 ? 0 : 1;
 }

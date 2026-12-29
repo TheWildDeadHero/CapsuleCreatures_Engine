@@ -22,8 +22,11 @@ set(CAPSULE_GROWTH_SOURCES
 # library so a program's own definitions win. F1: the minute clock's default and the timed field effects of a
 # program without a script bank (none: effect logic's `field_effect start` refuses; a program that builds the script
 # VM lists src/script/field_effects.cpp itself, which wins). F2: the game state field action requirements read
-# (src/script/field_actions_none.cpp: none; the script VM's programs list src/script/field_actions.cpp).
+# (src/script/field_actions_none.cpp: none; the script VM's programs list src/script/field_actions.cpp). D-51: the
+# dex port of effect `holder.caught` (src/battle/caught_none.cpp: never caught; the engine library has
+# src/battle/caught_dex.cpp, which a program lists itself to read a dex).
 set(CAPSULE_GROWTH_DEFAULT_SOURCES
+   src/battle/caught_none.cpp
    src/growth/growth_port_default.cpp
    src/growth/growth_context_store.cpp
    src/core/clock_default.cpp

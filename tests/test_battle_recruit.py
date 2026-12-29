@@ -155,7 +155,7 @@ class PipelineTests(unittest.TestCase):
       c = bc.compile_battle(FIXTURE)
       pl = c["pipelines"]
       inputs = {"target_hp": 40, "target_max_hp": 40, "recruit_rate": 200, "bonus": 10, "status_bonus": 10,
-                "target_level": 5, "user_level": 20, "turn": 1}
+                "target_level": 5, "user_level": 20, "turn": 1, "rate_bonus": 0}
       out = rc.run_pipeline(pl, "recruit_odds", inputs)["outputs"]
       self.assertEqual(out, {"sure": 0, "chance": 100, "out_of": 256})
       self.assertEqual(rc.run_pipeline(pl, "recruit_odds", {**inputs, "bonus": 255})["outputs"]["sure"], 1)
@@ -170,6 +170,50 @@ class PipelineTests(unittest.TestCase):
       base["pipelines"]["recruit_odds"][0]["span"] = "65537"
       with self.assertRaisesRegex(rc.RulesetError, "at most 65536"):
          rc.bind(rc.load(base, "r.json"))
+
+
+class ContextTests(unittest.TestCase):
+   """!D-51: the structure's battle_context names (tools/battlec/context.py) and the recruit context fixture
+   (tests/data/recruit_context)."""
+
+   def test_section(self) -> None:
+      """!Every list is optional; the clock's periods default to the transformation's time_of_day values."""
+      clock = [{"name": "time_of_day", "values": ["light", "dark"]}]
+      names = bc.compile_context(None, clock, "s")
+      self.assertEqual(names, {"encounter_methods": [], "map_kinds": [], "battle_kinds": [],
+                               "times_of_day": ["light", "dark"]})
+      given = bc.compile_context({"battle_kinds": ["roaming"], "times_of_day": ["noon"]}, clock, "s")
+      self.assertEqual((given["battle_kinds"], given["times_of_day"]), (["roaming"], ["noon"]))
+      for bad, needle in (({"battle_kinds": ["a", "a"]}, "twice"), ({"map_kinds": [""]}, "a name"),
+                          ({"encounter_methods": [f"m{i}" for i in range(17)]}, "at most 16"),
+                          ({"nope": []}, "nope"), ([], "an object")):
+         with self.subTest(bad=bad), self.assertRaises(bc.ManifestError) as cm:
+            bc.compile_context(bad, clock, "s")
+         self.assertIn(needle, str(cm.exception))
+
+   def test_world_and_ids(self) -> None:
+      """!The world lists must be the world's in order (a list left out is not checked); battle kinds get ids."""
+      world = {"encounter_methods": ["walk", "wade"], "map_kinds": ["meadow", "deep"]}
+      bc.check_battle_context_world({"encounter_methods": ["walk", "wade"], "map_kinds": []}, world, "w")
+      # a world that names no map kinds leaves the structure's unchecked (a template names them first)
+      bc.check_battle_context_world({"map_kinds": ["deep"]}, {"encounter_methods": None, "map_kinds": None}, "w")
+      with self.assertRaises(bc.ManifestError) as cm:
+         bc.check_battle_context_world({"map_kinds": ["deep", "meadow"]}, world, "w")
+      self.assertIn("map_kinds", str(cm.exception))
+      self.assertEqual(bc.context_ids({"battle_kinds": []}, "b"), [])
+      self.assertEqual(bc.context_ids({"battle_kinds": ["roaming", "party"]}, "b")[:2],
+                       ["inline constexpr uint8_t BATTLE_KIND_ROAMING = 0;",
+                        "inline constexpr uint8_t BATTLE_KIND_PARTY = 1;"])
+
+   def test_fixture(self) -> None:
+      """!The context fixture compiles: its names reach the effect catalog, its recruit_odds reads rate_bonus."""
+      c = bc.compile_battle(ROOT / "tests/data/recruit_context/battle.json")
+      self.assertEqual(c["battle_context"]["map_kinds"], ["meadow", "deep"])
+      inputs = {"target_hp": 40, "target_max_hp": 40, "recruit_rate": 200, "bonus": 10, "status_bonus": 10,
+                "target_level": 5, "user_level": 20, "turn": 1}
+      plain = rc.run_pipeline(c["pipelines"], "recruit_odds", {**inputs, "rate_bonus": 0})["outputs"]
+      heavier = rc.run_pipeline(c["pipelines"], "recruit_odds", {**inputs, "rate_bonus": 56})["outputs"]
+      self.assertEqual((plain["chance"], heavier["chance"]), (100, 128))
 
 
 class StorageTests(unittest.TestCase):

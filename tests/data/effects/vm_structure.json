@@ -18,7 +18,7 @@
    "texts": ["hello", "marked", "done", "a", "b", "bounce"],
    "messages": ["generic"],
    "cues": ["flash"],
-   "roles": [{"name": "score", "id": 128}],
+   "roles": [{"name": "score", "id": 128}, {"name": "bond", "id": 129}],
    "species_fields": ["mass"],
    "move_fields": ["reach"],
    "delayed_hits": [{"name": "foresight"}],
@@ -27,5 +27,9 @@
    "forms": ["base", "Bright"],
    "field_effects": [{"name": "ward"}],
    "combine_methods": ["fuse"],
-   "combine_slots": [{"name": "first", "input": 0}, {"name": "second", "input": 1}]
+   "combine_slots": [{"name": "first", "input": 0}, {"name": "second", "input": 1}],
+   "encounter_methods": ["walk", "wade"],
+   "map_kinds": ["meadow", "deep"],
+   "battle_kinds": ["roaming", "party"],
+   "times_of_day": ["light", "dark"]
 }

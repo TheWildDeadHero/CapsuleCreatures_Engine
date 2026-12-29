@@ -16,12 +16,14 @@ from .ai import emit_ai
 from .common import NONE8, ManifestError, ident
 from .conditions import STATUS_TEXTS, WEATHER_TEXTS
 from .content import MAX_PARTY_ITEMS, passive_rolled_mask, passive_slot_bits
+from .context import context_ids
 from .delayed import emit_delayed_hits
 from .combine import combine_ids, emit_combine
 from .nursery import nursery_ids
 from .field import emit_field, field_ids
 from .growth import emit_growth, growth_ids, reads_fields as growth_reads_fields
 from .inventory import emit_inventory, inventory_ids
+from .unowned_items import emit_unowned_items
 from .recruit import emit_recruit
 from .storage import emit_storage, storage_ids
 from .layout import emit_layout_definition
@@ -413,6 +415,8 @@ def emit(src_name: str, c: Mapping[str, Any]) -> str:
    L += emit_field(c["field"])
    # B1: the combination methods (battlec/combine.py)
    L += emit_combine(c)
+   # The species' unowned held items (battlec/unowned_items.py; nothing without any: the engine's weak default)
+   L += emit_unowned_items(c.get("unowned_items"))
    return "\n".join(head + T + L)
 
 
@@ -554,6 +558,7 @@ def emit_ids(src_name: str, c: Mapping[str, Any]) -> str:
    L += field_ids(c["field"])                     # F1: FIELD_EFFECT_<NAME>
    L += combine_ids(c)                            # B1: COMBINE_METHOD_<NAME>
    L += nursery_ids(c)                            # B2: NURSERY_SLOTS
+   L += context_ids(c["battle_context"], src_name)   # D-51: BATTLE_KIND_<NAME>
    L += ["} // namespace battle_ids", ""]
    return "\n".join(L)
 

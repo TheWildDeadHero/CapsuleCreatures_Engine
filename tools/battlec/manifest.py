@@ -64,7 +64,10 @@ STRUCTURE_KEYS = ("monster_layout", "stats", "stages", "rules", "chart", "catego
                   # Combination sections 2 and 3: eggs and the nursery
                   "eggs", "nursery",
                   # What a build does with a transferred egg its layout has no egg role for
-                  "transfer_eggs")
+                  "transfer_eggs",
+                  # How a battle's start draws the unowned held items (battlec/unowned_items.py), and the names
+                  # effect logic reads the battle's context by
+                  "unowned_item_roll", "battle_context")
 ## Keys of the content manifest.
 BATTLE_KEYS = ("schema", "id", RULESET_KEY, STRUCTURE_KEY, "types", "moves", "passives", "items", "traits",
                "species", "presenters", "parties", "messages", "effects", "texts", "cues", "shops", "ai_profiles")

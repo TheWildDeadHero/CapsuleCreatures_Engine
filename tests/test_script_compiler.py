@@ -800,14 +800,22 @@ class DexStatements(unittest.TestCase):
       self.assertEqual(self.code("dex national -> var(v);")[1], kind("national"))
       self.assertEqual(self.code("dex enable national;"), bytes([op["Dex"], kind("enable national"), 0]) + end)
       # D-45: the bestiary kinds: two operands after the result
-      for word in ("param", "area", "number"):
+      for word in ("param", "area", "number", "held item", "held chance"):
          self.assertEqual(self.code(f"dex {word} 3 9 -> var(v);"),
                           bytes([op["Dex"], kind(word), 0]) + var + bytes([c["kOpConst8"], 3, c["kOpConst8"], 9]) + end)
+      # D-51: `dex shown` takes two operands, `dex tier` three
+      self.assertEqual(self.code("dex shown 3 9 -> var(v);"),
+                       bytes([op["Dex"], kind("shown"), 0]) + var + bytes([c["kOpConst8"], 3, c["kOpConst8"], 9]) + end)
+      self.assertEqual(self.code("dex tier 3 9 1 -> var(v);"),
+                       bytes([op["Dex"], kind("tier"), 0]) + var
+                       + bytes([c["kOpConst8"], 3, c["kOpConst8"], 9, c["kOpConst8"], 1]) + end)
 
    def test_refusals(self) -> None:
       """No result, a result for enable, an unknown kind, regional on one species."""
       for body in ("dex seen;", "dex enable national -> var(v);", "dex hatched -> var(v);",
-                   "dex seen species 1 regional -> var(v);", "dex param 3 -> var(v);", "dex area 1 2;"):
+                   "dex seen species 1 regional -> var(v);", "dex param 3 -> var(v);", "dex area 1 2;",
+                   "dex tier 1 2 -> var(v);", "dex held 1 2 -> var(v);", "dex held name 1 2 -> var(v);",
+                   "dex held item 1 -> var(v);"):
          self.assertTrue(errors(compile_text(f"var v : u16;\nscript s {{ {body} }}")), body)
 
 
