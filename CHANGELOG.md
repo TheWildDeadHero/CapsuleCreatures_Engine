@@ -3,7 +3,7 @@
 All notable changes to the CapsuleCreatures Engine. Versions are calendar
 versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
-## Unreleased
+## 2026.12.28.1297
 
 - **Connectors**: the `bestiary` and `area` attach points (the bestiary's own `"ext"` and each area's); the
   bestiary compiler takes them off, and `capsule_game()` rebuilds the bestiary when `tools/connectors.py` changes.
@@ -42,6 +42,40 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
   software renderer.
 - **Raw random draws** (`capsule/core/random_raw.h`): one draw reduced with a remainder or a mask, for games whose
   reference draws that way.
+- **Upgrading older games** (`tools/migrate_project.py`, `tools/migrations/`,
+  [Versions and projects from older releases](docs/DATA_FORMATS.md#versions-and-projects-from-older-releases)):
+  a game made with an older release is brought to this release's formats file by file, with the originals copied to
+  `upgrade-backups/` first. No format changed since 2026.10.31.1347, so there are no steps yet.
+- **Field scripts** ([Scripts](docs/SCRIPTS.md)): many new statements. Encounters with several sides, spotters that
+  approach together, battle setup and outcomes; party and creature queries, giving creatures and eggs, storage box
+  queries; positioned and scrolling menus over lists, name slots, counters, game text buffers; pictures, a game's own
+  screens, props and draw order; map layouts, animations, camera, darkness fades, groups of metatiles; waits for
+  sound and weather; clock, plots, dex and statistics; warps to a remembered place; saving; `|=` and `&=`. A game
+  links only the statements its scripts use.
+- **Clock** (`capsule/core/clock.h`, `capsule/hal/rtc.h`): time of day, weekdays, seasons and waiting, from the
+  cartridge's real-time clock (not yet tried on hardware), the computer's clock, or play time without one; declared
+  by the world's `"clock"`.
+- **Plots** (`capsule/plots/plots.h`): crops that grow on the clock, with watering and yields; the world's `"plots"`.
+- **Dex and statistics** (`capsule/dex/dex.h`, `capsule/stats/stats.h`): seen and caught records and named counters
+  the engine keeps and saves.
+- **Inventory and records without battle data**: `capsule.inventory/1` and `capsule.record-layout/1` files, pockets
+  that keep emptied slots or hold several stacks of an item, storage boxes that keep only a record's box part, and a
+  storage size set by the project.
+- **Field profile** (`capsule.field/1`): the overworld's frame as data: the order of its stages, step events, fades
+  and warp phases, with the game's own hooks. Without one, a game runs in the order it did before.
+- **Build reports** ([Usage](docs/USAGE.md)): what each game's build uses, GBA memory by owner with budgets checked at
+  every link, and an exclusion manifest (`capsule.exclude/1`) that leaves unused modules out of the build.
+- **Sprites**: tiles are taken from a shared heap as they are shown, sprites of the same colors share a palette bank,
+  and more copies of a sprite can be drawn without a slot of their own.
+- **Saves**: the image is format version 3 with sections for the clock, plots, statistics, the dex and the bestiary;
+  version 2 images and older Bag sections still load, and a game can migrate its own block
+  (`save::migrate_game_block()`).
+- **GBA memory**: about 7.5 KB of main-loop state and 4 KB of audio code leave IWRAM, and `abort()` no longer links
+  the C library's signal and file handling.
+- **For a game's own C++**: rebuild the game, as `map::Warp` grew from 8 to 12 bytes and the bag's slots are kept in
+  place. `gfx::sprites::kTilesPerSlot` is gone (tiles come from the shared heap), and code that names
+  `save::kVersion`, `save::kMaxSections` or the Bag section's sizes sees new values.
+- Fixed: Dreamcast static libraries are archived inside the KallistiOS environment.
 
 ## 2026.10.31.1347: first public release
 

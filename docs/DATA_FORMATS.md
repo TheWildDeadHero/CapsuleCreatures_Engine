@@ -2,6 +2,32 @@
 
 The manifests a game's data is written in: sprite frames, worlds, maps, tilesets, encounters, field rules, map events, objects, locations and the bestiary.
 
+## Versions and projects from older releases
+
+Every manifest names its format and version in `"schema"`
+(`"capsule.map/2"`). When a release changes a format, it raises that
+version and ships an upgrade step from the previous release's version
+(`tools/migrations/steps/`, one module per kind). A project made with any
+older release is upgraded file by file from each file's own version, so a
+project needs no record of the release that made it:
+
+```sh
+./migrate path/to/game --check   # lists what would change (exit 3 when an upgrade is pending)
+./migrate path/to/game           # copies the changed files to upgrade-backups/<UTC time>/, then upgrades
+```
+
+(`engine/tools/migrate_project.py` under the umbrella's launcher; the
+Studio offers the same upgrade when it opens an outdated project.) Every
+changed and added file is written all or nothing; a file that cannot be
+upgraded stops the whole upgrade. Steps are written when a release is made:
+the release workflow refuses to publish a raised version without its step,
+and lists every format change in the release notes. The first public
+release, 2026.10.31.1347, is the oldest a project can be upgraded from.
+
+The C++ a game adds (`"sources"` in `project.json`) is not upgraded; the
+release notes list the engine headers that changed since the previous
+release.
+
 ## Sprite frames from images
 
 Besides shape lists, a sprite frame can be a PNG file (path relative to the

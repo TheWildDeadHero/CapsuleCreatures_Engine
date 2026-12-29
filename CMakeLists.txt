@@ -1094,6 +1094,9 @@ if(CAPSULE_ENGINE_TESTS AND CAPSULE_PLATFORM MATCHES "^(desktop|headless)$")
             COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_midi_song.py)
    add_test(NAME wav_sample_tests
             COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_wav_sample.py)
+   # D-41: upgrading projects made with an older release (tools/migrations, tools/migrate_project.py)
+   add_test(NAME project_upgrade_tests
+            COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_project_upgrade.py)
 
    # Map renderer, field movement and map events against a compiled test world
    # (with the scripts its events run).
