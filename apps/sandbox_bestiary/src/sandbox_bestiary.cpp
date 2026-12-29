@@ -1,14 +1,16 @@
 /// @file
 /// The bestiary's sandbox (D-45; simple shapes): the sandbox's bestiary (data/bestiary.json) browsed on the test
 /// kit's console. Up / Down move through the shown dex, L / R change dex (two: national, every entry; valley, five
-/// in its own order), A / B change the entry's met count (a save parameter), START writes the save image and SELECT
+/// in its own order), A / B are a sighting and a defeat of the entry (D-52: research events raising its met and
+/// defeated counters, shown with the research points and level they give), START writes the save image and SELECT
 /// reads it back. The page shows the cursor's entry: its numbers, every parameter (category text, height, color
 /// choice, marks flags, rival species, home area, sizes list, met) and its habitat, lit on a grid of the four areas
 /// with each record's methods and conditions (from the sandbox world's encounter tables, then the manifest's
 /// overrides: Glimmet added to the ridge, Starmote hidden, Voltmink's pond removed), and its held items (the held
 /// function: the unowned held items of its species, from the Starter's battle data: item id and chance). D-51: LEFT /
 /// RIGHT toggle the entry's seen and caught marks; the reveal rules decide what the page shows (category and habitat
-/// once seen, the rest and the held items once caught, the sizes once caught and met twice; "???" otherwise), and each
+/// once seen, the rest and the held items once caught, the sizes once caught and met twice, the color at research
+/// level 1; "???" otherwise), and each
 /// lit area's cell is filled with the entry's spawn-rarity tier there (C common, U uncommon, R rare; '#' an added
 /// area).
 ///
@@ -37,7 +39,7 @@ namespace bs = capsule::bestiary;
 using sandbox_bestiary::Action;
 
 constexpr auto kApp = text::encode("BESTIARY SANDBOX");                 ///< App title.
-constexpr auto kHint1 = text::encode("U/D entry L/R dex A/B met");      ///< Controls, line 1.
+constexpr auto kHint1 = text::encode("U/D entry L/R dex A see B def");  ///< Controls, line 1.
 constexpr auto kHint2 = text::encode("<seen >caught START/SEL save");    ///< Controls, line 2.
 
 /// @name Layout (console cells)
@@ -64,6 +66,12 @@ constexpr int kValueCol = 9;        ///< Their values.
 constexpr int kHalfCol = 15;        ///< The second column of a row with two values.
 constexpr int kStatusRow = 17;      ///< The save status.
 constexpr int kNameCells = 12;      ///< Most cells of a debug name shown.
+constexpr int kCountCol = 4;        ///< D-52: the met count (the research row: met, defeated, points, level).
+constexpr int kDefeatCol = 9;       ///< D-52: the defeated label.
+constexpr int kDefeatValueCol = 13; ///< D-52: the defeated count.
+constexpr int kResearchCol = 18;    ///< D-52: the research label.
+constexpr int kPointsCol = 22;      ///< D-52: the research points.
+constexpr int kLevelCol = 26;       ///< D-52: the research level ("L" and its digit).
 ///@}
 
 /// The color choice's names (bestiary_ids.h BESTIARY_CHOICE_COLOR_..., this sandbox's own table).
@@ -335,8 +343,15 @@ void draw_details(const sandbox_bestiary::Browser& b)
       x = put_uint(INK_ON, x, y, static_cast<uint32_t>(bs::list_item(e, BESTIARY_PARAM_SIZES, i))) + 1;
    }
    ++y;
+   // D-52: the research row: the counters the events raise, the points their steps give and the level
    put_ascii(INK_DIM, 0, y, "met");
-   put_uint(INK_ON, kValueCol, y, static_cast<uint32_t>(bs::number(e, BESTIARY_PARAM_MET)));
+   put_uint(INK_ON, kCountCol, y, static_cast<uint32_t>(bs::number(e, BESTIARY_PARAM_MET)));
+   put_ascii(INK_DIM, kDefeatCol, y, "def");
+   put_uint(INK_ON, kDefeatValueCol, y, static_cast<uint32_t>(bs::number(e, BESTIARY_PARAM_DEFEATED)));
+   put_ascii(INK_DIM, kResearchCol, y, "res");
+   put_uint(INK_ON, kPointsCol, y, sandbox_bestiary::research_points(b));
+   const int x_level = put_ascii(INK_DIM, kLevelCol, y, "L");
+   put_uint(INK_TITLE, x_level, y, sandbox_bestiary::research_level(b));
 }
 
 /// The save status's word.
@@ -410,7 +425,7 @@ void input(const Pad& pad, sandbox_bestiary::Browser& b)
    };
    constexpr Binding kBindings[] = {{hal::input::KEY_UP, Action::Up},       {hal::input::KEY_DOWN, Action::Down},
                                     {hal::input::KEY_L, Action::PrevDex},   {hal::input::KEY_R, Action::NextDex},
-                                    {hal::input::KEY_A, Action::Bump},      {hal::input::KEY_B, Action::Unbump},
+                                    {hal::input::KEY_A, Action::Sighting},  {hal::input::KEY_B, Action::Defeat},
                                     {hal::input::KEY_START, Action::Save},  {hal::input::KEY_SELECT, Action::Load},
                                     {hal::input::KEY_LEFT, Action::Seen},   {hal::input::KEY_RIGHT, Action::Caught}};
    for (const Binding& k : kBindings)

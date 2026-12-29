@@ -32,7 +32,7 @@ so a caller that compiles more for a game after `capsule_game()` (its audio tabl
 | `map_compiler.py` | `map.map`, `map.event` (event kinds), `map.object` (objects, pages, routes), `map.encounter` (methods), `map.feature` (tile animations, doors, step hooks, override sets, dark maps, vehicle classes, locations, draw order), `route.op` |
 | `sequence_compiler.py` | `seq.op` |
 | `audio_compiler.py` | `audio.kind` (manifest sections), `audio.voice` (voice kinds), `audio.command` (song commands) |
-| `battle_compiler.py` | `battle.feature` (types, moves, species, items, formats, parties, ... and the sections present), `effect.op` (effect program instructions) |
+| `battle_compiler.py` | `battle.feature` (types, moves, species, items, formats, parties, ... and the sections present), `effect.op` (effect program instructions), `effect.ref` (the reads programs and point handlers make: `map_kind`, `hp`, ...), `effect.hook` (the hooks owners handle: `recruited`, `switch_in`, ...) |
 | `bestiary_compiler.py` | `bestiary.feature` (entries, dexes, areas, the parameters by storage and kind, the functions), `bestiary.bytes` (rom, ram, save) |
 | `script_bank.py`, `anim_bank.py` | their `capsule.vm-usage/1` records, merged as `vm.<vm>` (`vm.<vm>.<table>`) |
 
@@ -115,18 +115,33 @@ manifest. Its project names it:
 ```json
 {"schema": "capsule.exclude/1", "game": "starter_battle", "generated_from": "usage/starter_battle.json",
  "modules": [{"name": "seq", "reason": "no compiler records it; the game's code does not call it"}],
- "script_ops": [{"name": "Nursery", "reason": "no script emits it"}]}
+ "script_ops": [{"name": "Nursery", "reason": "no script emits it"}],
+ "effect_ops": [{"name": "TransformsWith", "reason": "no effect program uses it"}],
+ "effect_refs": [{"name": "map_kind", "reason": "no effect program uses it"}],
+ "effect_hooks": []}
 ```
 
 **Items:** engine `modules` (only those `EXCLUDABLE_MODULES` in `tools/usage_exclude.py` lists: `combine`, `growth`,
-`monster`, `seq`, `storage`) and the script VM's generic `script_ops` (`src/script/script_vm.json`). Each has a name
-and a reason. A missing file excludes nothing.
+`monster`, `seq`, `storage`), the script VM's generic `script_ops` (`src/script/script_vm.json`) and (D-52) the
+effect VM's excludable items, `EFFECT_LISTS` there, in the effect compiler's spelling:
+
+| List | Items | Cut point |
+|---|---|---|
+| `effect_ops` | `RecruitRate`, `TransformsWith`, `KeepItem` | the host's action (`src/battle/effect_host.cpp` host_action()): the op fails the run, its code (and `transforms_with()`) is not linked |
+| `effect_refs` | `encounter_method`, `map_kind`, `battle_kind`, `time_of_day`, `caught`, `base_stat` | the host's reads (`battler_read()`, `context_read()`): the read gives 0 / falls through, `species_caught()` and the clock read are not linked |
+| `effect_hooks` | `recruited` | the recruit's after-catch step (`src/battle/recruit.cpp` after_recruit()): no handler runs |
+
+Each has a name and a reason. A missing file excludes nothing. The other effect ops, reads and hooks have no cut
+point yet: their code is always built (adding one is a name in `EFFECT_LISTS` and `cmake/exclude.cmake`'s
+`CAPSULE_EXCLUDABLE_EFFECT_*`, a test compares them, and an `if constexpr` at the op's case).
 
 **Generated, then reviewed.** After a game's report is merged, the build writes `usage/<game>.exclude.json`: every
 excludable module that no record names **and that none of the game's own object files references** (their undefined
 symbols, by mangled namespace; this is how a game's C++ that calls an engine module directly is seen, which no
-compiler records), and every script op its scripts do not emit (none for a game without scripts). Copy it to the
-game's manifest, or take the lines you want, and review the diff.
+compiler records), every script op its scripts do not emit (none for a game without scripts), and every excludable
+effect item its battle data's logic does not use (`effect.op`, `effect.ref` and `effect.hook` of the battle
+compiler's record; none for a game without battle data). Copy it to the game's manifest, or take the lines you
+want, and review the diff.
 
     python3 tools/usage.py exclude build/usage/<game>.json [--objects OBJ...] [--nm NM] [--out FILE]
     python3 tools/usage.py exclude-check MANIFEST build/usage/<game>.json [--objects OBJ...] [--nm NM] [--out FILE]
@@ -137,6 +152,8 @@ game's manifest, or take the lines you want, and review the diff.
 |---|---|
 | an excluded module a record names or one of the game's objects references (the object and its first symbol) | error |
 | an excluded script op the scripts emit (the script compiler's `--exclude` reports it at the statement first) | error |
+| an excluded effect item the battle data's logic uses (the battle compiler's `--exclude` refuses the data first, naming it) | error |
+| an effect item this engine cannot exclude | warning |
 | a module that cannot be excluded, an item listed twice | error |
 | a module or op this engine does not have | warning (a stale exclusion) |
 | an object file the nm cannot read (Xcode's nm refuses LTO bitcode in a universal file): its references are not seen | warning |
@@ -159,10 +176,19 @@ that reaches them reads `capsule/exclude_config.h` (generated: `capsule::exclude
 | the party role port (`src/script/script_port_hal.cpp`) | a role reads 0, a write is dropped |
 | the save codec's nursery section (`src/save/save.cpp`) | an empty nursery: the bytes of a game without one |
 | the library's default script dispatch | written by `tools/script_vm.py dispatch --exclude` without the manifest's script ops (a game's own table, from its scripts, takes its place at link as before) |
+| the effect host's D-52 items (above) | `capsule::exclude::kEffectOpRecruitRate`, `kEffectRefMapKind`, `kEffectHookRecruited`, ...: their code is not built |
 
 Without `CAPSULE_EXCLUDE` every constant is false, the cut points compile to the code they replaced, and the library
 is the whole engine. The library serves one game:
 `capsule_game()` refuses a game whose `"exclude"` is not that manifest. A link that still needs a left-out module
 fails with an undefined reference in its namespace (`capsule::seq::...`): the game's code calls it where no record or
 object scan saw it, or the engine has a new reference that needs a cut point. The ctest `exclude_build` (headless
-builds) builds `tests/exclude_build` with all five modules out: a game, and a program on the default dispatch.
+builds) builds `tests/exclude_build` with all five modules and every excludable effect item out: a game, and a
+program on the default dispatch.
+
+**What it saves** (D-52, measured 2026-12-29 on a headless MinSizeRel x86-64 build of a game that plays the Starter's
+battle data under the AI, with `seq` excluded): the Starter's logic uses RecruitRate, KeepItem, `time_of_day`,
+`battle_kind`, `base_stat` and `recruited`, so its manifest can leave out `TransformsWith`, `encounter_method`,
+`map_kind` and `caught`: text 119 800 B before, 119 009 B after (791 B; `transforms_with()` and `species_caught()`
+leave the program). Without the effect lists the program's text is byte for byte the same as before D-52. GBA builds
+use the same header and are not measured yet.

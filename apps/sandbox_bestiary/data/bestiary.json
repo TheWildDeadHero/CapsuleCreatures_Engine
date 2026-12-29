@@ -1,7 +1,7 @@
 {
  "schema": "capsule.bestiary/1",
  "editor": {
-  "notes": "The bestiary sandbox's manifest: eight entries of the Starter's creatures (Sproutle twice, as its Bloom form), two dexes (national: every entry; valley: five in its own order), a parameter of every kind (category text, height number, color choice, marks flags, rival species, home area, a list of sizes) and one save parameter (met, bumped by A), four areas over the sandbox world and the habitat with overrides (Glimmet added to the ridge, Starmote hidden, Voltmink's pond removed), and the held items (the Starter's unowned_items: Tidepup's two, Glimmet's one); D-51: three spawn-rarity tiers on the habitat (common from 60%, uncommon from 40%, rare) and a reveal function (category and habitat once seen; height, color, marks, rival, home and the held items once caught; the sizes once caught and met twice)."
+  "notes": "The bestiary sandbox's manifest: eight entries of the Starter's creatures (Sproutle twice, as its Bloom form), two dexes (national: every entry; valley: five in its own order), a parameter of every kind (category text, height number, color choice, marks flags, rival species, home area, a list of sizes) and two save parameters (met, raised by A as a sighting; defeated, raised by B as a defeat), four areas over the sandbox world and the habitat with overrides (Glimmet added to the ridge, Starmote hidden, Voltmink's pond removed), and the held items (the Starter's unowned_items: Tidepup's two, Glimmet's one); D-51: three spawn-rarity tiers on the habitat (common from 60%, uncommon from 40%, rare) and a reveal function (category and habitat once seen; height, marks, rival, home and the held items once caught; the sizes once caught and met twice; D-52: the color at research level 1) and a research function (sightings on met at 1, 2 and 5, 10 points each; defeats on defeated at 1 and 3, 10 and 20 points; levels at 20, 40 and 60 points)."
  },
  "entries": [
   {"key": "sproutle", "species": "Sproutle"},
@@ -25,7 +25,8 @@
   {"name": "rival", "kind": "species"},
   {"name": "home", "kind": "area"},
   {"name": "sizes", "kind": "list", "of": "number", "bits": 8, "length": 4},
-  {"name": "met", "kind": "number", "bits": 16, "storage": "save"}
+  {"name": "met", "kind": "number", "bits": 16, "storage": "save"},
+  {"name": "defeated", "kind": "number", "bits": 8, "storage": "save"}
  ],
  "areas": [
   {"name": "meadow", "maps": ["meadow_east", "meadow_west"]},
@@ -38,10 +39,15 @@
    "tiers": [{"name": "common", "min": "60%"}, {"name": "uncommon", "min": "40%"}, {"name": "rare", "min": 0}]},
   {"name": "reveal", "kind": "reveal", "rules": [
    {"params": ["category", "habitat"], "when": "seen"},
-   {"params": ["height", "color", "marks", "rival", "home", "held"], "when": "caught"},
-   {"params": ["sizes"], "when": ["caught", {"param": "met", "at_least": 2}]}
+   {"params": ["height", "marks", "rival", "home", "held"], "when": "caught"},
+   {"params": ["sizes"], "when": ["caught", {"param": "met", "at_least": 2}]},
+   {"params": ["color"], "when": {"research_level": 1}}
   ]},
-  {"name": "held", "kind": "held_items"}
+  {"name": "held", "kind": "held_items"},
+  {"name": "research", "kind": "research", "tasks": [
+   {"name": "sightings", "event": "seen", "counter": "met", "steps": [1, 2, 5], "points": 10},
+   {"name": "defeats", "event": "defeated", "counter": "defeated", "steps": [1, 3], "points": [10, 20]}
+  ], "levels": [20, 40, 60]}
  ],
  "values": {
   "sproutle": {"category": "Seed", "height": 4, "color": "green", "marks": ["footprint"], "rival": "Emberkit",

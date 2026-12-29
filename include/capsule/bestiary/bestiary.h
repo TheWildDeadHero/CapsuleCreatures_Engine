@@ -18,6 +18,12 @@
 /// its tables: tier()), and a reveal function decides which parameters and functions an entry shows from its dex
 /// state and its save counters (shown()).
 ///
+/// D-52: a research function names tasks, each a save counter of the entry that events raise (a recruit, a foe
+/// defeated, a transformation or form change, a move used, a foe seen: raise_event(); the battle raises them through
+/// its port capsule::battle::research_event()), with steps that give points; the points reach research levels
+/// (research_points(), research_level()), which a reveal rule may ask for. Its tables come through
+/// research_data() (a weak default answers nullptr), so a build without one links no table.
+///
 /// Every function is inline over data() and reads the ROM tables with the little-endian helpers (P-19), so a program
 /// links only what it calls.
 #pragma once
@@ -53,6 +59,9 @@ inline constexpr uint32_t kTiersReserved = 3;      ///< D-51: Tiers' reserved by
 inline constexpr uint8_t kFunctionSubject = 0x80;  ///< D-51: a function's subject id: this plus its index (shown()).
 inline constexpr uint32_t kRevealTestReserved = 2; ///< D-51: RevealTest's reserved bytes (it is 8 bytes).
 inline constexpr uint32_t kMethodBits = 16;        ///< D-51: Record::methods' bits.
+inline constexpr uint16_t kAnyMove = 0xFFFF;       ///< D-52: a research task raised by every move (and no move).
+inline constexpr uint32_t kTaskReserved = 1;       ///< D-52: ResearchTask's reserved bytes (it is 12 bytes).
+inline constexpr uint8_t kNoTask = 0xFF;           ///< D-52: a task index that names none.
 ///@}
 
 /// A parameter's kind (tools/bestiary_compiler.py KINDS, in this order).
@@ -139,6 +148,7 @@ enum class RevealWhen : uint8_t
    Seen,      ///< The entry was seen (or caught: capsule::dex).
    Caught,    ///< The entry was caught.
    AtLeast,   ///< A save parameter of the entry (a counter) is at least RevealTest::at_least.
+   ResearchLevel,   ///< D-52: the entry's research level (research_level()) is at least RevealTest::at_least.
    NUM_WHENS  ///< Number of conditions.
 };
 
@@ -184,6 +194,52 @@ struct HeldItems
    uint16_t reserved;        ///< 0.
 };
 
+/// D-52: what raises a research task's counter (tools/bestiary_compiler.py TASK_EVENTS, in this order; the battle's
+/// capsule::battle::ResearchEvent has the same order).
+enum class TaskEvent : uint8_t
+{
+   Recruited,     ///< A creature of the species was recruited.
+   Defeated,      ///< A creature of the species on a side opposing the player's fainted.
+   Transformed,   ///< A creature of the species transformed into another species (counted for the one it was).
+   FormChanged,   ///< A creature of the species changed its form.
+   MoveUsed,      ///< A creature of the species used a move (either side; ResearchTask::move filters it).
+   Seen,          ///< A creature of the species on a side opposing the player's entered the field.
+   NUM_EVENTS     ///< Number of events.
+};
+
+/// D-52: one step of a research task: reached when the task's counter is at least at_least.
+struct ResearchStep
+{
+   int32_t at_least;     ///< The counter's least value.
+   uint16_t points;      ///< The points the step gives once reached.
+   uint16_t reserved;    ///< 0.
+};
+
+/// D-52: one research task: an event raises an entry's counter (a save number parameter) by one.
+struct ResearchTask
+{
+   uint16_t move;          ///< MoveUsed: the move (battle_ids.h MOVE_...), or kAnyMove.
+   uint16_t first_step;    ///< Its first step in Research::steps.
+   uint16_t first_entry;   ///< Its first entry in Research::entries.
+   uint16_t entry_count;   ///< Its entries (0: every entry).
+   TaskEvent event;        ///< What raises it.
+   uint8_t counter;        ///< The counter (bestiary_ids.h BESTIARY_PARAM_...).
+   uint8_t step_count;     ///< Its steps, the least value rising.
+   uint8_t reserved[kTaskReserved];   ///< 0.
+};
+
+/// D-52: the research function's result (tools/bestiary_compiler.py: the manifest's tasks and levels).
+struct Research
+{
+   const ResearchTask* tasks;   ///< task_count tasks (bestiary_ids.h BESTIARY_TASK_...).
+   const ResearchStep* steps;   ///< Their steps, task by task.
+   const uint16_t* entries;     ///< The entries of the tasks that name some, task by task, rising.
+   const uint32_t* levels;      ///< level_count points: level n needs levels[n - 1] points (rising).
+   uint8_t task_count;          ///< The tasks.
+   uint8_t level_count;         ///< The levels.
+   uint16_t reserved;           ///< 0.
+};
+
 /// Names for debugging (project.json "debug_names"; else Data::names is nullptr).
 struct Names
 {
@@ -222,6 +278,11 @@ const Data* data();
 /// source; the engine's weak default, src/save/save.cpp, answers nullptr).
 /// @return it, or nullptr (no bestiary, or it declares no held_items function)
 const HeldItems* held_items_data();
+
+/// D-52: the research function's result (link time: a bestiary declaring the function defines it in its generated
+/// source; the engine's weak default, src/save/save.cpp, answers nullptr).
+/// @return it, or nullptr (no bestiary, or it declares no research function)
+const Research* research_data();
 
 /// @name Entries
 ///@{
@@ -649,6 +710,145 @@ inline uint8_t tier(uint16_t entry, uint16_t area, int32_t method)
 }
 
 ///@}
+/// @name Research
+///@{
+
+/// D-52: the research function's tasks.
+/// @return their count (bestiary_ids.h NUM_BESTIARY_TASKS; 0: no research function)
+inline uint8_t task_count()
+{
+   const Research* r = research_data();
+   return r != nullptr ? r->task_count : 0;
+}
+
+/// D-52: whether a research task is one of an entry's (it names no entries, or names this one).
+/// @param task   0 to task_count() - 1
+/// @param entry  1 to entries()
+/// @return true when it is (false: no such task or entry)
+inline bool task_applies(uint8_t task, uint16_t entry)
+{
+   if (task >= task_count() || !valid(entry))
+   {
+      return false;
+   }
+   const Research& r = *research_data();
+   const ResearchTask& t = r.tasks[task];
+   for (uint16_t k = 0; k < t.entry_count; ++k)
+   {
+      if (r.entries[t.first_entry + k] == entry)
+      {
+         return true;
+      }
+   }
+   return t.entry_count == 0;
+}
+
+/// D-52: the steps of a task an entry has reached (its counter at least each step's least value).
+/// @param entry  1 to entries()
+/// @param task   0 to task_count() - 1
+/// @return 0 to the task's step count (0: not one of the entry's tasks)
+inline uint8_t task_steps(uint16_t entry, uint8_t task)
+{
+   if (!task_applies(task, entry))
+   {
+      return 0;
+   }
+   const Research& r = *research_data();
+   const ResearchTask& t = r.tasks[task];
+   const int32_t counter = number(entry, t.counter);
+   uint8_t reached = 0;
+   while (reached < t.step_count && counter >= r.steps[t.first_step + reached].at_least)
+   {
+      ++reached;   // the steps' least values rise: the first one not reached ends the run
+   }
+   return reached;
+}
+
+/// D-52: the points one task gives an entry (the points of every step it has reached).
+/// @param entry  1 to entries()
+/// @param task   0 to task_count() - 1
+/// @return the points
+inline uint32_t task_points(uint16_t entry, uint8_t task)
+{
+   const uint8_t reached = task_steps(entry, task);
+   uint32_t points = 0;
+   for (uint8_t k = 0; k < reached; ++k)
+   {
+      points += research_data()->steps[research_data()->tasks[task].first_step + k].points;
+   }
+   return points;
+}
+
+/// D-52: an entry's research points (every task's of the entry).
+/// @param entry  1 to entries()
+/// @return the points (0: no research function, or no such entry)
+inline uint32_t research_points(uint16_t entry)
+{
+   uint32_t points = 0;
+   for (uint8_t k = 0; k < task_count(); ++k)
+   {
+      points += task_points(entry, k);
+   }
+   return points;
+}
+
+/// D-52: an entry's research level: the levels whose points its research points reach.
+/// @param entry  1 to entries()
+/// @return 0 to the research's level count
+inline uint8_t research_level(uint16_t entry)
+{
+   const Research* r = research_data();
+   if (r == nullptr)
+   {
+      return 0;
+   }
+   const uint32_t points = research_points(entry);
+   uint8_t level = 0;
+   while (level < r->level_count && points >= r->levels[level])
+   {
+      ++level;
+   }
+   return level;
+}
+
+/// D-52: raises an entry's research counters for an event: every task of the entry that the event raises (and, for
+/// MoveUsed, whose move is the one used or kAnyMove) adds one to its counter, kept within the counter's range.
+/// @param entry  1 to entries()
+/// @param event  what happened
+/// @param move   MoveUsed: the move used (else kAnyMove)
+/// @return the counters raised
+inline uint8_t raise_entry(uint16_t entry, TaskEvent event, uint16_t move = kAnyMove)
+{
+   uint8_t raised = 0;
+   for (uint8_t k = 0; k < task_count(); ++k)
+   {
+      const ResearchTask& t = research_data()->tasks[k];
+      if (t.event != event || (t.move != kAnyMove && t.move != move) || !task_applies(k, entry))
+      {
+         continue;
+      }
+      add(entry, t.counter, 1);   // saturates at the counter's max (P-18)
+      ++raised;
+   }
+   return raised;
+}
+
+/// D-52: raises the research counters of a species' entry for an event (the battle's port calls it). The entry is
+/// the species' first (entry_of(): one species may fill several entries, e.g. forms; raise_entry() names one).
+/// @param event    what happened
+/// @param species  the creature's species index
+/// @param move     MoveUsed: the move used (else kAnyMove)
+/// @return the counters raised (0: no research function, or no entry of the species)
+inline uint8_t raise_event(TaskEvent event, uint16_t species, uint16_t move = kAnyMove)
+{
+   if (task_count() == 0)
+   {
+      return 0;   // no research: not even the entry search
+   }
+   return raise_entry(entry_of(species), event, move);
+}
+
+///@}
 /// @name Reveal
 ///@{
 
@@ -666,6 +866,8 @@ inline bool reveal_holds(const RevealTest& test, uint16_t entry)
       return capsule::dex::caught(entry);
    case RevealWhen::AtLeast:
       return number(entry, test.param) >= test.at_least;
+   case RevealWhen::ResearchLevel:
+      return static_cast<int32_t>(research_level(entry)) >= test.at_least;
    case RevealWhen::NUM_WHENS:
       break;
    }

@@ -2,7 +2,8 @@
 """!Tests for tools/usage_exclude.py (D-36 package 3, the exclusion manifest): the engine modules an nm listing's
 objects reference, the manifest generated from a report and those references, its check (errors, stale items,
 suggestions), its shape, the command line, and the script compiler's --exclude (small invented reports and listings;
-the test script app's scripts)."""
+the test script app's scripts); D-52: the effect VM items (generated, checked, the CMake lists) and the battle
+compiler's --exclude and effect usage (the Starter sample)."""
 from __future__ import annotations
 
 import io
@@ -19,6 +20,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
+import battle_compiler  # noqa: E402
 import script_compiler  # noqa: E402
 import usage  # noqa: E402
 import usage_exclude as ux  # noqa: E402
@@ -35,6 +37,9 @@ build/CMakeFiles/capsule_demo.dir/src/scene.cpp.o: _ZN7capsule6growth4findEi U
 build/CMakeFiles/capsule_demo.dir/src/scene.cpp.o: _ZN7capsule7storage3putEv T 0 4
 build/CMakeFiles/capsule_demo.dir/src/scene.cpp.o: memcpy U
 """
+## The Starter sample's battle data (its logic reads time_of_day, battle_kind and base_stat, emits RecruitRate and
+## KeepItem and handles recruited; it uses none of TransformsWith, encounter_method, map_kind and caught).
+STARTER = ROOT / "samples" / "starter" / "battle.json"
 ## The script VM's ops of the invented game.
 OPS = ["End", "Msg", "Nursery", "ItemGive"]
 
@@ -123,6 +128,49 @@ class ExcludeTests(unittest.TestCase):
       self.assertEqual(len(warnings), 1)
       self.assertIn("could not read 1 object file(s) (first: src/bad.o)", warnings[0])
 
+   def test_effect_items(self) -> None:
+      """!D-52: a game with battle data excludes the effect items its programs do not use; the check refuses an
+      excluded one they use, warns about one this engine cannot exclude and suggests the rest; a game without
+      battle data judges none."""
+      battle = report()
+      battle["used"] = {ux.BATTLE_CATEGORY: {"species": 3}, "effect.op": {"RecruitRate": 2, "Push8": 9},
+                        "effect.ref": {"map_kind": 1, "hp": 4}, "effect.hook": {"recruited": 1}}
+      manifest = ux.generate(battle, {}, OPS)
+      self.assertEqual(ux.names(manifest, "effect_ops"), ["TransformsWith", "KeepItem"])
+      self.assertEqual(ux.names(manifest, "effect_refs"),
+                       ["encounter_method", "battle_kind", "time_of_day", "caught", "base_stat"])
+      self.assertEqual(ux.names(manifest, "effect_hooks"), [])
+      self.assertEqual(manifest["effect_ops"][0]["reason"], ux.EFFECT_REASON)
+      self.assertEqual(ux.validate(json.loads(ux.manifest_text(manifest))), manifest)
+      self.assertEqual(ux.check(manifest, battle, {}, OPS).errors, [])
+      for key in ux.EFFECT_LISTS:   # a game without battle data judges none
+         self.assertEqual(ux.generate(report(), {}, OPS)[key], [])
+      bad = {"schema": ux.SCHEMA, "effect_ops": [{"name": "RecruitRate"}, {"name": "Damage"}],
+             "effect_refs": [{"name": "caught"}, {"name": "caught"}], "effect_hooks": [{"name": "recruited"}]}
+      found = ux.check(bad, battle, {}, OPS)
+      self.assertEqual(found.errors, ["effect_refs: caught is listed more than once",
+                                      "effect op RecruitRate is excluded but the effect programs use it 2 times",
+                                      "effect hook recruited is excluded but the effect programs use it 1 times"])
+      self.assertEqual(len(found.warnings), 1)
+      self.assertIn("effect op Damage: this engine cannot exclude it", found.warnings[0])
+      self.assertIn("effect read battle_kind: no effect program uses it; it could be excluded", found.suggestions)
+      for listed in ("map_kind", "caught"):   # used, or already excluded
+         self.assertNotIn(f"effect read {listed}: no effect program uses it; it could be excluded", found.suggestions)
+
+   def test_cmake_effect_lists(self) -> None:
+      """!D-52: cmake/exclude.cmake's CAPSULE_EXCLUDABLE_EFFECT_* are EFFECT_LISTS' names (the header's constants)."""
+      text = (ROOT / "cmake" / "exclude.cmake").read_text(encoding="utf-8")
+      for key, (_category, excludable) in ux.EFFECT_LISTS.items():
+         cmake_name = "CAPSULE_EXCLUDABLE_" + key.upper()
+         found = re.search(rf"^set\({cmake_name} ([^)]*)\)", text, re.MULTILINE)
+         self.assertIsNotNone(found, cmake_name)
+         self.assertEqual(tuple(found[1].split()), excludable)
+      # every name is one the effect compiler knows (an op, a read, a hook)
+      ec = battle_compiler.ec
+      self.assertTrue(set(ux.EFFECT_LISTS["effect_ops"][1]) <= set(ec.OP))
+      self.assertTrue(set(ux.EFFECT_LISTS["effect_refs"][1]) <= set(ec.REFS))
+      self.assertTrue(set(ux.EFFECT_LISTS["effect_hooks"][1]) <= set(ec.HOOK))
+
    def test_cmake_list(self) -> None:
       """!cmake/exclude.cmake's CAPSULE_EXCLUDABLE_MODULES is EXCLUDABLE_MODULES (step 3B compiles them out)."""
       text = (ROOT / "cmake" / "exclude.cmake").read_text(encoding="utf-8")
@@ -171,6 +219,40 @@ class CompilerTests(unittest.TestCase):
       self.assertTrue(errors)
       self.assertTrue(all(op in e.message and e.line > 0 for e in errors))
       self.assertEqual(len({(e.file, e.line) for e in errors}), len(errors))   # once per statement
+
+   def test_battle_usage_and_exclude(self) -> None:
+      """!D-52: the battle compiler records the reads and hooks of the Starter's logic, and its --exclude refuses an
+      excluded effect item the logic uses (naming it), accepts the ones it does not use and a bad manifest fails."""
+      with usage.collecting() as shared:
+         c = battle_compiler.compile_battle(STARTER, [])
+      used = usage.merge_records([battle_compiler.battle_usage(c), shared.used])
+      self.assertTrue({"time_of_day", "battle_kind", "base_stat"} <= set(used["effect.ref"]))
+      self.assertNotIn("map_kind", used["effect.ref"])
+      self.assertIn("recruited", used["effect.hook"])
+      self.assertEqual(ux.generate({"used": used}, {}, OPS)["effect_ops"],
+                       [{"name": "TransformsWith", "reason": ux.EFFECT_REASON}])
+      with tempfile.TemporaryDirectory() as tmp:
+         manifest = Path(tmp) / "exclude.json"
+         out = Path(tmp) / "battle.cpp"
+         unused = {"schema": ux.SCHEMA, "effect_ops": [{"name": "TransformsWith"}],
+                   "effect_refs": [{"name": "map_kind"}, {"name": "caught"}]}
+         manifest.write_text(json.dumps(unused), encoding="utf-8")
+         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+            status = battle_compiler.main(["x", str(STARTER), str(out), "--exclude", str(manifest)])
+         self.assertEqual(status, 0, err.getvalue())
+         used_ones = {"schema": ux.SCHEMA, "effect_ops": [{"name": "RecruitRate"}],
+                      "effect_hooks": [{"name": "recruited"}]}
+         manifest.write_text(json.dumps(used_ones), encoding="utf-8")
+         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+            status = battle_compiler.main(["x", str(STARTER), str(out), "--exclude", str(manifest)])
+         self.assertEqual(status, 1)
+         self.assertIn("effect op RecruitRate is used 1 time(s)", err.getvalue())
+         self.assertIn("effect hook recruited is used", err.getvalue())
+         manifest.write_text("{}", encoding="utf-8")
+         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+            status = battle_compiler.main(["x", str(STARTER), str(out), "--exclude", str(manifest)])
+         self.assertEqual(status, 1)
+         self.assertIn(ux.SCHEMA, err.getvalue())
 
    def test_option(self) -> None:
       """!--exclude reads the manifest; a bad one fails the compile."""

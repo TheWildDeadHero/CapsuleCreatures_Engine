@@ -878,6 +878,17 @@ with an item" a device may ask about. Record roles were readable before (`holder
 user's is plain arithmetic (`holder.role(mark) != other.role(mark) and holder.role(mark) != 0`: the other value of a
 role whose 0 means none).
 
+<a id="research-events"></a>**Research events** (D-52): the battle tells the build's research what happens through
+the link-time port `battle::research_event(event, species, move)` (the engine library's
+`src/battle/research_dex.cpp` raises the bestiary's research counters, `capsule::bestiary::raise_event()`; a
+program with the battle modules alone links `src/battle/research_none.cpp`, which does nothing; a game may define
+its own). `ResearchEvent::Seen`: a battler of a side opposing a human party's enters the field (the start's
+send-outs and every later one); `Defeated`: such a battler faints (owned or unowned); `Recruited`: every recruit
+check passed (the recruited battler's species); `Transformed`: `transform_battler()` (the species it was);
+`FormChanged`: `set_form()`; `MoveUsed`: a battler of either side uses a move (its species and the move). The
+"opposing" sides are the sides without a `Controller::Human` party; a battle without one has no foes. The calls
+draw nothing from the battle's stream and change nothing of the State, so golden runs stay as they are.
+
 **Recruit results**:
 
 - `recruit WHO BONUS rate N;` (op `RecruitRate`) passes `recruit_odds` an addend to the recruit rate: the pipeline's

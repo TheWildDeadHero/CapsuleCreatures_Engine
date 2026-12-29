@@ -254,6 +254,8 @@ add_library(capsule_engine STATIC
    src/battle/presenter_view.cpp
    # D-51: effect `holder.caught` over the dex's caught set (the bestiary's entries)
    src/battle/caught_dex.cpp
+   # D-52: the battle's research events raise the bestiary's research counters
+   src/battle/research_dex.cpp
    ${CAPSULE_RNG_SOURCES}
    src/encounter/encounter.cpp
    src/field/doors.cpp
@@ -680,8 +682,9 @@ function(capsule_game dir)
          OUTPUT  ${gen}/battle.cpp ${gen}/battle_ids.h ${usage}/battle.json
          COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/battle_compiler.py ${dir}/${battle} ${gen}/battle.cpp
                --ids ${gen}/battle_ids.h --depfile ${gen}/battle.d --platform ${CAPSULE_PLATFORM} ${page_args}
-               ${field_args} --usage ${usage}/battle.json
+               ${field_args} --usage ${usage}/battle.json ${exclude_args}
          DEPENDS ${CAPSULE_BATTLE_COMPILER_DEPENDS} ${CAPSULE_ROOT}/tools/usage.py ${CAPSULE_TEXT_DEPENDS}
+               ${CAPSULE_ROOT}/tools/usage_exclude.py ${exclude_file}
                ${dir}/${battle} ${page} ${field_depends}
          DEPFILE ${gen}/battle.d   # the structure manifest and the ruleset the manifest names
          COMMENT "Compiling battle data of ${name}")
@@ -857,6 +860,11 @@ function(capsule_game dir)
       if(debug_names)
          list(APPEND script_args --debug-names)
       endif()
+      set(script_bestiary_depends)
+      if(bestiary)   # D-52: the dex statements may name the bestiary's ids
+         list(APPEND script_args --bestiary ${bestiary_file})
+         set(script_bestiary_depends ${bestiary_file} ${CAPSULE_ROOT}/tools/bestiary_compiler.py)
+      endif()
       add_custom_command(
          OUTPUT  ${gen}/scripts.cpp ${gen}/script_ids.h ${usage}/scripts.json
          COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/script_compiler.py ${dir}/${scripts}
@@ -866,6 +874,7 @@ function(capsule_game dir)
                ${CAPSULE_ROOT}/tools/usage.py ${CAPSULE_ROOT}/tools/usage_exclude.py ${exclude_file}
                ${CAPSULE_ROOT}/tools/asset_compiler.py
                ${CAPSULE_ROOT}/tools/sequence_compiler.py ${CAPSULE_TEXT_DEPENDS} ${dir}/${scripts} ${page}
+               ${script_bestiary_depends}
          DEPFILE ${gen}/scripts.d   # the sources the manifest names
          COMMENT "Compiling scripts of ${name}")
       target_sources(${target} PRIVATE ${gen}/scripts.cpp ${gen}/script_ids.h)

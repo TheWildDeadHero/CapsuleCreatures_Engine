@@ -329,6 +329,7 @@ void move_targets(State& s, uint8_t chosen)
       targets[0] = redirected(s, i, move, targets[0]);
    }
    emit(s, EventKind::UseMove, i, n > 0 ? s.battlers[targets[0]].position : kBench, 0, move);
+   research(s, ResearchEvent::MoveUsed, i, move);   // D-52: by a battler of either side
    if (m.target == Target::Field)
    {
       mc.count = 1;

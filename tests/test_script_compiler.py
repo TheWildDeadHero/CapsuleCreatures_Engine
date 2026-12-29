@@ -3,8 +3,10 @@
 P-18) and the bank it emits."""
 from __future__ import annotations
 
+import json
 import struct
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -817,6 +819,99 @@ class DexStatements(unittest.TestCase):
                    "dex tier 1 2 -> var(v);", "dex held 1 2 -> var(v);", "dex held name 1 2 -> var(v);",
                    "dex held item 1 -> var(v);"):
          self.assertTrue(errors(compile_text(f"var v : u16;\nscript s {{ {body} }}")), body)
+
+
+## D-52: the bestiary fixture whose names the dex statements may use.
+BESTIARY = Path(__file__).resolve().parent / "data" / "bestiary" / "bestiary.json"
+
+
+class DexResearch(unittest.TestCase):
+   """D-52: `dex raise`, `dex research points|level` and the bestiary's names in the dex statements."""
+
+   def compile(self, body: str, **manifest: Any) -> sc.Compiler:
+      """One script over the bestiary fixture.
+      @param body      statements
+      @param manifest  extra manifest keys (default: the fixture's bestiary)
+      @return the Compiler
+      """
+      keys = {"bestiary": str(BESTIARY), **manifest}
+      return compile_text(f"var v : u16;\nscript s {{ {body} }}", **keys)
+
+   def code(self, body: str, **manifest: Any) -> bytes:
+      """Bytecode of one script.
+      @param body      statements
+      @param manifest  extra manifest keys
+      @return bytes
+      """
+      comp = self.compile(body, **manifest)
+      self.assertEqual(errors(comp), [])
+      o, n, _ = comp.result["scripts"][0]
+      return comp.result["code"][o:o + n]
+
+   def test_bytes(self) -> None:
+      """Raise: its result (kNoVar without one), the entry, the parameter, the amount (1 by default); research
+      points and level: the result and the entry."""
+      op, c, kind = sc.OP, sc.VM.constants, sc.DEX_KINDS.index
+      end = bytes([op["End"]])
+      var = self.code("var(v) = 0;")[1:1 + VAR_ID_BYTES]
+      no_var = sc.NO_VAR.to_bytes(VAR_ID_BYTES, "little")
+      c8 = c["kOpConst8"]
+      self.assertEqual(self.code("dex raise 3 9 2 -> var(v);"),
+                       bytes([op["Dex"], kind("raise"), 0]) + var + bytes([c8, 3, c8, 9, c8, 2]) + end)
+      self.assertEqual(self.code("dex raise 3 9;"),
+                       bytes([op["Dex"], kind("raise"), 0]) + no_var + bytes([c8, 3, c8, 9, c8, 1]) + end)
+      for word in ("research points", "research level"):
+         self.assertEqual(self.code(f"dex {word} 4 -> var(v);"),
+                          bytes([op["Dex"], kind(word), 0]) + var + bytes([c8, 4]) + end)
+
+   def test_names(self) -> None:
+      """Entries, parameters, functions, areas and dexes by name (bare or a string) are their ids; bestiary_ids.h
+      constants are constants anywhere; numbers stay valid."""
+      names = sc.load_bestiary_names(BESTIARY)
+      same = (("dex param tidepup height -> var(v);", "dex param 3 1 -> var(v);"),
+              ('dex area "glimmet" "heights" -> var(v);', "dex area 6 2 -> var(v);"),
+              ("dex number valley duskowl -> var(v);", "dex number 1 2 -> var(v);"),
+              ("dex shown sproutle habitat -> var(v);", f"dex shown 1 {names['functions']['habitat']} -> var(v);"),
+              ("dex shown sproutle color -> var(v);", "dex shown 1 3 -> var(v);"),
+              ("dex tier voltmink meadow 0 -> var(v);", "dex tier 4 0 0 -> var(v);"),
+              ("dex raise tidepup sightings;", "dex raise 3 10;"),
+              ("dex research level BESTIARY_ENTRY_CLODBUN -> var(v);", "dex research level 7 -> var(v);"),
+              ("var(v) = BESTIARY_TIER_HABITAT_RARE;", "var(v) = 2;"),
+              ("var(v) = BESTIARY_TASK_STRIKES;", "var(v) = 2;"))
+      for named, numbered in same:
+         with self.subTest(named=named):
+            self.assertEqual(self.code(named), self.code(numbered))
+
+   def test_name_refusals(self) -> None:
+      """An unknown name of the operand's space, a ROM parameter for raise, a name where a number goes, a string
+      without a bestiary; bare names without a bestiary stay unknown constants."""
+      for body, needle in (("dex param tidepup girth -> var(v);", "unknown parameter 'girth'"),
+                           ("dex area tidepup valley -> var(v);", "unknown area 'valley'"),
+                           ("dex raise tidepup height;", "unknown save parameter 'height'"),
+                           ("dex tier tidepup pond walk -> var(v);", "takes a number"),
+                           ("dex number meadow tidepup -> var(v);", "unknown dex 'meadow'"),
+                           ("dex research points nobody -> var(v);", "unknown entry 'nobody'")):
+         with self.subTest(body=body):
+            self.assertTrue(any(needle in e for e in errors(self.compile(body))), errors(self.compile(body)))
+      bare = compile_text("var v : u16;\nscript s { dex param tidepup 1 -> var(v); }")
+      self.assertTrue(any("unknown constant 'tidepup'" in e for e in errors(bare)))
+      string = compile_text('var v : u16;\nscript s { dex param "tidepup" 1 -> var(v); }')
+      self.assertTrue(any("knows no bestiary" in e for e in errors(string)))
+      for body in ("dex research -> var(v);", "dex research name 1 -> var(v);", "dex raise 1;"):
+         self.assertTrue(errors(self.compile(body)), body)
+
+   def test_compile_file_bestiary(self) -> None:
+      """compile_file(bestiary=...) gives the names without the manifest's key; the file is a dependency."""
+      with tempfile.TemporaryDirectory() as tmp:
+         d = Path(tmp)
+         (d / "scripts.json").write_text(json.dumps({"schema": "capsule.scripts/1", "sources": ["a.cscript"]}),
+                                         encoding="utf-8")
+         (d / "a.cscript").write_text("var v : u16;\nscript s { dex param tidepup height -> var(v); }",
+                                      encoding="utf-8")
+         self.assertTrue(errors(sc.compile_file(d / "scripts.json")))
+         comp = sc.compile_file(d / "scripts.json", bestiary=BESTIARY)
+         self.assertEqual(errors(comp), [])
+         self.assertIn(str(BESTIARY), comp.deps)
 
 
 class TextBuffers(unittest.TestCase):

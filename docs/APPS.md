@@ -175,7 +175,7 @@ world: the park (showcase), the meadow and the cave), with three spawn-rarity ti
 `capsule_sandbox_bestiary` (`apps/sandbox_bestiary`, shapes only) browses the sandbox's bestiary
 (`data/bestiary.json`, [Bestiary](DATA_FORMATS.md#bestiary-d-45)) on the test kit's console: eight entries of the
 Starter's creatures (Sproutle twice, as its Bloom form), two dexes (national, every entry; valley, five in its own
-order), a parameter of every kind and one save parameter (met). Its world (`data/world.json`: five one-chunk maps
+order), a parameter of every kind and two save parameters (met, defeated: D-52 research counters). Its world (`data/world.json`: five one-chunk maps
 with encounter tables for walking, swimming and a script method, in the night and the rain) is only read for the
 habitat: four areas lit on a 2 x 2 grid, each record's methods (W, S, L) and conditions (n, r) under it, `+` for an
 area the manifest adds, "habitat hidden" for Starmote. Row 10 shows the entry's held items (its `held_items`
@@ -183,18 +183,23 @@ function: the Starter species' `unowned_items`, as item id and chance, `4:50% 3:
 dex's seen and caught sets come from the bestiary. Each lit cell is filled with the entry's spawn-rarity tier there
 (C common from 60%, U uncommon from 40%, R rare; `#` an added area), each record line ends with it, and the reveal
 rules decide what the page shows: the category and the habitat once seen, the other parameters and the held items
-once caught, the sizes once caught and met twice (`???` until then; the met count is always shown); the entry's
-marks are the last cells of row 1 (`s`, `c`).
+once caught, the sizes once caught and met twice, the color at research level 1 (`???` until then; the counters are
+always shown); the entry's marks are the last cells of row 1 (`s`, `c`). D-52: row 16 shows the research: the met
+and defeated counters, the research points (`res`) and level (`L`). The research function counts sightings on met
+(steps 1, 2, 5: 10 points each) and defeats on defeated (steps 1 and 3: 10 and 20 points); levels at 20, 40 and 60.
 
 - Up / Down: the previous / next number of the dex (wrapping); L / R: the other dex (the entry stays when it has
   it).
-- A / B: the entry's met count + 1 / - 1 (kept within its range).
+- A / B: a sighting / a defeat of the entry (D-52: the research events `seen` and `defeated`,
+  `bestiary::raise_entry()`, as the battle raises them: met + 1 / defeated + 1, kept within their ranges).
 - Left / Right: toggle the entry's seen / caught mark.
 - START: write the save image; SELECT: read it back (the status and `Notes::dropped_bestiary` on row 17).
 
 Its logic is `src/browser.cpp` (no HAL); `tests/bestiary_sandbox_smoke.cpp` runs it headless over the same data
-(ctest `bestiary_sandbox_smoke`: every entry of both dexes, the dex switch, the met count across a save and load,
-the held items and their Dex port, each lit area's tier, the reveal over the marks and the met count).
+(ctest `bestiary_sandbox_smoke`: every entry of both dexes, the dex switch, the research counters across a save and
+load, the held items and their Dex port, each lit area's tier, the reveal over the marks, the met count and the
+research level, the research points and levels the events give). The battle's side of the research events is
+covered by ctest `research_battle_tests` (tests/research_battle_tests.cpp on the recruit fixture).
 
 ## Sequence sandbox
 

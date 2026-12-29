@@ -504,6 +504,37 @@ int32_t held_chance(int32_t entry, int32_t k)
    return 0;
 }
 
+/// D-52: the stub's raise: what the last raise without a result asked.
+int32_t g_raised = 0;
+constexpr int32_t kAmountScale = 100;   ///< raise() answers entry * 10 + id + amount * 100.
+
+/// D-52: the stub's raise.
+/// @param entry   the entry
+/// @param id      the parameter
+/// @param amount  the amount
+/// @return entry * kParamScale + id + amount * kAmountScale (kept in g_raised too)
+int32_t raise(int32_t entry, int32_t id, int32_t amount)
+{
+   g_raised = entry * kParamScale + id + amount * kAmountScale;
+   return g_raised;
+}
+
+/// D-52: the stub's research points.
+/// @param entry  the entry
+/// @return entry * kParamScale
+int32_t research_points(int32_t entry)
+{
+   return entry * kParamScale;
+}
+
+/// D-52: the stub's research level.
+/// @param entry  the entry
+/// @return entry + 1
+int32_t research_level(int32_t entry)
+{
+   return entry + 1;
+}
+
 } // namespace capsule::script::dex
 
 namespace capsule::script::world
@@ -2798,6 +2829,29 @@ void test_bestiary_queries()
    CHECK(script::var(VAR_OUT) == 4 + 5);                             // dex shown 4 5
 }
 
+/// D-52: `dex raise` passes its three operands (the amount 1 when left out) and stores the new value when it has a
+/// result; `dex research points|level` pass the entry; the bestiary's names (tests/data/bestiary) are its ids.
+void test_bestiary_research()
+{
+   script::clear_all();
+   script::Context c{};
+   script::start(c, SCRIPT_BESTIARY_RESEARCH);
+   CHECK(run(c) == 0);
+   constexpr int32_t kEntryTidepup = 3;    // the fixture bestiary's tidepup, height, habitat, valley, glimmet
+   constexpr int32_t kParamHeight = 1;
+   constexpr int32_t kHabitatSubject = 0x80;
+   constexpr int32_t kValley = 1;
+   constexpr int32_t kGlimmet = 6;
+   constexpr int32_t kAmount = 5;
+   CHECK(script::var(VAR_V16) == 3 * script::dex::kParamScale + 9 + script::dex::kAmountScale);   // dex raise 3 9
+   CHECK(script::dex::g_raised == 2 * script::dex::kParamScale + 4 + kAmount * script::dex::kAmountScale);
+   CHECK(script::var(VAR_V8) == 6 * script::dex::kParamScale);   // dex research points 6
+   CHECK(script::var(VAR_NUM) == 7 + 1);                         // dex research level 7
+   CHECK(script::var(VAR_ANSWER) == kEntryTidepup * script::dex::kParamScale + kParamHeight);
+   CHECK(script::var(VAR_OUT) == 1 + kHabitatSubject);            // sproutle (entry 1), the habitat function
+   CHECK(script::var(VAR_MET) == kValley + kGlimmet);
+}
+
 /// C22: `battle prepare ... event` passes kPrepareEvent; `encounters roll` answers the port's roll; `encounters on`
 /// still turns step encounters on.
 void test_battle_events()
@@ -3142,6 +3196,7 @@ int main()
    test_text_buffers();
    test_dex_queries();
    test_bestiary_queries();
+   test_bestiary_research();
    test_battle_events();
    test_clock_ops();
    test_clock_events();

@@ -665,7 +665,8 @@ but its weak `data()` (nullptr) and the save image's few lines for an absent sec
    {"name": "rival", "kind": "species"},
    {"name": "home", "kind": "area"},
    {"name": "sizes", "kind": "list", "of": "number", "bits": 8, "length": 4},
-   {"name": "defeated", "kind": "number", "bits": 16, "storage": "save"}],
+   {"name": "defeated", "kind": "number", "bits": 16, "storage": "save"},
+   {"name": "strikes", "kind": "number", "bits": 8, "storage": "save"}],
  "areas": [{"name": "meadow", "maps": ["meadow_east", "meadow_west"]}, {"name": "pond", "maps": ["pond"]},
            {"name": "ridge", "maps": []}],
  "functions": [
@@ -673,7 +674,13 @@ but its weak `data()` (nullptr) and the save image's few lines for an absent sec
     "tiers": [{"name": "common", "min": "60%"}, {"name": "uncommon", "min": "3/10"}, {"name": "rare", "min": 0}]},
    {"name": "reveal", "kind": "reveal",
     "rules": [{"params": ["category", "habitat"], "when": "seen"},
-              {"params": ["sizes"], "when": ["caught", {"param": "defeated", "at_least": 3}]}]}],
+              {"params": ["sizes"], "when": ["caught", {"param": "defeated", "at_least": 3}]},
+              {"params": ["color"], "when": {"research_level": 2}}]},
+   {"name": "research", "kind": "research",
+    "tasks": [{"name": "defeats", "event": "defeated", "counter": "defeated", "steps": [1, 3, 10], "points": 10},
+              {"name": "strikes", "event": "move_used", "move": "Strike", "counter": "strikes", "steps": [1, 5],
+               "points": [20, 30], "entries": ["sproutle"]}],
+    "levels": [10, 30, 60]}],
  "values": {"sproutle": {"category": "Seed", "height": 7, "color": "green", "sizes": [3, 5],
                          "habitat": {"add": ["ridge"], "remove": [], "hidden": false}}}}
 ```
@@ -705,7 +712,8 @@ but its weak `data()` (nullptr) and the save image's few lines for an absent sec
   yet.
 - **Areas:** named groups of the world's maps (a region map's sections: a map may be in several, an area may have
   none, for one only the overrides fill), up to 65534. A map that is not in the world is an error.
-- **Functions:** `{"name", "kind", ...}`, at most one of each kind: `habitat`, `reveal` and `held_items`. The
+- **Functions:** `{"name", "kind", ...}`, at most one of each kind: `habitat`, `reveal`, `held_items` and (D-52)
+  `research`. The
   **habitat**, for each entry, lists the areas
   where the entry's species appears in the world's encounter tables, one record per area: the **methods** it
   appears by there (bit i: the world's `encounter_methods` i) and the **conditions** every one of its appearances
@@ -733,10 +741,33 @@ but its weak `data()` (nullptr) and the save image's few lines for an absent sec
 - **Reveal** (D-51): which parameters and functions (the **subjects**) an entry shows, from its dex state and its
   save counters: `"rules"`, each `{"params": [parameter or function names], "when": W}` where `W` is `"seen"` (the
   entry was seen or caught, `capsule/dex/dex.h`), `"caught"`, `{"param": a save number parameter, "at_least": N}`,
-  or a list of these (all must hold). A subject is shown when one rule naming it holds (rules naming one subject
+  D-52 `{"research_level": N}` (the entry's research level at least N, 0-255; `"research"` may name the research
+  function, the only one: a manifest without one refuses the condition), or a list of these (all must hold). A subject is shown when one rule naming it holds (rules naming one subject
   are alternatives); a subject no rule names is always shown. The reveal function is not a subject itself (the
   habitat and held items functions are). Ids: a parameter's `BESTIARY_PARAM_*`; a function's
   `BESTIARY_FUNCTION_<NAME>` = 0x80 + its index (above every parameter id: one subject space).
+- **Research** (D-52): **tasks**, each a save counter of the entry that the engine raises on an **event**, with
+  **steps** that give **points**; the points reach **research levels**, which a reveal rule may ask for (research
+  unlocks what an entry shows). `"tasks"` (up to 254), each `{"name", "event", "counter", "steps", "points", "move",
+  "entries"}`:
+
+  | Key | Value |
+  |---|---|
+  | `event` | `recruited` (recruited: every check passed), `defeated` (a creature of the species on a side opposing the player's fainted: owned or unowned), `transformed` (a creature of the species became another species: counted for the one it was), `form_changed` (it changed its form), `move_used` (it used a move, on either side), `seen` (a creature of the species on a side opposing the player's entered the field: at the start or sent in later) |
+  | `counter` | a save number parameter of the entry (not a list): the event adds one, kept within its range (it stops at its `max`) |
+  | `steps` | 1-255 counter values, rising, each 1 to the counter's `max`: a step is reached when the counter is at least it |
+  | `points` | N (0-65535) per step, or one number per step |
+  | `move` | `move_used` only: a move of the battle manifest (default: every move) |
+  | `entries` | entry keys the task is one of (default: every entry) |
+
+  `"levels"`: up to 255 point counts, rising (both lists may be empty or left out while the research is written) (level n needs `levels[n - 1]` points; below the first, level 0). An
+  entry's **points** are the points of every reached step of its tasks; its **level** the levels its points reach.
+  Two tasks of one entry never share a counter (an event would raise it twice; tasks of different entries may). The
+  "player's side" is every side with a human-controlled party (`battle::Controller::Human`); a battle without one has
+  no foes (no `defeated`, no `seen`). The events are counted per species: the counters of the species' first entry
+  (`entry_of()`, as `holder.caught` reads), so forms in other entries count only where game code raises them itself
+  (`raise_entry()`). It takes no value in `values`. Ids: `BESTIARY_TASK_<NAME>` (its index),
+  `NUM_BESTIARY_TASKS` and `NUM_BESTIARY_RESEARCH_LEVELS` (0 without a research function).
 - **Values:** `{entry key: {parameter or function name: value}}`. Unknown entries, parameters, choices, flags,
   species and areas are errors; every message names the file and the entry or parameter.
 - **Connector blocks:** the bestiary's own `"ext"` and each area's (the `bestiary` and `area` attach points,
@@ -746,13 +777,15 @@ but its weak `data()` (nullptr) and the save image's few lines for an absent sec
 `bestiary_compiler.py BESTIARY.json --world WORLD.json` prints each entry's habitat) with the project's world,
 battle manifest, dex count, code page and `debug_names`. It writes `generated/<game>/bestiary.cpp`
 (`bestiary::data()`) and `bestiary_ids.h` (namespace `bestiary_ids`: `BESTIARY_PARAM_*`, `BESTIARY_CHOICE_*`,
-`BESTIARY_FLAG_*`, `BESTIARY_DEX_*`, `BESTIARY_AREA_*`, `BESTIARY_ENTRY_*`, `BESTIARY_FUNCTION_*`, `BESTIARY_TIER_*`
-and their `NUM_` counts), prints a line
+`BESTIARY_FLAG_*`, `BESTIARY_DEX_*`, `BESTIARY_AREA_*`, `BESTIARY_ENTRY_*`, `BESTIARY_FUNCTION_*`, `BESTIARY_TIER_*`,
+`BESTIARY_TASK_*` and their `NUM_` counts), prints a line
 with the ROM, RAM and save bytes, and records them in its usage record (`bestiary.feature`, `bestiary.bytes`).
 `tools/save_layout.py --bestiary` adds the save section to the image's size. The studio calls `load()`,
 `compile_bestiary()` (its result keeps each entry's `computed` habitat before the override beside the `records`
-after it; per record the `shares` and `tiers` of its methods; the `reveal` rules), `reveal_shown()` (an entry's
-subject by a given state, for previews) and `save_section_bytes()`.
+after it; per record the `shares` and `tiers` of its methods; the `reveal` rules; the `research`'s tasks and
+levels), `reveal_shown()` (an entry's subject by a given state, D-52 with a research level, for previews),
+`research_points()`, `research_level()` and `task_steps()` (from given counter values), `script_names()` (what the
+script compiler resolves) and `save_section_bytes()`.
 
 **ROM layout.** One byte blob holds every ROM parameter's column (a scalar's value per entry, little-endian; a
 text's offset into the text blob, identical texts stored once; a list's item offsets per entry, then its items);
@@ -764,7 +797,10 @@ each entry's first (16 bits). With a reveal, `Reveal`: one `RevealRule` (subject
 per subject a rule names, and the rules' `RevealTest`s (what, the counter, the least value: 8 bytes).
 A `held_items` function adds its own table (`HeldItems`, `held_items_data()`, only then: a weak default answers
 nullptr): the items as one list of `HeldItem`s (item, share: 4 bytes) with each entry's first one (16 bits) and the
-draw's `out_of`.
+draw's `out_of`. A `research` function likewise (`Research`, `research_data()`, weak default nullptr): its
+`ResearchTask`s (move, first step, first entry, entry count, event, counter, step count: 12 bytes), their
+`ResearchStep`s (least value, points: 8 bytes), the entries of the tasks that name some (16 bits each, rising) and
+the levels' points (32 bits each).
 
 **Run time** (`capsule/bestiary/bestiary.h`, inline over `data()`): `entries()`, `valid()`, `species(entry)`,
 `entry_of(species)`; `number()` (number, choice, flags, species, area; ROM or save), `choice()`, `flags()`, `flag()`,
@@ -774,7 +810,12 @@ draw's `out_of`.
 `held_items(entry)` (a `HeldSpan` of `HeldItem`s), `held_item(entry, k)` (0: none), `held_chance(entry, k, scale)`
 (the share scaled, by default to `kChanceScale` = 10000, hundredths of a percent); D-51 `tier_count()`,
 `tier(entry, area, method)` (`kAnyMethod`: the record's most common; `kNoTier`: none) and `shown(entry, subject)`
-(the dex's seen and caught sets and the entry's save values).
+(the dex's seen and caught sets and the entry's save values); D-52 `task_count()`, `task_applies(task, entry)`,
+`task_steps(entry, task)`, `task_points(entry, task)`, `research_points(entry)`, `research_level(entry)`,
+`raise_entry(entry, event, move)` and `raise_event(event, species, move)` (the species' first entry; both answer the
+counters raised, 0 at once without a research function). The battle raises the events through its port
+`battle::research_event()` ([Battle](BATTLE.md#research-events)); game code raises them itself for what happens
+elsewhere (a sighting in the field, a gift) with `raise_event()`, or any counter with `add()`.
 
 **Save image.** The Bestiary section (version 1, present when the bestiary has save parameters): the entry count
 (2), the save parameter count (1), per parameter its key (FNV-1a 32 of `bestiary:NAME`) and width byte (its bytes,
@@ -789,8 +830,15 @@ value), `dex area <entry> <area> -> var(v);` (1 when the habitat lists the area)
 var(v);` (0 when absent), `dex held item <entry> <k> -> var(v);` (the entry's k-th unowned held item, from 0; 0: none)
 and `dex held chance <entry> <k> -> var(v);` (its chance in hundredths of a percent); D-51 `dex tier <entry> <area>
 <method> -> var(v);` (method -1: the most common; 255: none) and `dex shown <entry> <param or function> -> var(v);`
-(1 or 0). Their operands are numbers, variables or constants: the script compiler does not read the
-bestiary, so the ids of `bestiary_ids.h` are not script names yet.
+(1 or 0); D-52 `dex raise <entry> <param> [<amount>] [-> var(v)];` (adds to a save parameter of the entry, kept in
+its range; amount 1 by default; v its new value), `dex research points <entry> -> var(v);` and `dex research level
+<entry> -> var(v);`. D-52: the script compiler reads the project's bestiary (`capsule_game()` passes it as
+`--bestiary`; a scripts manifest may name one as `"bestiary"`, and editors pass it to `compile_file()`): a bestiary
+operand may then name an entry, a parameter (a parameter or function for `dex shown`, a save parameter for `dex
+raise`), an area or a dex by its manifest name, bare or as a string (`dex param tidepup height -> var(v);`, `dex
+area "tidepup" "pond" -> var(v);`), and every `bestiary_ids.h` constant (`BESTIARY_TIER_HABITAT_RARE`,
+`BESTIARY_TASK_DEFEATS`, ...) is a constant in any operand; numbers, variables and script constants stay valid. The
+method of `dex tier` and the index of `dex held` take numbers.
 
 The bestiary's sandbox is `apps/sandbox_bestiary` ([Apps](APPS.md#bestiary-sandbox)); the map sample
 (`apps/sandbox_map`) carries the Starter's bestiary (`data/bestiary.json`).

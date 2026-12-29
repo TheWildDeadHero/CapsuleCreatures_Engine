@@ -50,9 +50,18 @@ Manifest keys:
                   tier.
       reveal      D-51: which parameters and functions (the subjects) an entry shows: "rules", each {"params":
                   [names of parameters or functions], "when": "seen" | "caught" | {"param": a save number
-                  parameter, "at_least": N} or a list of them (all must hold)}. A subject is shown when one rule
-                  naming it holds; one no rule names is always shown. "seen" holds for a caught entry too. It
-                  takes no per-entry value.
+                  parameter, "at_least": N} | D-52 {"research_level": N, "research": the research function
+                  (optional)} or a list of them (all must hold)}. A subject is shown when one rule naming it
+                  holds; one no rule names is always shown. "seen" holds for a caught entry too. It takes no
+                  per-entry value.
+      research    D-52: "tasks", each {"name", "event": one of TASK_EVENTS, "counter": a save number parameter,
+                  "steps": the counter's values, rising (1 and up, within the counter's max), "points": N per step
+                  or one number per step, "move": a battle manifest move (move_used only; default: any move),
+                  "entries": entry keys (default: every entry)}, and "levels": the points each research level
+                  needs, rising (both may be empty: a research being written). The engine adds one to an entry's
+                  counter for each event of a task of the entry (capsule::bestiary::raise_event()); an entry's
+                  points are its tasks' reached steps', its level the levels its points reach. Two tasks of one
+                  entry never share a counter. It takes no per-entry value.
       held_items  for every entry, the unowned held items of its species (the battle manifest's species
                   `unowned_items`, tools/battlec/unowned_items.py): each item with its share of the battle's draw (the
                   structure's unowned_item_roll out_of); an entry without a species, or whose species lists none, has
@@ -67,15 +76,18 @@ A map of the world with encounter tables that is in no area is reported (a warni
 of the tables that no entry has is left out.
 
 Outputs: OUT.cpp defines capsule::bestiary::data() (and, with a held_items function,
-capsule::bestiary::held_items_data()); --ids writes bestiary_ids.h (namespace bestiary_ids:
+capsule::bestiary::held_items_data(); D-52 with a research function, capsule::bestiary::research_data()); --ids
+writes bestiary_ids.h (namespace bestiary_ids:
 BESTIARY_PARAM_<NAME>, BESTIARY_CHOICE_<PARAM>_<NAME>, BESTIARY_FLAG_<PARAM>_<NAME> (bit index), BESTIARY_DEX_<NAME>,
 BESTIARY_AREA_<NAME>, BESTIARY_ENTRY_<KEY>, D-51 BESTIARY_FUNCTION_<NAME> (0x80 + its index: the reveal's subject id
-of a function), BESTIARY_TIER_<HABITAT>_<NAME> and their NUM_ counts); --usage writes a usage record (bestiary.feature:
+of a function), BESTIARY_TIER_<HABITAT>_<NAME>, D-52 BESTIARY_TASK_<NAME> and NUM_BESTIARY_RESEARCH_LEVELS, and
+their NUM_ counts); --usage writes a usage record (bestiary.feature:
 the counts; bestiary.bytes: rom, ram and save bytes). The summary line names the ROM, RAM and save bytes.
 
 Editors call load() (the checked manifest), compile_bestiary() (everything, with the derived habitat per entry before
-and after its override, and the held items per entry), describe_held() and save_section_bytes() (the save section's
-size, tools/save_layout.py).
+and after its override, and the held items per entry), describe_held(), save_section_bytes() (the save section's
+size, tools/save_layout.py), reveal_shown() and D-52 research_points(), research_level() and task_steps() (previews
+from given counters).
 """
 from __future__ import annotations
 
@@ -103,13 +115,39 @@ STORAGES = ("rom", "save")
 ## The kinds a save parameter may have (a value of up to 4 bytes).
 SAVE_KINDS = ("number", "choice", "flags", "species", "area")
 ## The function kinds the engine provides.
-FUNCTION_KINDS = ("habitat", "reveal", "held_items")
+FUNCTION_KINDS = ("habitat", "reveal", "held_items", "research")
 ## The habitat function's kind.
 HABITAT_KIND = "habitat"
 ## D-51: the reveal function's kind (which parameters an entry shows, by its dex state and save counters).
 REVEAL_KIND = "reveal"
 ## The function kind listing an entry's unowned held items (its records come from the battle manifest).
 HELD_ITEMS_KIND = "held_items"
+## D-52: the research function's kind (tasks whose counters events raise, steps giving points, levels).
+RESEARCH_KIND = "research"
+## D-52: what raises a research task's counter, in capsule::bestiary::TaskEvent order.
+TASK_EVENTS = ("recruited", "defeated", "transformed", "form_changed", "move_used", "seen")
+## D-52: the task event a move filters.
+MOVE_EVENT = "move_used"
+## D-52: most research tasks (an 8-bit task index; kNoTask stays free).
+MAX_TASKS = 254
+## D-52: most steps of one task (an 8-bit count).
+MAX_STEPS = 255
+## D-52: most points of one step (16 bits).
+MAX_STEP_POINTS = 0xFFFF
+## D-52: most research levels (an 8-bit count).
+MAX_LEVELS = 255
+## D-52: most points a level may need (32 bits).
+MAX_LEVEL_POINTS = 0xFFFFFFFF
+## D-52: most steps and task entries in all (16-bit offsets).
+MAX_RESEARCH_RECORDS = 0xFFFF
+## D-52: a task's move when every move raises it (capsule::bestiary::kAnyMove).
+ANY_MOVE = 0xFFFF
+## D-52: bytes of capsule::bestiary::Research.
+RESEARCH_STRUCT_BYTES = 20
+## D-52: bytes of one capsule::bestiary::ResearchTask.
+RESEARCH_TASK_BYTES = 12
+## D-52: bytes of one capsule::bestiary::ResearchStep.
+RESEARCH_STEP_BYTES = 8
 ## D-51: most spawn-rarity tiers of a habitat function (8-bit tier indices; kNoTier stays free).
 MAX_TIERS = 32
 ## D-51: a habitat record's method without a tier (capsule::bestiary::kNoTier: an added area, or no tiers).
@@ -118,7 +156,11 @@ NO_TIER = 0xFF
 MAX_TIER_VALUES = 0xFFFF
 ## D-51: the reveal conditions' words, in capsule::bestiary::RevealWhen order (the last is a save counter's
 ## {"param", "at_least"}).
-REVEAL_WHENS = ("seen", "caught", "at_least")
+REVEAL_WHENS = ("seen", "caught", "at_least", "research_level")
+## D-51: the reveal conditions written as a word.
+REVEAL_WORDS = ("seen", "caught")
+## D-52: the reveal condition asking a research level ({"research_level": N, "research": the function, optional}).
+RESEARCH_LEVEL = "research_level"
 ## D-51: a function's id in the reveal's subject space (bestiary_ids.h BESTIARY_FUNCTION_<NAME>): this plus its
 ## index, above every parameter id (capsule::bestiary::kFunctionSubject).
 FUNCTION_SUBJECT = 0x80
@@ -234,6 +276,12 @@ USAGE_SOURCE = "bestiary"
 VALUE_OPTIONS = ("--ids", "--world", "--battle", "--dex", "--code-page", "--depfile", "--usage")
 ## Command-line words of an option with a value.
 OPTION_WORDS = 2
+## D-52: words of one bestiary_ids.h constant line ("inline constexpr TYPE NAME = VALUE;", script_names()).
+ID_LINE_WORDS = 6
+## D-52: where the name and the value are among its words.
+ID_NAME_WORD, ID_VALUE_WORD = 3, 5
+## D-52: the words a constant line starts with.
+ID_LINE_START = ["inline", "constexpr"]
 
 ## A parsed JSON value.
 Json = Any
@@ -253,6 +301,9 @@ KEYS = {
    "reveal": {"name", "kind", "rules"},
    "reveal_rule": {"params", "when"},
    "at_least": {"param", "at_least"},
+   "research_level": {"research_level", "research"},
+   "research": {"name", "kind", "tasks", "levels"},
+   "task": {"name", "event", "move", "counter", "steps", "points", "entries"},
    "override": {"add", "remove", "hidden"},
    "number": {"name", "kind", "storage", "default", "bits", "min", "max"},
    "text": {"name", "kind", "storage", "default", "max"},
@@ -445,7 +496,8 @@ def compile_functions(raw: Json, where: str) -> list[dict[str, Any]]:
    """!The functions (their outline; a reveal function's rules are resolved by compile_reveal()).
    @param raw    the "functions" value, or None
    @param where  the file's name
-   @return [{"name", "kind"}, with a habitat's "tiers" (compile_tiers()) and a reveal's raw "rules"]
+   @return [{"name", "kind"}, with a habitat's "tiers" (compile_tiers()), a reveal's raw "rules" and a research's raw
+           "tasks" and "levels"]
    """
    raw = [] if raw is None else raw
    if not isinstance(raw, list):
@@ -467,6 +519,9 @@ def compile_functions(raw: Json, where: str) -> list[dict[str, Any]]:
          fn["tiers"] = compile_tiers(f.get("tiers"), f"{w} ({n}) tiers")
       if kind == REVEAL_KIND:    # D-51: resolved once the parameters are known
          fn["rules"] = f.get("rules")
+      if kind == RESEARCH_KIND:  # D-52: resolved once the parameters, entries and moves are known
+         fn["tasks"] = f.get("tasks")
+         fn["levels"] = f.get("levels")
       out.append(fn)
    return out
 
@@ -558,11 +613,15 @@ def compile_reveal(fn: Mapping[str, Any], functions: Sequence[Mapping[str, Any]]
       tests = []
       for j, c in enumerate(conds):
          cw = f"{w} when[{j}]"
-         if c in REVEAL_WHENS[:-1]:
+         if c in REVEAL_WORDS:
             tests.append((REVEAL_WHENS.index(c), 0, 0))
             continue
          if not isinstance(c, dict):
-            raise ManifestError(f"{cw}: \"seen\", \"caught\" or {{\"param\": counter, \"at_least\": N}}, got {c!r}")
+            raise ManifestError(f"{cw}: \"seen\", \"caught\", {{\"param\": counter, \"at_least\": N}} or "
+                                f"{{\"research_level\": N}}, got {c!r}")
+         if RESEARCH_LEVEL in c:   # D-52: the entry's research level
+            tests.append(reveal_research_test(c, functions, cw))
+            continue
          check_keys(c, "at_least", cw)
          pn = c.get("param")
          if pn not in by_param or params[by_param[pn]]["storage"] != "save" or \
@@ -571,7 +630,7 @@ def compile_reveal(fn: Mapping[str, Any], functions: Sequence[Mapping[str, Any]]
             raise ManifestError(f"{cw}: param names a save number parameter (a counter: "
                                 f"{counters or 'the manifest declares none'}), got {pn!r}")
          least = integer(c.get("at_least"), INT32_MIN, INT32_MAX, f"{cw} at_least")
-         tests.append((len(REVEAL_WHENS) - 1, by_param[pn], least))
+         tests.append((REVEAL_WHENS.index("at_least"), by_param[pn], least))
       out.append({"params": list(names), "subjects": subjects, "when": tests})
    if sum(len(r["subjects"]) for r in out) > MAX_REVEAL_RECORDS or \
          sum(len(r["subjects"]) * len(r["when"]) for r in out) > MAX_REVEAL_RECORDS:
@@ -579,15 +638,37 @@ def compile_reveal(fn: Mapping[str, Any], functions: Sequence[Mapping[str, Any]]
    return out
 
 
+def reveal_research_test(c: Mapping[str, Any], functions: Sequence[Mapping[str, Any]], where: str) -> \
+      tuple[int, int, int]:
+   """!D-52: a reveal condition asking the entry's research level: {"research_level": N, "research": the research
+   function's name (optional: there is at most one)}.
+   @param c          the condition
+   @param functions  compile_functions() result
+   @param where      location
+   @return (REVEAL_WHENS index, 0, the least level)
+   """
+   check_keys(c, RESEARCH_LEVEL, where)
+   research = next((f["name"] for f in functions if f["kind"] == RESEARCH_KIND), None)
+   if research is None:
+      raise ManifestError(f"{where}: research_level asks the research function's level, but the manifest declares "
+                          "no research function")
+   named = c.get("research", research)
+   if named != research:
+      raise ManifestError(f"{where}: research names the research function ({research!r}), got {named!r}")
+   least = integer(c.get(RESEARCH_LEVEL), 0, MAX_LEVELS, f"{where} research_level")
+   return (REVEAL_WHENS.index(RESEARCH_LEVEL), 0, least)
+
+
 def reveal_shown(rules: Sequence[Mapping[str, Any]], subject: int, seen: bool, caught: bool,
-                 counters: Mapping[int, int] | None = None) -> bool:
+                 counters: Mapping[int, int] | None = None, research_level: int = 0) -> bool:
    """!D-51: whether an entry shows a subject (capsule::bestiary::shown(), for editors' previews): a subject no rule
    names is always shown; else shown when every condition of one of the rules naming it holds.
-   @param rules     compile_reveal() result
-   @param subject   a parameter's index, or FUNCTION_SUBJECT + a function's index
-   @param seen      the entry was seen (or caught)
-   @param caught    the entry was caught
-   @param counters  the entry's save parameter values by parameter index (absent: 0)
+   @param rules           compile_reveal() result
+   @param subject         a parameter's index, or FUNCTION_SUBJECT + a function's index
+   @param seen            the entry was seen (or caught)
+   @param caught          the entry was caught
+   @param counters        the entry's save parameter values by parameter index (absent: 0)
+   @param research_level  D-52: the entry's research level (research_level())
    @return True when it is shown
    """
    named = False
@@ -595,17 +676,19 @@ def reveal_shown(rules: Sequence[Mapping[str, Any]], subject: int, seen: bool, c
       if subject not in r["subjects"]:
          continue
       named = True
-      if all(reveal_holds(t, seen, caught, counters or {}) for t in r["when"]):
+      if all(reveal_holds(t, seen, caught, counters or {}, research_level) for t in r["when"]):
          return True
    return not named
 
 
-def reveal_holds(test: tuple[int, int, int], seen: bool, caught: bool, counters: Mapping[int, int]) -> bool:
+def reveal_holds(test: tuple[int, int, int], seen: bool, caught: bool, counters: Mapping[int, int],
+                 research_level: int = 0) -> bool:
    """!D-51: whether one reveal condition holds.
-   @param test      (REVEAL_WHENS index, save parameter, least value)
-   @param seen      the entry was seen (or caught)
-   @param caught    the entry was caught
-   @param counters  the entry's save parameter values by parameter index
+   @param test            (REVEAL_WHENS index, save parameter, least value)
+   @param seen            the entry was seen (or caught)
+   @param caught          the entry was caught
+   @param counters        the entry's save parameter values by parameter index
+   @param research_level  D-52: the entry's research level
    @return True when it does
    """
    kind, param, least = test
@@ -613,7 +696,166 @@ def reveal_holds(test: tuple[int, int, int], seen: bool, caught: bool, counters:
       return seen or caught
    if REVEAL_WHENS[kind] == "caught":
       return caught
+   if REVEAL_WHENS[kind] == RESEARCH_LEVEL:
+      return research_level >= least
    return counters.get(param, 0) >= least
+
+
+# -- research -----------------------------------------------------------------------------------------------------
+
+def compile_research(fn: Mapping[str, Any], params: Sequence[Mapping[str, Any]],
+                     entries: Sequence[Mapping[str, Any]], moves: Sequence[str] | None, where: str) -> dict[str, Any]:
+   """!D-52: a research function's tasks and levels. Each task names an event, a save number parameter of the entry
+   (its counter: the event adds one to it, kept within its range), the steps (the counter's least values, rising)
+   and the points each step gives once reached; optionally the move a move_used task counts and the entries it is
+   one of (default: every entry). Two tasks of one entry never share a counter (one event would raise it twice).
+   The levels are the points each research level needs, rising.
+   @param fn       compile_functions() entry of the research function
+   @param params   compile_parameters() result
+   @param entries  compile_entries() result
+   @param moves    the battle manifest's move names (index order), or None (no battle manifest)
+   @param where    the file's name
+   @return {"name", "tasks": [{"name", "event" (TASK_EVENTS index), "move" (index or None: any), "move_name",
+           "counter" (parameter index), "counter_name", "steps": [(least, points)], "entries": entry indices (0 =
+           entry 1) or None (every entry), "entry_keys"}], "levels": [points]}
+   """
+   w0 = f"{where}: function {fn['name']!r}"
+   raw = [] if fn["tasks"] is None else fn["tasks"]
+   if not isinstance(raw, list) or len(raw) > MAX_TASKS:
+      raise ManifestError(f"{w0}: tasks lists up to {MAX_TASKS} tasks, each {{\"name\", \"event\", \"counter\", "
+                          "\"steps\", \"points\"}")
+   by_param = {p["name"]: k for k, p in enumerate(params)}
+   by_entry = {e["key"]: k for k, e in enumerate(entries)}
+   counters = [p["name"] for p in params if p["storage"] == "save" and p["kind"] == "number" and not p["list"]]
+   tasks: list[dict[str, Any]] = []
+   names: set[str] = set()
+   for i, raw_task in enumerate(raw):
+      w = f"{w0} tasks[{i}]"
+      check_keys(raw_task, "task", w)
+      n = name_of(raw_task, "name", w, names)
+      w = f"{w0} task {n!r}"
+      event = raw_task.get("event")
+      if event not in TASK_EVENTS:
+         raise ManifestError(f"{w}: event is one of {', '.join(TASK_EVENTS)}, got {event!r}")
+      cn = raw_task.get("counter")
+      if cn not in counters:
+         raise ManifestError(f"{w}: counter names a save number parameter of the entry ("
+                             f"{', '.join(counters) or 'the manifest declares none'}), got {cn!r}")
+      counter = params[by_param[cn]]
+      move = None
+      mn = raw_task.get("move")
+      if mn is not None:
+         if event != MOVE_EVENT:
+            raise ManifestError(f"{w}: move filters a {MOVE_EVENT} task only")
+         if moves is None:
+            raise ManifestError(f"{w}: move names a move of the battle manifest, but the project names none "
+                                "(\"battle\")")
+         if mn not in moves:
+            raise ManifestError(f"{w}: unknown move {mn!r} (not in the battle manifest)")
+         move = moves.index(mn)
+      steps = raw_task.get("steps")
+      if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
+         raise ManifestError(f"{w}: steps lists 1 to {MAX_STEPS} counter values, rising")
+      least = [integer(s, 1, counter["max"], f"{w} steps[{k}] (counter {cn!r} reaches {counter['max']})")
+               for k, s in enumerate(steps)]
+      if any(b <= a for a, b in zip(least, least[1:])):
+         raise ManifestError(f"{w}: steps must rise (each above the one before)")
+      pts = raw_task.get("points")
+      if isinstance(pts, list):
+         if len(pts) != len(least):
+            raise ManifestError(f"{w}: points is a number or one number per step ({len(least)})")
+         points = [integer(x, 0, MAX_STEP_POINTS, f"{w} points[{k}]") for k, x in enumerate(pts)]
+      else:
+         points = [integer(pts, 0, MAX_STEP_POINTS, f"{w} points")] * len(least)
+      keys = raw_task.get("entries")
+      chosen = None
+      if keys is not None:
+         if not isinstance(keys, list) or not keys or len(set(map(str, keys))) != len(keys):
+            raise ManifestError(f"{w}: entries lists entry keys, each once (leave it out for every entry)")
+         for k in keys:
+            if k not in by_entry:
+               raise ManifestError(f"{w}: unknown entry {k!r}")
+         chosen = sorted(by_entry[k] for k in keys)
+      tasks.append({"name": n, "event": TASK_EVENTS.index(event), "move": move, "move_name": mn,
+                    "counter": by_param[cn], "counter_name": cn, "steps": list(zip(least, points)),
+                    "entries": chosen, "entry_keys": [entries[k]["key"] for k in chosen] if chosen else None})
+   # one counter per task of an entry: one event raises it once
+   for a, x in enumerate(tasks):
+      for y in tasks[a + 1:]:
+         if x["counter"] != y["counter"]:
+            continue
+         both = set(range(len(entries))) if x["entries"] is None else set(x["entries"])
+         both &= set(range(len(entries))) if y["entries"] is None else set(y["entries"])
+         if both:
+            raise ManifestError(f"{w0}: tasks {x['name']!r} and {y['name']!r} share the counter "
+                                f"{x['counter_name']!r} on entry {entries[min(both)]['key']!r}; give each task its "
+                                "own counter")
+   if sum(len(x["steps"]) for x in tasks) > MAX_RESEARCH_RECORDS or \
+         sum(len(x["entries"] or ()) for x in tasks) > MAX_RESEARCH_RECORDS:
+      raise ManifestError(f"{w0}: too many steps or task entries (at most {MAX_RESEARCH_RECORDS} of each)")
+   raw_levels = [] if fn["levels"] is None else fn["levels"]
+   if not isinstance(raw_levels, list) or len(raw_levels) > MAX_LEVELS:
+      raise ManifestError(f"{w0}: levels lists the points of each research level (up to {MAX_LEVELS}), rising")
+   levels = [integer(x, 1, MAX_LEVEL_POINTS, f"{w0} levels[{k}]") for k, x in enumerate(raw_levels)]
+   if any(b <= a for a, b in zip(levels, levels[1:])):
+      raise ManifestError(f"{w0}: levels must rise (each needs more points than the one before)")
+   return {"name": fn["name"], "tasks": tasks, "levels": levels}
+
+
+def task_steps(research: Mapping[str, Any], task: int, entry: int, counters: Mapping[int, int]) -> int:
+   """!D-52: the steps of a task an entry has reached (capsule::bestiary::task_steps(), for editors' previews).
+   @param research  compile_research() result
+   @param task      the task's index
+   @param entry     the entry's index (0 = entry 1)
+   @param counters  the entry's save parameter values by parameter index (absent: 0)
+   @return 0 to the task's step count (0: not one of the entry's tasks)
+   """
+   x = research["tasks"][task]
+   if x["entries"] is not None and entry not in x["entries"]:
+      return 0
+   value = counters.get(x["counter"], 0)
+   reached = 0
+   while reached < len(x["steps"]) and value >= x["steps"][reached][0]:
+      reached += 1
+   return reached
+
+
+def research_points(research: Mapping[str, Any], entry: int, counters: Mapping[int, int]) -> int:
+   """!D-52: an entry's research points (capsule::bestiary::research_points()).
+   @param research  compile_research() result
+   @param entry     the entry's index (0 = entry 1)
+   @param counters  the entry's save parameter values by parameter index (absent: 0)
+   @return the points of every step its tasks reached
+   """
+   return sum(sum(points for _least, points in x["steps"][:task_steps(research, k, entry, counters)])
+              for k, x in enumerate(research["tasks"]))
+
+
+def research_level(research: Mapping[str, Any], points: int) -> int:
+   """!D-52: the research level some points reach (capsule::bestiary::research_level()).
+   @param research  compile_research() result
+   @param points    research_points()
+   @return 0 to the level count
+   """
+   return sum(1 for need in research["levels"] if points >= need)
+
+
+def battle_move_names(battle_path: Path | None, deps: list[Path] | None, sources: Sources | None) -> list[str] | None:
+   """!D-52: the battle manifest's move names (their indices: battle_ids.h MOVE_...).
+   @param battle_path  the battle manifest (resolved), or None
+   @param deps         read files list, or None
+   @param sources      in-memory manifests, or None
+   @return the names in index order, or None (no battle manifest)
+   """
+   if battle_path is None:
+      return None
+   from battlec.common import ManifestError as BattleManifestError
+   from battlec.manifest import read_battle
+   try:
+      merged, _structure = read_battle(battle_path, sources, deps)
+   except BattleManifestError as e:
+      raise ManifestError(f"battle {battle_path.name}: {e}") from None
+   return [str(m.get("name")) for m in merged.get("moves", []) if isinstance(m, dict)]
 
 
 # -- parameters ---------------------------------------------------------------------------------------------------
@@ -1035,7 +1277,7 @@ def compile_bestiary(path: str | Path, world: str | Path | None = None, battle: 
            share (Fraction) of each of its methods in bit order (an added area: ()), "tiers": likewise their tier
            indices (() without tiers), "tier_names", "computed_shares" and "computed_tiers" (the same for the
            computed records)}), "reveal" (None, or {"name", "rules": compile_reveal()}), "held_items" (None, or
-           held_items_of()),
+           held_items_of()), "research" (D-52: None, or compile_research()),
            "warnings", "save_bytes"}
    @throws ManifestError naming the file and the entry, parameter or area
    """
@@ -1169,9 +1411,18 @@ def compile_bestiary(path: str | Path, world: str | Path | None = None, battle: 
    if held_fn is not None:
       held = held_items_of(battle_path, entries, held_fn["name"], where, deps, sources)
 
+   # D-52: the research tasks (counters events raise) and levels
+   research_fn = next((f for f in functions if f["kind"] == RESEARCH_KIND), None)
+   research = None
+   if research_fn is not None:
+      moves = battle_move_names(battle_path, deps, sources) if any(
+         isinstance(x, dict) and x.get("move") is not None
+         for x in (research_fn["tasks"] if isinstance(research_fn["tasks"], list) else [])) else None
+      research = compile_research(research_fn, params, entries, moves, where)
+
    result = {"file": where, "entries": entries, "dexes": dexes, "params": params, "areas": areas,
              "functions": functions, "species": entry_species, "values": values, "habitat": habitat,
-             "reveal": reveal, "held_items": held, "warnings": warnings,
+             "reveal": reveal, "held_items": held, "research": research, "warnings": warnings,
              "species_names": species.names if species is not None else []}
    result["save_bytes"] = save_bytes(result)
    return result
@@ -1331,6 +1582,12 @@ def sizes(b: Mapping[str, Any], lay: Mapping[str, Any]) -> dict[str, int]:
    held = b.get("held_items")
    if held is not None:
       rom += HELD_ITEMS_STRUCT_BYTES + sum(len(r) for r in held["records"]) * HELD_ITEM_BYTES + (n + 1) * U16_BYTES
+   research = b.get("research")
+   if research is not None:   # D-52: the tasks, their steps and entries, the levels
+      rom += RESEARCH_STRUCT_BYTES + len(research["tasks"]) * RESEARCH_TASK_BYTES
+      rom += sum(len(x["steps"]) * RESEARCH_STEP_BYTES + len(x["entries"] or ()) * U16_BYTES
+                 for x in research["tasks"])
+      rom += len(research["levels"]) * U32_BYTES
    return {"rom": rom, "ram": lay["save_bytes"], "save": save_section_bytes(b)}
 
 
@@ -1498,6 +1755,9 @@ def emit_cpp(b: Mapping[str, Any], debug_names: bool = False) -> str:
    held = b.get("held_items")
    if held is not None:
       L += emit_held_items(held)
+   research = b.get("research")
+   if research is not None:
+      L += emit_research(research, b["params"])
    L.append("/// The build's bestiary.")
    L.append(f"const Data kBestiary = {{{n}, {len(b['areas'])}, {len(b['params'])}, {len(b['dexes'])}, 0, {params}, "
             f"kDexes, kSpecies, kRom, kTexts, {save}, {lay['save_bytes']}u, {habitat}, {reveal}, {names}}};")
@@ -1506,6 +1766,9 @@ def emit_cpp(b: Mapping[str, Any], debug_names: bool = False) -> str:
    if held is not None:
       L += ["const capsule::bestiary::HeldItems* capsule::bestiary::held_items_data()", "{",
             "   return &kHeldItems;", "}", ""]
+   if research is not None:
+      L += ["const capsule::bestiary::Research* capsule::bestiary::research_data()", "{",
+            "   return &kResearch;", "}", ""]
    return "\n".join(L)
 
 
@@ -1530,6 +1793,44 @@ def emit_held_items(held: Mapping[str, Any]) -> list[str]:
    L.append("};")
    L.append("/// The held_items function's result.")
    L.append(f"constexpr HeldItems kHeldItems = {{kHeldList, kHeldFirst, {held['out_of']}, 0}};")
+   return L
+
+
+def emit_research(research: Mapping[str, Any], params: Sequence[Mapping[str, Any]]) -> list[str]:
+   """!D-52: the research function's tables (capsule::bestiary::research_data(), defined after data()).
+   @param research  compile_bestiary()'s "research"
+   @param params    compile_parameters() result (the counters' names in comments)
+   @return lines (in the anonymous namespace)
+   """
+   event_names = ("Recruited", "Defeated", "Transformed", "FormChanged", "MoveUsed", "Seen")
+   task_lines, step_lines, entry_values = [], [], []
+   for x in research["tasks"]:
+      move = ANY_MOVE if x["move"] is None else x["move"]
+      chosen = x["entries"] or []
+      task_lines.append(f"    {{0x{move:04X}, {len(step_lines)}, {len(entry_values)}, {len(chosen)}, "
+                        f"TaskEvent::{event_names[x['event']]}, {x['counter']}, {len(x['steps'])}, {{0}}}},   "
+                        f"// {x['name']}: {params[x['counter']]['name']}")
+      step_lines += [f"    {{{least}, {points}, 0}}," for least, points in x["steps"]]
+      entry_values += [e + 1 for e in chosen]   # entries count from 1
+   L = ["/// The research's tasks: {move, first step, first entry, entries, event, counter, steps}."]
+   L.append("constexpr ResearchTask kResearchTasks[] = {")
+   L += task_lines or ["    {0xFFFF, 0, 0, 0, TaskEvent::Seen, 0, 0, {0}},"]   # none (task_count 0)
+   L.append("};")
+   L.append("/// Their steps: {the counter's least value, the points}.")
+   L.append("constexpr ResearchStep kResearchSteps[] = {")
+   L += step_lines or ["    {0, 0, 0},"]
+   L.append("};")
+   L.append("/// The entries of the tasks that name some.")
+   L.append("constexpr uint16_t kResearchEntries[] = {")
+   L += byte_lines(entry_values or [0], "{}")
+   L.append("};")
+   L.append("/// The points each research level needs.")
+   L.append("constexpr uint32_t kResearchLevels[] = {")
+   L += byte_lines(research["levels"] or [0], "{}u")
+   L.append("};")
+   L.append(f"/// The research function {research['name']!r}.")
+   L.append(f"constexpr Research kResearch = {{kResearchTasks, kResearchSteps, kResearchEntries, kResearchLevels, "
+            f"{len(research['tasks'])}, {len(research['levels'])}, 0}};")
    return L
 
 
@@ -1579,8 +1880,55 @@ def emit_ids(b: Mapping[str, Any]) -> str:
    for k, t in enumerate(h["tier_names"] if h is not None else []):
       put(f"BESTIARY_TIER_{ec.ident(fn)}_{ec.ident(t)}", "uint8_t", k, f"tier {fn}.{t}")
    L.append(f"inline constexpr int NUM_BESTIARY_TIERS = {len(h['tier_names']) if h is not None else 0};")
+   research = b.get("research")   # D-52: the research's tasks (their index) and levels
+   for k, x in enumerate(research["tasks"] if research is not None else []):
+      put(f"BESTIARY_TASK_{ec.ident(x['name'])}", "uint8_t", k, f"task {x['name']!r}")
+   L.append(f"inline constexpr int NUM_BESTIARY_TASKS = {len(research['tasks']) if research is not None else 0};")
+   L.append(f"inline constexpr int NUM_BESTIARY_RESEARCH_LEVELS = "
+            f"{len(research['levels']) if research is not None else 0};")
    L += ["", "} // namespace bestiary_ids", ""]
    return "\n".join(L)
+
+
+def script_names(path: str | Path, sources: Sources | None = None) -> dict[str, Any]:
+   """!D-52: the names scripts may give a bestiary's ids (tools/script_compiler.py), from the manifest alone (no world
+   or battle manifest): its entries, parameters, functions, areas, dexes, tiers and tasks, and every bestiary_ids.h
+   constant.
+   @param path     the capsule.bestiary/1 file
+   @param sources  in-memory manifests, or None
+   @return {"entries": {key: entry number}, "params": {name: id}, "save_params": names of the save parameters,
+           "functions": {name: subject id (FUNCTION_SUBJECT + index)}, "areas": {name: id}, "dexes": {name: id},
+           "tiers": {name: index}, "tasks": {name: index}, "ids": {bestiary_ids.h name: value}}
+   @throws ManifestError when the manifest's outline is not valid
+   """
+   data = load(path, sources)
+   where = Path(path).name
+   entries = compile_entries(data.get("entries"), where)
+   params = compile_parameters(data.get("parameters"), where)
+   functions = compile_functions(data.get("functions"), where)
+   habitat = next((f for f in functions if f["kind"] == HABITAT_KIND), None)
+   research = next((f for f in functions if f["kind"] == RESEARCH_KIND), None)
+   tasks = [x.get("name") for x in research["tasks"] if isinstance(x, dict)] \
+      if research is not None and isinstance(research["tasks"], list) else []
+   levels = research["levels"] if research is not None and isinstance(research["levels"], list) else []
+   outline = {"file": where, "entries": entries, "params": params, "functions": functions,
+              "dexes": compile_dexes(data.get("dexes"), entries, where),
+              "areas": compile_areas(data.get("areas"), where, None),
+              "habitat": {"tier_names": [x["name"] for x in habitat["tiers"]]} if habitat is not None else None,
+              "research": {"tasks": [{"name": str(n)} for n in tasks], "levels": levels} if research else None}
+   ids = {}
+   for line in emit_ids(outline).splitlines():   # "inline constexpr TYPE NAME = VALUE;"
+      words = line.rstrip(";").split()
+      if len(words) == ID_LINE_WORDS and words[:len(ID_LINE_START)] == ID_LINE_START:
+         ids[words[ID_NAME_WORD]] = int(words[ID_VALUE_WORD])
+   return {"entries": {e["key"]: k + 1 for k, e in enumerate(entries)},
+           "params": {p["name"]: k for k, p in enumerate(params)},
+           "save_params": [p["name"] for p in params if p["storage"] == "save"],
+           "functions": {f["name"]: FUNCTION_SUBJECT + k for k, f in enumerate(functions)},
+           "areas": {a["name"]: k for k, a in enumerate(outline["areas"])},
+           "dexes": {d["name"]: k for k, d in enumerate(outline["dexes"])},
+           "tiers": {n: k for k, n in enumerate(outline["habitat"]["tier_names"] if habitat is not None else [])},
+           "tasks": {str(n): k for k, n in enumerate(tasks)}, "ids": ids}
 
 
 def bestiary_usage(b: Mapping[str, Any], size: Mapping[str, int]) -> dict[str, dict[str, int]]:
@@ -1601,6 +1949,8 @@ def bestiary_usage(b: Mapping[str, Any], size: Mapping[str, int]) -> dict[str, d
       usage.count(used, "bestiary.feature", "tiers", len(b["habitat"]["tier_names"]))
    if b.get("reveal") is not None:
       usage.count(used, "bestiary.feature", "reveal_rules", len(b["reveal"]["rules"]))
+   if b.get("research") is not None:   # D-52
+      usage.count(used, "bestiary.feature", "research_tasks", len(b["research"]["tasks"]))
    for k, v in size.items():
       if v:
          usage.count(used, "bestiary.bytes", k, v)
@@ -1657,6 +2007,8 @@ def summary(b: Mapping[str, Any], size: Mapping[str, int]) -> str:
    recs = sum(len(r) for r in b["habitat"]["records"]) if b["habitat"] else 0
    held = b.get("held_items")
    held_text = f", held items {sum(len(r) for r in held['records'])}" if held is not None else ""
+   research = b.get("research")
+   held_text += f", research tasks {len(research['tasks'])}" if research is not None else ""
    return (f"bestiary: entries {len(b['entries'])}, dexes {len(b['dexes'])}, parameters {len(b['params'])}, "
            f"areas {len(b['areas'])}, habitat records {recs}{held_text}; ROM {size['rom']} B, RAM {size['ram']} B, "
            f"save {size['save']} B")

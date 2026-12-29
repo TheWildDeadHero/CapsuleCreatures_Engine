@@ -14,6 +14,8 @@
 
 #include "internal.h"
 
+#include "capsule/exclude_config.h"
+
 namespace capsule::battle::detail
 {
 
@@ -216,17 +218,28 @@ bool recruited_record(State& s, uint8_t i, monster::Record& out)
 /// @param rec     its new record
 void after_recruit(State& s, uint8_t target, monster::Record& rec)
 {
-   const uint16_t item = s.recruit.item;
-   const uint16_t owner = item < data().item_count ? data().items[item].owner : kNone16;
-   const effect::Owner* o = owner_at(owner);
-   if (o == nullptr || !effect::has_hook(*o, effect::Hook::Recruited))
+   // D-52: a build whose exclusion manifest leaves the hook out (no owner handles it: the battle compiler checks) has
+   // no code for it
+   if constexpr (!exclude::kEffectHookRecruited)
    {
-      return;   // no handler: nothing runs, the record stays as made
+      const uint16_t item = s.recruit.item;
+      const uint16_t owner = item < data().item_count ? data().items[item].owner : kNone16;
+      const effect::Owner* o = owner_at(owner);
+      if (o == nullptr || !effect::has_hook(*o, effect::Hook::Recruited))
+      {
+         return;   // no handler: nothing runs, the record stays as made
+      }
+      s.recruit_record = &rec;
+      run_own(s, owner, effect::Hook::Recruited, target, s.recruit.user, 0, kNone16);
+      s.recruit_record = nullptr;
+      keep_battle_state(s.battlers[target], rec);
    }
-   s.recruit_record = &rec;
-   run_own(s, owner, effect::Hook::Recruited, target, s.recruit.user, 0, kNone16);
-   s.recruit_record = nullptr;
-   keep_battle_state(s.battlers[target], rec);
+   else
+   {
+      (void)s;
+      (void)target;
+      (void)rec;
+   }
 }
 
 /// Puts a recruited record where it goes: the user's party, else the storage boxes.
@@ -342,6 +355,7 @@ effect::Outcome recruit_battler(State& s, uint8_t target, int32_t bonus, int32_t
       return effect::Outcome{0, false, false, false};
    }
    moment(s, RecruitMoment::Recruited, target, passed, message_of(RecruitMoment::Recruited));
+   research(s, ResearchEvent::Recruited, target);   // D-52
    s.recruit.battler = target;
    after_recruit(s, target, rec);   // D-51: the device's `on recruited` handler on the new record
    place(s, target, rec);

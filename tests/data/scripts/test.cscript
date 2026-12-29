@@ -481,6 +481,16 @@ script bestiary_queries {
     dex tier 2 1 3 -> var(v8);
     dex shown 4 5 -> var(out);
 }
+// D-52: the research statements and the bestiary's names (the manifest names tests/data/bestiary)
+script bestiary_research {
+    dex raise 3 9 -> var(v16);
+    dex raise 2 4 5;
+    dex research points 6 -> var(v8);
+    dex research level 7 -> var(num);
+    dex param tidepup height -> var(answer);
+    dex shown "sproutle" habitat -> var(out);
+    dex number valley BESTIARY_ENTRY_GLIMMET -> var(met);
+}
 script battle_events {
     battle prepare 4 5 item 6 event;
     encounters roll 3 -> var(v8);

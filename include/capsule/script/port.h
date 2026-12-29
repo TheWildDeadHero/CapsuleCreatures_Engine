@@ -846,7 +846,7 @@ int32_t poll();
 /// engine's records (capsule/dex/dex.h: every entry for both counts, the id as the entry); "regional", "complete"
 /// and the national mode are the game's own rules (0 and nothing by default). D-45: param(), in_area(), number(),
 /// held_item() and held_chance() answer from the project's bestiary (capsule/bestiary/bestiary.h; 0 without one);
-/// D-51: tier() and shown() too.
+/// D-51: tier() and shown() too; D-52: raise(), research_points() and research_level().
 namespace capsule::script::dex
 {
 
@@ -920,6 +920,24 @@ int32_t tier(int32_t entry, int32_t area, int32_t method);
 /// @param subject  the parameter (BESTIARY_PARAM_...) or function (BESTIARY_FUNCTION_...)
 /// @return 1 or 0
 int32_t shown(int32_t entry, int32_t subject);
+
+/// D-52: adds to a bestiary entry's save parameter, kept within its range (`dex raise`; default:
+/// capsule::bestiary::add(): a research counter the game raises itself).
+/// @param entry   the bestiary entry
+/// @param id      the save parameter (BESTIARY_PARAM_...)
+/// @param amount  what to add (negative: take away)
+/// @return its new value, or 0 (no such entry, or not a save parameter)
+int32_t raise(int32_t entry, int32_t id, int32_t amount);
+
+/// D-52: a bestiary entry's research points (`dex research points`; default: capsule::bestiary::research_points()).
+/// @param entry  the bestiary entry
+/// @return the points (0: no research function)
+int32_t research_points(int32_t entry);
+
+/// D-52: a bestiary entry's research level (`dex research level`; default: capsule::bestiary::research_level()).
+/// @param entry  the bestiary entry
+/// @return the level (0: none reached, or no research function)
+int32_t research_level(int32_t entry);
 
 } // namespace capsule::script::dex
 

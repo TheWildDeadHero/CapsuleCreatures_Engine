@@ -797,6 +797,30 @@ RecruitOdds recruit_odds_preview(const State& s, uint8_t user, uint8_t target, i
 /// @param species  species index
 /// @return true when it is caught
 bool species_caught(uint16_t species);
+
+/// What the battle tells the research port (D-52; capsule/bestiary/bestiary.h TaskEvent has the same order).
+enum class ResearchEvent : uint8_t
+{
+   Recruited,     ///< A battler was recruited (every check passed): its species.
+   Defeated,      ///< A battler of a side opposing a human party's fainted.
+   Transformed,   ///< A battler transformed into another species: the species it was.
+   FormChanged,   ///< A battler changed its form.
+   MoveUsed,      ///< A battler (either side) used a move.
+   Seen,          ///< A battler of a side opposing a human party's entered the field (at the start or later).
+   NUM_EVENTS     ///< Number of events.
+};
+
+/// Tells the build's research about a battle event (D-52: the bestiary's research tasks count them). A link-time
+/// port: the engine library's src/battle/research_dex.cpp raises the bestiary's counters (capsule::bestiary::
+/// raise_event(): nothing without a research function); a program with the battle modules alone links
+/// src/battle/research_none.cpp (nothing). The battle calls it when the event happens, never in a preview, and draws
+/// nothing for it (a battle's stream and its golden runs stay as they are). "A side opposing a human party's": a
+/// side other than every side with a Controller::Human party (a battle without one has no foes).
+/// @param event    what happened
+/// @param species  the battler's species index (Transformed: the species it was)
+/// @param move     MoveUsed: the move used (else kNone16)
+void research_event(ResearchEvent event, uint16_t species, uint16_t move);
+
 /// Damage of a self-hit (a confused battler hitting itself) at Rules::self_hit_power.
 /// @param s        the battle
 /// @param battler  battler index

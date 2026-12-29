@@ -2471,3 +2471,11 @@ CAPSULE_WEAK const capsule::bestiary::HeldItems* capsule::bestiary::held_items_d
 {
    return nullptr;
 }
+
+/// D-52: the engine's default: no research function (a bestiary that declares one defines it in its generated source,
+/// beside data()).
+/// @return nullptr
+CAPSULE_WEAK const capsule::bestiary::Research* capsule::bestiary::research_data()
+{
+   return nullptr;
+}

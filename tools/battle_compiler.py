@@ -5,10 +5,15 @@ the creature record layout (capsule::monster::kLayout).
 
     battle_compiler.py <battle.json> <out.cpp> [--ids <out.h>] [--depfile <out.d>]
                        [--code-page <page.json>] [--platform <name>] [--scripts <scripts.json>]
-                       [--usage <usage/GAME/battle.json>]
+                       [--usage <usage/GAME/battle.json>] [--exclude <exclude.json>]
 
---usage writes a usage record (capsule.usage/1, tools/usage.py): the battle data's parts (battle.feature) and the
-instructions its effect programs emit (effect.op).
+--usage writes a usage record (capsule.usage/1, tools/usage.py): the battle data's parts (battle.feature), the
+instructions its effect programs emit (effect.op) and (D-52) the reads its programs and point handlers make
+(effect.ref) and the hooks its owners handle (effect.hook).
+
+--exclude names the game's exclusion manifest (capsule.exclude/1, tools/usage_exclude.py): an effect op, read or hook
+it excludes that the battle data's logic uses is an error naming it and its uses (the engine library a build with
+CAPSULE_EXCLUDE compiles leaves those out, D-52).
 
 Texts (names, messages) are encoded with the game's code page
 (tools/text_encoder.py; --code-page, default the engine's ASCII page);
@@ -788,10 +793,58 @@ def field_placeholders(scripts: str | Path | None, codepage: text_encoder.CodePa
    return dict(fp.codes)
 
 
+## D-52: the usage categories of the reads the effect logic makes and the hooks its owners handle (the effect ops'
+## is effect_compiler.USAGE_CATEGORY, noted as they are emitted).
+EFFECT_REF_CATEGORY = "effect.ref"
+## The hooks' category.
+EFFECT_HOOK_CATEGORY = "effect.hook"
+## The ops that read or write a ref (their first operand is its REFS index).
+REF_OPS = ("Get", "Set")
+## A pure point handler IR node reading a ref: ("get", REFS index, ...).
+IR_GET = "get"
+
+
+def _ir_refs(node: Any, into: dict[str, dict[str, int]]) -> None:
+   """!Counts the refs a pure point handler's IR reads (nested tuples, lists and dicts; battlec.emit.reads_ref()).
+   @param node  IR node
+   @param into  usage categories to count into
+   @return None
+   """
+   if isinstance(node, (tuple, list)):
+      if len(node) > 1 and node[0] == IR_GET and isinstance(node[1], int) and 0 <= node[1] < len(ec.REFS):
+         usage.count(into, EFFECT_REF_CATEGORY, ec.REFS[node[1]])
+      for n in node:
+         _ir_refs(n, into)
+   elif isinstance(node, dict):
+      for n in node.values():
+         _ir_refs(n, into)
+
+
+def effect_usage(c: Mapping[str, Any]) -> dict[str, dict[str, int]]:
+   """!The reads compiled effect logic makes and the hooks its owners handle (D-52): every Get / Set of the bank's
+   programs and every get of the point handlers (which compile to C++, not to the bank), and every hook handler.
+   @param c  compile_battle()'s result
+   @return {"effect.ref": ref -> uses, "effect.hook": hook -> handlers} (empty categories left out)
+   """
+   used: dict[str, dict[str, int]] = {}
+   bank = c.get("effects", {}).get("bank") if isinstance(c.get("effects"), Mapping) else None
+   if bank is not None:
+      for _at, name, values in ec.instructions(bank.code):
+         if name in REF_OPS and 0 <= values[0] < len(ec.REFS):
+            usage.count(used, EFFECT_REF_CATEGORY, ec.REFS[values[0]])
+      for hook, flags, _program in bank.handlers:
+         if not flags & ec.HANDLER_POINT and 0 <= hook < len(ec.HOOKS):
+            usage.count(used, EFFECT_HOOK_CATEGORY, ec.HOOKS[hook]["name"])
+   for entry in c.get("point_handlers", []):
+      _ir_refs(entry.get("ir"), used)
+   return used
+
+
 def battle_usage(c: Mapping[str, Any]) -> dict[str, dict[str, int]]:
    """!What compiled battle data uses (a usage record's categories, tools/usage.py).
    @param c  compile_battle()'s result
-   @return {"battle.feature": part -> entries (BATTLE_COUNTED) or 1 (BATTLE_SECTIONS present)}
+   @return {"battle.feature": part -> entries (BATTLE_COUNTED) or 1 (BATTLE_SECTIONS present), and effect_usage()'s
+           categories}
    """
    used: dict[str, dict[str, int]] = {}
    for key in BATTLE_COUNTED:
@@ -800,7 +853,34 @@ def battle_usage(c: Mapping[str, Any]) -> dict[str, dict[str, int]]:
    for key in BATTLE_SECTIONS:
       if c.get(key):
          usage.count(used, "battle.feature", key)
+   for category, names in effect_usage(c).items():
+      for name, n in names.items():
+         usage.count(used, category, name, n)
    return used
+
+
+def excluded_uses(manifest_path: str | Path, used: Mapping[str, Mapping[str, int]]) -> list[str]:
+   """!The effect items an exclusion manifest leaves out that the battle data's logic uses (D-52, --exclude).
+   @param manifest_path  the capsule.exclude/1 manifest
+   @param used           the compile's usage categories (battle_usage() merged with the emitted ops)
+   @return one message per item ([] when none)
+   @throws ManifestError when the manifest does not read
+   """
+   import usage_exclude   # local: only builds with an exclusion manifest need it
+   try:
+      manifest = usage_exclude.load(Path(manifest_path))
+   except usage_exclude.ExcludeError as e:
+      raise ManifestError(str(e)) from None
+   out = []
+   for key, names in usage_exclude.effect_names(manifest).items():
+      category = usage_exclude.EFFECT_LISTS[key][0]
+      for name in names:
+         n = used.get(category, {}).get(name, 0)
+         if n:
+            out.append(f"{usage_exclude.EFFECT_WORDS[key]} {name} is used {n} time(s) by the battle data's logic, "
+                       f"but {Path(manifest_path).name} excludes it ({key}): take it out of the manifest, or out of "
+                       "the logic")
+   return out
 
 
 def main(argv: Sequence[str]) -> int:
@@ -815,7 +895,7 @@ def main(argv: Sequence[str]) -> int:
       print(f"error: {e}", file=sys.stderr)
       return 1
    opts = {}
-   for flag in ("--depfile", "--ids", "--platform", "--scripts", "--usage"):
+   for flag in ("--depfile", "--ids", "--platform", "--scripts", "--usage", "--exclude"):
       if flag in args:
          i = args.index(flag)
          if i + 1 >= len(args):
@@ -833,16 +913,21 @@ def main(argv: Sequence[str]) -> int:
          c = compile_battle(src, deps, codepage=codepage, platform=opts.get("--platform"),
                             scripts=opts.get("--scripts"))
       ids = emit_ids(src.name, c) if "--ids" in opts else None
+      used = usage.merge_records([battle_usage(c), shared.used])
+      refused = excluded_uses(opts["--exclude"], used) if "--exclude" in opts else []
    except (ManifestError, KeyError, TypeError, ValueError) as e:
       print(f"{src}: error: {e}", file=sys.stderr)
+      return 1
+   if refused:
+      for message in refused:
+         print(f"{src}: error: {message}", file=sys.stderr)
       return 1
    write_if_changed(dst, emit(src.name, c))
    if ids is not None:
       write_if_changed(Path(opts["--ids"]), ids)
    if "--usage" in opts:
       usage_path = Path(opts["--usage"])
-      usage.write_record(usage_path, usage.game_of(usage_path), USAGE_SOURCE,
-                         usage.merge_records([battle_usage(c), shared.used]))
+      usage.write_record(usage_path, usage.game_of(usage_path), USAGE_SOURCE, used)
    if "--depfile" in opts:
       def esc(p: Path) -> str:
          """!A path as a Make depfile writes it (forward slashes, spaces escaped)."""

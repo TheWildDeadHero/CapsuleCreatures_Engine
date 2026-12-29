@@ -14,7 +14,11 @@
 ///     `dex held item` / `dex held chance` without a held_items function;
 ///   - D-51: the habitat's spawn-rarity tiers (per method, the most common of a record, none for an added area) and
 ///     the reveal rules over the dex's seen and caught sets (this test's own dex, switched on for those checks only:
-///     the save checks run without one) and a save counter; `dex tier` and `dex shown`.
+///     the save checks run without one) and a save counter; `dex tier` and `dex shown`;
+///   - D-52: the research function (tasks, steps, points, levels; raising by events, the move filter, the tasks'
+///     entries, the counter's range), a research level in a reveal rule, the engine library's battle port
+///     (src/battle/research_dex.cpp) and the Dex statement's `dex raise` and `dex research points|level`.
+#include "capsule/battle/battle.h"
 #include "capsule/bestiary/bestiary.h"
 #include "capsule/dex/dex.h"
 #include "capsule/hal/save.h"
@@ -214,9 +218,12 @@ void test_save_parameters()
    CHECK(!bs::set(0, BESTIARY_PARAM_DEFEATED, 1));
    CHECK(bs::number(BESTIARY_ENTRY_SPROUTLE, BESTIARY_PARAM_HEIGHT) == 7);
    CHECK(bs::number(BESTIARY_ENTRY_CLODBUN, BESTIARY_PARAM_DEFEATED) == 0);   // the other entries untouched
-   // the section's size: head, two parameters, 7 entries of 2 + 1 bytes
+   // the section's size: head, four parameters (D-52: the research's two 1-byte counters), 7 entries of
+   // 2 + 1 + 1 + 1 bytes
+   constexpr uint32_t kSaveParams = 4;
+   constexpr uint32_t kEntryBytes = 5;
    CHECK(save::section_size(save::Section::Bestiary) ==
-         save::kBestiaryHeadBytes + 2 * save::kBestiaryParamBytes + NUM_BESTIARY_ENTRIES * 3);
+         save::kBestiaryHeadBytes + kSaveParams * save::kBestiaryParamBytes + NUM_BESTIARY_ENTRIES * kEntryBytes);
 
    // a round trip
    CHECK(save::write(none()) == save::Status::Ok);
@@ -306,10 +313,10 @@ void test_reveal()
    std::memset(g_caught, 0, sizeof(g_caught));
    bs::clear();
    constexpr uint16_t e = BESTIARY_ENTRY_SPROUTLE;
-   CHECK(bs::shown(e, BESTIARY_PARAM_COLOR));             // no rule names it
+   CHECK(bs::shown(e, BESTIARY_PARAM_MARKS));             // no rule names it
    CHECK(!bs::shown(e, BESTIARY_PARAM_CATEGORY));         // unseen
    CHECK(!bs::shown(e, BESTIARY_FUNCTION_HABITAT));
-   CHECK(!bs::shown(0, BESTIARY_PARAM_COLOR));            // no such entry
+   CHECK(!bs::shown(0, BESTIARY_PARAM_MARKS));            // no such entry
    dex::mark(false, e, true);
    CHECK(bs::shown(e, BESTIARY_PARAM_CATEGORY) && bs::shown(e, BESTIARY_FUNCTION_HABITAT));
    CHECK(!bs::shown(e, BESTIARY_PARAM_HEIGHT));           // caught only
@@ -327,11 +334,75 @@ void test_reveal()
    CHECK(bs::shown(e, BESTIARY_PARAM_SIZES));             // the second rule: 10 defeats
    namespace port = capsule::script::dex;
    CHECK(port::shown(e, BESTIARY_PARAM_SIZES) == 1 && port::shown(e, BESTIARY_PARAM_HEIGHT) == 0);
-   CHECK(port::shown(-1, BESTIARY_PARAM_COLOR) == 0);
+   CHECK(port::shown(-1, BESTIARY_PARAM_MARKS) == 0);
    CHECK(port::tier(BESTIARY_ENTRY_VOLTMINK, BESTIARY_AREA_MEADOW, 0) == BESTIARY_TIER_HABITAT_RARE);
    CHECK(port::tier(BESTIARY_ENTRY_TIDEPUP, BESTIARY_AREA_POND, -1) == BESTIARY_TIER_HABITAT_COMMON);
    CHECK(port::tier(BESTIARY_ENTRY_GLIMMET, BESTIARY_AREA_HEIGHTS, -1) == bs::kNoTier);
    bs::clear();
+   g_dex_on = false;
+}
+
+/// D-52: the research function: the tasks' steps and points, the levels, raising by events (the move filter, the
+/// tasks' entries, the counters' range), the research level in a reveal rule, the engine library's battle port and the
+/// Dex statement's port (`dex raise`, `dex research points|level`).
+void test_research()
+{
+   namespace dex = capsule::dex;
+   namespace port = capsule::script::dex;
+   constexpr uint16_t kStrike = 0;      // the Starter's move Strike (the strikes task's move)
+   constexpr uint16_t kFireball = 2;    // another move
+   constexpr int32_t kMostDefeats = 65535;   // the defeated counter's max
+   g_dex_on = true;
+   std::memset(g_seen, 0, sizeof(g_seen));
+   std::memset(g_caught, 0, sizeof(g_caught));
+   bs::clear();
+   CHECK(bs::research_data() != nullptr && bs::task_count() == NUM_BESTIARY_TASKS && NUM_BESTIARY_TASKS == 3);
+   CHECK(NUM_BESTIARY_RESEARCH_LEVELS == 3);
+   constexpr uint16_t e = BESTIARY_ENTRY_SPROUTLE;
+   CHECK(bs::research_points(e) == 0 && bs::research_level(e) == 0);
+   CHECK(bs::task_applies(BESTIARY_TASK_STRIKES, e) && !bs::task_applies(BESTIARY_TASK_STRIKES, BESTIARY_ENTRY_TIDEPUP));
+   CHECK(!bs::task_applies(bs::kNoTask, e) && !bs::task_applies(BESTIARY_TASK_DEFEATS, 0));
+
+   // a defeat: one step of defeats (10 points), level 1
+   CHECK(bs::raise_event(bs::TaskEvent::Defeated, bs::species(e)) == 1);
+   CHECK(bs::number(e, BESTIARY_PARAM_DEFEATED) == 1 && bs::task_steps(e, BESTIARY_TASK_DEFEATS) == 1);
+   CHECK(bs::research_points(e) == 10 && bs::research_level(e) == 1);
+   // sightings: the first step at 2 (5 points), the second at 5 (15 more)
+   bs::raise_event(bs::TaskEvent::Seen, bs::species(e));
+   CHECK(bs::task_points(e, BESTIARY_TASK_SIGHTINGS) == 0);
+   bs::raise_event(bs::TaskEvent::Seen, bs::species(e));
+   CHECK(bs::task_points(e, BESTIARY_TASK_SIGHTINGS) == 5 && bs::research_points(e) == 15);
+   // the move filter: another move raises nothing; Strike raises the strikes counter (20 points: level 2)
+   CHECK(bs::raise_event(bs::TaskEvent::MoveUsed, bs::species(e), kFireball) == 0);
+   CHECK(bs::raise_event(bs::TaskEvent::MoveUsed, bs::species(e), kStrike) == 1);
+   CHECK(bs::research_points(e) == 35 && bs::research_level(e) == 2);
+   CHECK(!bs::shown(BESTIARY_ENTRY_DUSKOWL, BESTIARY_PARAM_COLOR) && bs::shown(e, BESTIARY_PARAM_COLOR));
+   // an entry the strikes task does not name; an event no task counts
+   CHECK(bs::raise_entry(BESTIARY_ENTRY_TIDEPUP, bs::TaskEvent::MoveUsed, kStrike) == 0);
+   CHECK(bs::raise_event(bs::TaskEvent::Recruited, bs::species(e)) == 0);
+   CHECK(bs::raise_event(bs::TaskEvent::Seen, bs::kNoValue) == 0);   // no entry of that species
+   // the counter's range: saturates at its max; every step reached
+   bs::set(e, BESTIARY_PARAM_DEFEATED, kMostDefeats);
+   bs::raise_event(bs::TaskEvent::Defeated, bs::species(e));
+   CHECK(bs::number(e, BESTIARY_PARAM_DEFEATED) == kMostDefeats && bs::task_steps(e, BESTIARY_TASK_DEFEATS) == 3);
+   CHECK(bs::research_points(e) == 3 * 10 + 5 + 20 && bs::research_level(e) == 2);
+   // the battle's port in the engine library (src/battle/research_dex.cpp): the species' first entry
+   capsule::battle::research_event(capsule::battle::ResearchEvent::Seen, bs::species(BESTIARY_ENTRY_DUSKOWL),
+                                   capsule::battle::kNone16);
+   CHECK(bs::number(BESTIARY_ENTRY_DUSKOWL, BESTIARY_PARAM_SIGHTINGS) == 1);
+   capsule::battle::research_event(capsule::battle::ResearchEvent::MoveUsed, bs::species(BESTIARY_ENTRY_DUSKOWL),
+                                   kStrike);
+   CHECK(bs::number(BESTIARY_ENTRY_DUSKOWL, BESTIARY_PARAM_STRIKES) == 1);
+   // the Dex statement's port
+   CHECK(port::research_points(e) == static_cast<int32_t>(bs::research_points(e)));
+   CHECK(port::research_level(e) == 2 && port::research_level(-1) == 0);
+   CHECK(port::raise(BESTIARY_ENTRY_TIDEPUP, BESTIARY_PARAM_SIGHTINGS, 5) == 5);
+   CHECK(port::research_points(BESTIARY_ENTRY_TIDEPUP) == 20 && port::research_level(BESTIARY_ENTRY_TIDEPUP) == 1);
+   CHECK(port::raise(BESTIARY_ENTRY_TIDEPUP, BESTIARY_PARAM_SIGHTINGS, -1) == 4);
+   CHECK(port::raise(BESTIARY_ENTRY_TIDEPUP, BESTIARY_PARAM_HEIGHT, 1) == 0);   // a ROM parameter
+   CHECK(port::raise(-1, BESTIARY_PARAM_SIGHTINGS, 1) == 0);
+   bs::clear();
+   CHECK(bs::research_points(e) == 0);
    g_dex_on = false;
 }
 
@@ -361,6 +432,7 @@ int main(int argc, char** argv)
    test_script_port();
    test_tiers();
    test_reveal();
+   test_research();
    std::printf("bestiary tests: %d checks, %d failures\n", g_checks, g_failures);
    return g_failures == 0 ? 0 : 1;
 }

@@ -4,9 +4,10 @@
 /// (tests/bestiary_sandbox_smoke.cpp) run the same code over the sandbox's bestiary (data/bestiary.json).
 ///
 /// The browser holds a dex and a cursor in it: the cursor's entry is the one shown (its parameters, its habitat on
-/// the area grid). Bumping changes the entry's save parameter (met); saving and loading go through the engine save
-/// image. D-51: the entry's seen and caught marks (the dex's sets) decide what it shows (the bestiary's reveal
-/// rules), and each lit area carries the entry's spawn-rarity tier there.
+/// the area grid). Saving and loading go through the engine save image. D-51: the entry's seen and caught marks (the
+/// dex's sets) decide what it shows (the bestiary's reveal rules), and each lit area carries the entry's spawn-rarity
+/// tier there. D-52: sightings and defeats are research events (capsule::bestiary::raise_event(), as the battle
+/// raises them): they raise the entry's counters (met, defeated), whose steps give research points and a level.
 #pragma once
 
 #include "capsule/save/save.h"
@@ -23,8 +24,8 @@ enum class Action : uint8_t
    Down,        ///< The next number.
    PrevDex,     ///< The previous dex (the cursor keeps its entry when the dex has it, else goes to number 1).
    NextDex,     ///< The next dex.
-   Bump,        ///< The entry's met count + 1 (a save parameter).
-   Unbump,      ///< Its met count - 1.
+   Sighting,    ///< D-52: a sighting of the entry's species (its research's seen event: the met count + 1).
+   Defeat,      ///< D-52: a defeat of one (the defeated event: the defeated count + 1).
    Save,        ///< Writes the save image.
    Load,        ///< Reads it back.
    Reset,       ///< Every save parameter to its default and every dex mark clear (a new game).
@@ -81,5 +82,15 @@ uint8_t tier(const Browser& b, uint16_t area);
 /// @param subject  bestiary_ids.h BESTIARY_PARAM_... or BESTIARY_FUNCTION_...
 /// @return true when it does
 bool shown(const Browser& b, uint8_t subject);
+
+/// D-52: the shown entry's research points.
+/// @param b  the browser
+/// @return the points
+uint32_t research_points(const Browser& b);
+
+/// D-52: the shown entry's research level.
+/// @param b  the browser
+/// @return the level (0: none reached)
+uint8_t research_level(const Browser& b);
 
 } // namespace sandbox_bestiary
