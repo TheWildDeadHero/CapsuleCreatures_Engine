@@ -370,6 +370,7 @@ bool transform_battler(State& s, uint8_t i, uint16_t into)
    }
    restat(s, i);
    emit(s, EventKind::Transform, i, kBench, growth::kTransformDone, from, into);
+   research_event(ResearchEvent::Transformed, from, kNone16);   // D-52: counted for the species it was
    return true;
 }
 
@@ -395,6 +396,7 @@ bool set_form(State& s, uint8_t i, uint8_t form)
    }
    restat(s, i);
    emit(s, EventKind::Transform, i, kBench, growth::kTransformForm, form, old);
+   research(s, ResearchEvent::FormChanged, i);   // D-52
    return true;
 }
 

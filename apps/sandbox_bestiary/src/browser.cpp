@@ -81,11 +81,11 @@ void act(Browser& b, Action a)
    case Action::NextDex:
       go_to_dex(b, static_cast<uint8_t>((b.dex + 1) % dexes));
       break;
-   case Action::Bump:
-      bs::add(entry(b), bestiary_ids::BESTIARY_PARAM_MET, 1);
+   case Action::Sighting:
+      bs::raise_entry(entry(b), bs::TaskEvent::Seen);   // the entry itself (its species' first entry may be another)
       break;
-   case Action::Unbump:
-      bs::add(entry(b), bestiary_ids::BESTIARY_PARAM_MET, -1);
+   case Action::Defeat:
+      bs::raise_entry(entry(b), bs::TaskEvent::Defeated);
       break;
    case Action::Save:
       b.last = save::write(sources());
@@ -123,6 +123,16 @@ uint8_t tier(const Browser& b, uint16_t area)
 bool shown(const Browser& b, uint8_t subject)
 {
    return bs::shown(entry(b), subject);
+}
+
+uint32_t research_points(const Browser& b)
+{
+   return bs::research_points(entry(b));
+}
+
+uint8_t research_level(const Browser& b)
+{
+   return bs::research_level(entry(b));
 }
 
 } // namespace sandbox_bestiary

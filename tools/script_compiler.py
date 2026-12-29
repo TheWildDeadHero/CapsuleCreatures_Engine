@@ -5,6 +5,7 @@ script bank (capsule::script::kBank, B-1, B-2, B-4).
     script_compiler.py <scripts.json> <out.cpp> [--ids <script_ids.h>]
                        [--depfile <out.d>] [--debug-names] [--code-page <page.json>]
                        [--usage <usage/GAME/scripts.json>] [--exclude <exclude.json>]
+                       [--bestiary <bestiary.json>]
 
 The manifest names the sources and the build settings:
 
@@ -87,6 +88,17 @@ compile emitted, the natives its scripts call and the move routes' steps
 
 --exclude reads the game's exclusion manifest (capsule.exclude/1, tools/usage_exclude.py):
 an opcode it leaves out is an error at the statement that emits it.
+
+D-52, the bestiary's names: --bestiary (capsule_game() passes the project's
+"bestiary"), else the manifest's "bestiary" (relative to it), names the game's
+capsule.bestiary/1 manifest. The dex statements' bestiary operands may then
+name its entries, parameters, functions, areas and dexes (`dex param sproutle
+height -> var(v);`, or as strings: `dex area "sproutle" "meadow" -> var(v);`),
+and every bestiary_ids.h constant (BESTIARY_PARAM_HEIGHT, BESTIARY_TIER_..._RARE,
+BESTIARY_TASK_...) is a constant in any operand; numbers stay valid. `dex raise
+<entry> <param> [<amount>] [-> var(v)];` adds to a save parameter of the entry
+(a research counter; amount 1 by default; v its new value) and `dex research
+points|level <entry> -> var(v);` reads the entry's research.
 
 Field placeholders (optional): names the game's field texts
 may use, each bound to a name slot, a variable, a term or a party record
@@ -528,6 +540,21 @@ DEX_BESTIARY_KINDS = {"param": 2, "area": 2, "number": 2, "tier": 3, "shown": 2}
 ## The first word of the dex kinds that read a bestiary entry's unowned held items (`dex held item|chance <entry> <k>`),
 ## and their second words.
 DEX_HELD_WORD, DEX_HELD_PARTS = "held", ("item", "chance")
+## D-52: `dex raise <entry> <param> [<amount>] [-> var(v)];` (a save parameter of the entry, kept in its range; the
+## amount 1 by default) and `dex research points|level <entry> -> var(v);`: their words, the default amount.
+DEX_RAISE, DEX_RAISE_AMOUNT = "raise", 1
+## D-52: the first word of the research kinds and their second words.
+DEX_RESEARCH_WORD, DEX_RESEARCH_PARTS = "research", ("points", "level")
+## D-52: what each bestiary operand of a dex kind names (script_names() of tools/bestiary_compiler.py: a name there, or
+## a string, resolves to that id; None: a number only, e.g. a method or an index).
+DEX_NAME_SPACES = {"param": ("entries", "params"), "area": ("entries", "areas"), "number": ("dexes", "entries"),
+                   "tier": ("entries", "areas", None), "shown": ("entries", "subjects"),
+                   "held item": ("entries", None), "held chance": ("entries", None),
+                   "raise": ("entries", "save_params", None), "research points": ("entries",),
+                   "research level": ("entries",)}
+## D-52: what a name space's names are, in messages.
+DEX_SPACE_WORDS = {"entries": "entry", "params": "parameter", "areas": "area", "dexes": "dex",
+                   "subjects": "parameter or function", "save_params": "save parameter"}
 ## C18: the operand naming a map's index (`map(Name)`, the numbering the map_index query answers).
 MAP_REF_WORD = "map"
 ## C16: the statement word of the storage queries (`boxes <kind> -> var(v);`).
@@ -1150,6 +1177,19 @@ def read_json_cached(path: Path) -> Any:
    if key not in _JSON_CACHE:
       _JSON_CACHE[key] = json.loads(path.read_text(encoding="utf-8"))
    return _JSON_CACHE[key]
+
+
+def load_bestiary_names(path: Path) -> dict[str, Any]:
+   """!D-52: the names a bestiary gives its ids (tools/bestiary_compiler.py script_names()).
+   @param path  the capsule.bestiary/1 manifest
+   @return script_names() result
+   @throws ScriptError when it cannot be read
+   """
+   import bestiary_compiler as bc
+   try:
+      return bc.script_names(path)
+   except bc.ManifestError as e:
+      raise ScriptError(f"bestiary: {e}") from None
 
 
 def load_world_field(path: str | PathLike[str]) -> dict[str, Any]:
@@ -2154,7 +2194,10 @@ class Parser:
       <entry> <param> -> var(v);`, `dex area <entry> <area> -> var(v);` or `dex number <dex> <entry> -> var(v);`;
       D-51: `dex tier <entry> <area> <method> -> var(v);` or `dex shown <entry> <param> -> var(v);` (the bestiary's
       ids as numbers or constants); `dex held item <entry> <k> -> var(v);` (the entry's k-th unowned held item, 0:
-      none) or `dex held chance <entry> <k> -> var(v);` (its chance in hundredths of a percent).
+      none) or `dex held chance <entry> <k> -> var(v);` (its chance in hundredths of a percent); D-52: `dex raise
+      <entry> <param> [<amount>] [-> var(v)];` (a save parameter of the entry, its new value into v) and `dex research
+      points|level <entry> -> var(v);`. A bestiary operand may name the bestiary's entry, parameter, function, area or
+      dex (a bare name or a string, when the compile knows the bestiary: dex_name()).
       @param t  the statement's first token
       @return its node
       """
@@ -2165,13 +2208,28 @@ class Parser:
       regional = False
       operands = None
       if first in DEX_BESTIARY_KINDS:
-         operands = [self.operand() for _ in range(DEX_BESTIARY_KINDS[first])]
+         operands = [self.dex_operand() for _ in range(DEX_BESTIARY_KINDS[first])]
       elif first == DEX_HELD_WORD:
          part = self.take().text
          if part not in DEX_HELD_PARTS:
             raise self.error(f"dex held: {' or '.join(DEX_HELD_PARTS)}, got {part!r}")
          kind = f"{first} {part}"
-         operands = [self.operand(), self.operand()]
+         operands = [self.dex_operand(), self.operand()]
+      elif first == DEX_RAISE:   # D-52: an entry, a save parameter, an optional amount, an optional result
+         operands = [self.dex_operand(), self.dex_operand()]
+         at_amount = not self.at("->") and not self.at(";")
+         operands.append(self.operand() if at_amount else Node("num", t, value=DEX_RAISE_AMOUNT))
+         result = None
+         if self.accept("->"):
+            result = self.var_ref().text
+         self.expect(";")
+         return Node("dex", t, kind=DEX_RAISE, regional=False, species=None, result=result, operands=operands)
+      elif first == DEX_RESEARCH_WORD:   # D-52: an entry's research points or level
+         part = self.take().text
+         if part not in DEX_RESEARCH_PARTS:
+            raise self.error(f"dex research: {' or '.join(DEX_RESEARCH_PARTS)}, got {part!r}")
+         kind = f"{first} {part}"
+         operands = [self.dex_operand()]
       elif first in ("seen", "caught") and self.accept("species"):
          kind = f"{first} species"
          species = self.operand()
@@ -2187,6 +2245,17 @@ class Parser:
       result = self.var_ref().text
       self.expect(";")
       return Node("dex", t, kind=kind, regional=regional, species=species, result=result, operands=operands)
+
+   def dex_operand(self) -> Node:
+      """!D-52: a bestiary operand of a dex statement: a string (a bestiary name, resolved by the operand's name space
+      when the statement is emitted) or an operand (a bare name that is no script constant resolves the same way).
+      @return its node
+      """
+      t = self.peek()
+      if t.kind == "string":
+         self.take()
+         return Node("bestiary_name", t, name=t.text)
+      return self.operand()
 
    def text_ref(self) -> Node:
       """!Parses a text: a string literal, text:key or (C19) `buffer(N)`, a game text buffer.
@@ -3220,6 +3289,10 @@ class Compiler:
       self.combine_methods = []
       ## The world's field actions data (load_world_field()), or None without a world.
       self.world_field = None
+      ## D-52: the bestiary's script names (tools/bestiary_compiler.py script_names()), or None without a bestiary.
+      self.bestiary = None
+      ## D-52: the bestiary manifest the compile was given (compile_file(), --bestiary), or None: the manifest's.
+      self.bestiary_path = None
       ## The battle manifest's step effects (load_step_effects()): empty without a battle.
       self.step_effects = []
       ## The battle manifest's eggs and nursery (load_eggs()).
@@ -3337,7 +3410,7 @@ class Compiler:
       m = {k: v for k, v in self.manifest.items() if k != "editor"}
       allowed = {"schema", "sources", "game", "games", "stack_depth", "assets", "world", "placeholders", "terms",
                  "battle", save_shape.HISTORY_KEY, "object_base", "warn_unused", "glitches", "vm", "name_kinds",
-                 "counters", "stats", "stats_port"}
+                 "counters", "stats", "stats_port", "bestiary"}
       for k in m:
          if k not in allowed:
             raise ScriptError(f"unknown manifest key {k!r}")
@@ -3389,6 +3462,12 @@ class Compiler:
          self.step_effects = load_step_effects(self.base / m["battle"])
          self.step_effect_file = f"{m['battle']}: step_effects"
          self.eggs = load_eggs(self.base / m["battle"])
+      if m.get("bestiary") is not None and not isinstance(m["bestiary"], str):
+         raise ScriptError("bestiary must name the game's bestiary manifest")
+      bestiary = self.bestiary_path or (self.base / m["bestiary"] if m.get("bestiary") else None)
+      if bestiary is not None:   # D-52: the bestiary's names for the dex statements
+         self.bestiary = load_bestiary_names(Path(bestiary))
+         self.deps.append(str(bestiary))
       self.field_action_file = f"{m.get('battle') or m.get('world')}: field_actions / flight_points"
       self.field = FieldPlaceholders(m, self.codepage, self.record_layout)
       # The save history (recorded save shapes; tools/save_shape.py), when the file exists
@@ -3543,6 +3622,8 @@ class Compiler:
          return v
       if k == "constname":
          c = self.consts.get(node["name"])
+         if c is None and node["name"] in (self.bestiary or {}).get("ids", {}):
+            return self.bestiary["ids"][node["name"]]   # D-52: a bestiary_ids.h constant
          if c is None:
             self.err(f"unknown constant {node['name']!r}", node)
             return 0
@@ -4524,8 +4605,11 @@ class Compiler:
             e.u16(self.var_id(s["result"], s))
          if s["species"] is not None:
             self.emit_operand(e, s["species"])
-         for o in s.get("operands") or ():   # D-45: the bestiary kinds' operands
-            self.emit_operand(e, o)
+         if s["kind"] == DEX_RAISE and s["result"] is None:
+            e.u16(NO_VAR)   # D-52: a raise without a result
+         spaces = DEX_NAME_SPACES.get(s["kind"], ())
+         for k, o in enumerate(s.get("operands") or ()):   # D-45: the bestiary kinds' operands (D-52: by name)
+            self.emit_operand(e, self.dex_name(o, spaces[k] if k < len(spaces) else None, s))
          return True
       if k == "boxes":   # C16: the kind, the result
          e.op("Boxes")
@@ -4957,6 +5041,50 @@ class Compiler:
          return node   # emit_operand() reports the unknown constant
       value = names.index(node["name"]) + (1 if kind == "crops" else 0)   # crops count from 1 (0: none)
       return Node("num", Token("number", str(value), node["line"], node["col"]), value=value)
+
+   def dex_name(self, node: Node, space: str | None, s: Node) -> Node:
+      """!D-52: a dex statement's bestiary operand as the id it names: a string or a bare name (not a script constant)
+      of the operand's name space (DEX_NAME_SPACES: the bestiary's entries, parameters, parameters and functions,
+      save parameters, areas or dexes); any other operand as it is (a number, a constant, BESTIARY_..., var(...)).
+      @param node   the operand
+      @param space  its name space, or None (a number only)
+      @param s      the statement (errors)
+      @return the operand to emit
+      """
+      named = node["k"] == "bestiary_name" or (node["k"] == "constname" and node["name"] not in self.consts and
+                                               node["name"] not in (self.bestiary or {}).get("ids", {}))
+      if not named:
+         return node
+      value = 0
+      names = self.bestiary_space(space)
+      if self.bestiary is None:
+         if node["k"] == "bestiary_name":
+            self.err(f"dex {s['kind']}: {node['name']!r} names a bestiary id, but the compile knows no bestiary "
+                     "(the manifest's \"bestiary\" or --bestiary)", s)
+         else:
+            return node   # emit_operand() reports the unknown constant
+      elif names is None:
+         self.err(f"dex {s['kind']}: this operand takes a number, not the name {node['name']!r}", s)
+      elif node["name"] not in names:
+         known = ", ".join(names) or "the bestiary declares none"
+         self.err(f"dex {s['kind']}: unknown {DEX_SPACE_WORDS[space]} {node['name']!r} ({known})", s)
+      else:
+         value = names[node["name"]]
+      return Node("num", Token("number", str(value), node["line"], node["col"]), value=value)
+
+   def bestiary_space(self, space: str | None) -> dict[str, int] | None:
+      """!D-52: the names of one bestiary name space and their ids.
+      @param space  DEX_NAME_SPACES' word, or None
+      @return {name: id}, or None (no name space, or no bestiary)
+      """
+      if self.bestiary is None or space is None:
+         return None
+      b = self.bestiary
+      if space == "subjects":   # a parameter or a function (the reveal's subject space)
+         return {**b["params"], **b["functions"]}
+      if space == "save_params":
+         return {n: b["params"][n] for n in b["save_params"]}
+      return b[space]
 
    def emit_item(self, e: Emitter, item: Node, s: Node) -> None:
       """!Emits an item operand: an item name of the battle manifest (its id as a constant) or an operand.
@@ -5924,12 +6052,14 @@ def load_world_uses(path: str | PathLike[str]) -> tuple[set[tuple[str, str]], li
 
 def compile_file(path: str | PathLike[str], sources: Mapping[str, str] | None = None, *,
                  codepage: text_encoder.CodePage = text_encoder.DEFAULT,
-                 excluded_ops: Collection[str] = ()) -> Compiler:
+                 excluded_ops: Collection[str] = (), bestiary: str | PathLike[str] | None = None) -> Compiler:
    """!Compiles a manifest file (the editor's entry point).
    @param path      manifest path
    @param sources   {relative path: text} overriding files, or None
    @param codepage  code page of the inline texts
    @param excluded_ops  opcodes the game's exclusion manifest leaves out (Compiler)
+   @param bestiary  D-52: the project's bestiary manifest (its names in the dex statements), or None: the scripts
+                    manifest's "bestiary", if any
    @return the Compiler (diags, result)
    """
    path = Path(path)
@@ -5951,6 +6081,7 @@ def compile_file(path: str | PathLike[str], sources: Mapping[str, str] | None = 
          c.err(f"cannot read world manifest: {e}")
          return c
    comp = Compiler(manifest, path.parent, sources, assets, maps, codepage=codepage, excluded_ops=excluded_ops)
+   comp.bestiary_path = Path(bestiary) if bestiary is not None else None
    read = []
    if manifest.get("world"):
       try:
@@ -6010,7 +6141,7 @@ def main(argv: list[str]) -> int:
          return 1
    try:
       with usage.collecting() as shared:   # the route steps the scripts' move routes emit
-         comp = compile_file(manifest, codepage=codepage, excluded_ops=excluded_ops)
+         comp = compile_file(manifest, codepage=codepage, excluded_ops=excluded_ops, bestiary=option("--bestiary"))
    except (OSError, ValueError) as e:
       print(f"{manifest}: error: {e}", file=sys.stderr)
       return 1

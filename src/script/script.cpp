@@ -723,7 +723,8 @@ Outcome execute_port(Context& c, Op op, const uint8_t* p, const uint8_t* base)
    {
       // C21: kind8, regional8, [not EnableNational: var16], [SeenSpecies / CaughtSpecies: operand (species)];
       // D-45: [Param / Area / Number / HeldItem / HeldChance: operand, operand]; D-51: [Shown: operand, operand],
-      // [Tier: three operands]
+      // [Tier: three operands]; D-52: [Raise: three operands (its var kNoVar without a result)], [ResearchPoints /
+      // ResearchLevel: operand]
       const auto kind = static_cast<DexOp>(*p++);
       const bool regional = *p++ != 0;
       if (kind == DexOp::EnableNational)
@@ -734,9 +735,10 @@ Outcome execute_port(Context& c, Op op, const uint8_t* p, const uint8_t* base)
       }
       const VarId v{load_le16(p)};
       p += kU16Bytes;
-      const bool one = kind == DexOp::SeenSpecies || kind == DexOp::CaughtSpecies;
-      const int32_t species = one ? operand(p) : 0;
-      const bool three = kind == DexOp::Tier;
+      const bool one = kind == DexOp::SeenSpecies || kind == DexOp::CaughtSpecies || kind == DexOp::ResearchPoints ||
+                       kind == DexOp::ResearchLevel;
+      const int32_t species = one ? operand(p) : 0;   // the species, or the entry (ResearchPoints / ResearchLevel)
+      const bool three = kind == DexOp::Tier || kind == DexOp::Raise;
       const bool two = kind == DexOp::Param || kind == DexOp::Area || kind == DexOp::Number || kind == DexOp::Shown ||
                        kind == DexOp::HeldItem || kind == DexOp::HeldChance || three;
       const int32_t first = two ? operand(p) : 0;
@@ -781,11 +783,23 @@ Outcome execute_port(Context& c, Op op, const uint8_t* p, const uint8_t* base)
       case DexOp::HeldChance:
          answer = dex::held_chance(first, second);
          break;
+      case DexOp::Raise:
+         answer = dex::raise(first, second, third);
+         break;
+      case DexOp::ResearchPoints:
+         answer = dex::research_points(species);
+         break;
+      case DexOp::ResearchLevel:
+         answer = dex::research_level(species);
+         break;
       case DexOp::EnableNational:
       case DexOp::NUM_DEX_OPS:
          break;
       }
-      set_var(v, answer);
+      if (static_cast<uint16_t>(v) != kNoVar)
+      {
+         set_var(v, answer);   // D-52: a Raise without a result has none
+      }
       return Outcome::Continue;
    }
    case Op::Picture:

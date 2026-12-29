@@ -5,9 +5,26 @@
 # generated header capsule/exclude_config.h tells the always-compiled code that reaches them (its cut points) which
 # are out, as `inline constexpr bool` constants used with `if constexpr`. Without a manifest every constant is false
 # and the library is the whole engine.
+#
+# D-52: the manifest's effect VM items (effect_ops, effect_refs, effect_hooks) become constants of the same header
+# (kEffectOpRecruitRate, kEffectRefMapKind, kEffectHookRecruited, ...) that the battle module's cut points read: an
+# excluded op, read or hook costs no code. The battle compiler refuses battle data whose logic uses one.
 
 ## The modules a game can exclude (tools/usage_exclude.py EXCLUDABLE_MODULES; tests/test_usage_exclude.py compares).
 set(CAPSULE_EXCLUDABLE_MODULES combine growth monster seq storage)
+## D-52: the effect VM items a game can exclude, by manifest list (tools/usage_exclude.py EFFECT_LISTS, in the effect
+## compiler's spelling; tests/test_usage_exclude.py compares).
+set(CAPSULE_EXCLUDABLE_EFFECT_OPS RecruitRate TransformsWith KeepItem)
+set(CAPSULE_EXCLUDABLE_EFFECT_REFS encounter_method map_kind battle_kind time_of_day caught base_stat)
+set(CAPSULE_EXCLUDABLE_EFFECT_HOOKS recruited)
+## The manifest lists of the effect items and each one's constant prefix in capsule/exclude_config.h.
+set(CAPSULE_EXCLUDE_EFFECT_LISTS effect_ops effect_refs effect_hooks)
+set(CAPSULE_EXCLUDE_EFFECT_PREFIX_effect_ops kEffectOp)
+set(CAPSULE_EXCLUDE_EFFECT_PREFIX_effect_refs kEffectRef)
+set(CAPSULE_EXCLUDE_EFFECT_PREFIX_effect_hooks kEffectHook)
+set(CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_effect_ops ${CAPSULE_EXCLUDABLE_EFFECT_OPS})
+set(CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_effect_refs ${CAPSULE_EXCLUDABLE_EFFECT_REFS})
+set(CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_effect_hooks ${CAPSULE_EXCLUDABLE_EFFECT_HOOKS})
 set(CAPSULE_EXCLUDE "" CACHE FILEPATH
     "Engine: a capsule.exclude/1 manifest whose modules the library leaves out (one game per build folder)")
 
@@ -43,6 +60,47 @@ function(capsule_exclude_read path out)
    set(${out} ${modules} PARENT_SCOPE)
 endfunction()
 
+# Reads one of the manifest's effect lists (D-52): the names this engine can exclude (a name it cannot is a warning:
+# a stale or unknown exclusion).
+# @param path  the manifest
+# @param key   the list (effect_ops, effect_refs or effect_hooks)
+# @param out   the variable to set (the excluded names)
+function(capsule_exclude_read_effect path key out)
+   file(READ ${path} json)
+   set(names)
+   string(JSON count ERROR_VARIABLE err LENGTH "${json}" ${key})
+   if(NOT err AND count GREATER 0)
+      math(EXPR last "${count} - 1")
+      foreach(i RANGE ${last})
+         string(JSON name GET "${json}" ${key} ${i} name)
+         if(name IN_LIST CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_${key})
+            list(APPEND names ${name})
+         else()
+            message(WARNING "CAPSULE_EXCLUDE: ${key} ${name} cannot be excluded by this engine "
+                            "(excludable: ${CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_${key}})")
+         endif()
+      endforeach()
+   endif()
+   list(REMOVE_DUPLICATES names)
+   set(${out} ${names} PARENT_SCOPE)
+endfunction()
+
+# An effect item's name as a constant's suffix: each word's first letter upper-case (map_kind -> MapKind, RecruitRate
+# stays).
+# @param name  the name
+# @param out   the variable to set
+function(capsule_exclude_camel name out)
+   string(REPLACE "_" ";" words ${name})
+   set(text)
+   foreach(word ${words})
+      string(SUBSTRING ${word} 0 1 first)
+      string(SUBSTRING ${word} 1 -1 rest)
+      string(TOUPPER ${first} first)
+      string(APPEND text ${first}${rest})
+   endforeach()
+   set(${out} ${text} PARENT_SCOPE)
+endfunction()
+
 # Writes capsule/exclude_config.h (only when its text changes, so the sources that include it rebuild only then).
 # @param dir      the include folder it goes in
 # @param modules  the excluded modules
@@ -62,6 +120,20 @@ function(capsule_exclude_header dir modules)
          set(value false)
       endif()
       string(APPEND text "inline constexpr bool k${first}${rest} = ${value};   ///< module ${module} is left out\n")
+   endforeach()
+   # D-52: the effect VM items (CAPSULE_EXCLUDED_<list>: the caller's variables)
+   string(APPEND text "\n/// D-52: the effect VM items this build leaves out (the battle module's cut points read these).\n")
+   foreach(key ${CAPSULE_EXCLUDE_EFFECT_LISTS})
+      foreach(item ${CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_${key}})
+         capsule_exclude_camel(${item} suffix)
+         if(item IN_LIST CAPSULE_EXCLUDED_${key})
+            set(value true)
+         else()
+            set(value false)
+         endif()
+         string(APPEND text "inline constexpr bool ${CAPSULE_EXCLUDE_EFFECT_PREFIX_${key}}${suffix} = ${value};"
+                            "   ///< ${key} ${item} is left out\n")
+      endforeach()
    endforeach()
    string(APPEND text "} // namespace capsule::exclude\n")
    file(CONFIGURE OUTPUT ${dir}/capsule/exclude_config.h CONTENT "${text}")
@@ -110,8 +182,18 @@ function(capsule_exclude_apply)
 endfunction()
 
 set(CAPSULE_EXCLUDED_MODULES)
+foreach(key ${CAPSULE_EXCLUDE_EFFECT_LISTS})
+   set(CAPSULE_EXCLUDED_${key})
+endforeach()
 if(CAPSULE_EXCLUDE)
    capsule_exclude_read(${CAPSULE_EXCLUDE} CAPSULE_EXCLUDED_MODULES)
+   foreach(key ${CAPSULE_EXCLUDE_EFFECT_LISTS})
+      capsule_exclude_read_effect(${CAPSULE_EXCLUDE} ${key} CAPSULE_EXCLUDED_${key})
+      if(CAPSULE_EXCLUDED_${key})
+         list(JOIN CAPSULE_EXCLUDED_${key} ", " shown)
+         message(STATUS "Engine: ${CAPSULE_EXCLUDE} leaves out the ${key} ${shown}")
+      endif()
+   endforeach()
    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CAPSULE_EXCLUDE})
 endif()
 # for capsule_game(), which a parent folder calls (this folder's variables are not visible there)

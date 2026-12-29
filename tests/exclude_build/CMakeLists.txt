@@ -2,6 +2,8 @@
 # ctest --build-and-test). The game is the script test app with a source that reaches the code with cut points (the
 # save codec's boxes and nursery, the overworld's preview, the party role port), so its link shows the cut points
 # hold; a second program links the library's default script dispatch with the cut points, as a test program does.
+# D-52: the manifest also leaves out every excludable effect VM item, so the battle module's effect cut points compile
+# with their constants on (the game has no battle data: the battle compiler and the check have nothing to refuse).
 cmake_minimum_required(VERSION 3.21)
 project(capsule_exclude_build CXX)
 

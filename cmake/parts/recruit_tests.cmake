@@ -18,3 +18,8 @@ capsule_battle_test(recruit_context_tests ${CAPSULE_ROOT}/tests/data/recruit_con
                     SOURCES tests/recruit_context_tests.cpp src/battle/caught_dex.cpp src/save/save.cpp
                             src/hal/common/save_memory.cpp src/script/script_empty.cpp
                     DIR recruit_context)
+
+# D-52: the battle's research events (battle::research_event(): Seen, MoveUsed, Defeated, Recruited, Transformed, and
+# no foes without a human party) on the recruit fixture; the program defines the port itself and records its calls.
+capsule_battle_test(research_battle_tests ${CAPSULE_ROOT}/tests/data/recruit/battle.json
+                    SOURCES tests/research_battle_tests.cpp DIR research_battle)

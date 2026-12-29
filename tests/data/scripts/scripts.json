@@ -12,6 +12,7 @@
   "assets": "assets.json",
   "world": "../maps/world.json",
   "battle": "../battle_stats3/battle.json",
+  "bestiary": "../bestiary/bestiary.json",
   "placeholders": {
     "hero": {"name": 5},
     "count": {"var": "v16"},

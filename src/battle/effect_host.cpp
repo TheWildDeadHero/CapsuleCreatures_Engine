@@ -9,6 +9,7 @@
 #include "capsule/battle/encounter_lead.h"
 #include "capsule/core/clock.h"
 #include "capsule/script/field_effects.h"
+#include "capsule/exclude_config.h"
 
 namespace capsule::battle::detail
 {
@@ -134,11 +135,26 @@ int32_t battler_read(const State& s, uint8_t who, effect::Ref ref, uint8_t arg, 
    case Ref::Gene:
       return arg < data().stat_count && arg < kMaxStats ? b.genes[arg] : 0;
    case Ref::Caught:
-      // D-51: its species in the dex's caught set (the build's port, battle::species_caught())
-      return species_caught(b.species) ? 1 : 0;
+      // D-51: its species in the dex's caught set (the build's port, battle::species_caught()); D-52: a build whose
+      // exclusion manifest leaves the read out (no program reads it: the battle compiler checks) has no code for it
+      if constexpr (exclude::kEffectRefCaught)
+      {
+         return 0;
+      }
+      else
+      {
+         return species_caught(b.species) ? 1 : 0;
+      }
    case Ref::BaseStat:
       // D-51: a base stat of its species as its form gives it
-      return arg < data().stat_count && arg < kMaxStats ? battler_species(b).base[arg] : 0;
+      if constexpr (exclude::kEffectRefBaseStat)
+      {
+         return 0;
+      }
+      else
+      {
+         return arg < data().stat_count && arg < kMaxStats ? battler_species(b).base[arg] : 0;
+      }
    case Ref::PlayerSide:
       return side_of(s, who) == player_side(s) ? 1 : 0;
    case Ref::SideActive:
@@ -337,18 +353,47 @@ bool context_read(const State& s, uint16_t move, effect::Ref ref, uint8_t arg, i
       out = s.turn;
       return true;
    case Ref::EncounterMethod:
-      // D-51: what the battle is about (Setup::context; kNone8: none)
-      out = s.context.encounter_method;
-      return true;
+      // D-51: what the battle is about (Setup::context; kNone8: none). D-52: a read the build's exclusion manifest
+      // leaves out has no code (no program reads it): it falls to the reads that are not context reads.
+      if constexpr (exclude::kEffectRefEncounterMethod)
+      {
+         return false;
+      }
+      else
+      {
+         out = s.context.encounter_method;
+         return true;
+      }
    case Ref::MapKind:
-      out = s.context.map_kind;
-      return true;
+      if constexpr (exclude::kEffectRefMapKind)
+      {
+         return false;
+      }
+      else
+      {
+         out = s.context.map_kind;
+         return true;
+      }
    case Ref::BattleKind:
-      out = s.context.kind;
-      return true;
+      if constexpr (exclude::kEffectRefBattleKind)
+      {
+         return false;
+      }
+      else
+      {
+         out = s.context.kind;
+         return true;
+      }
    case Ref::TimeOfDay:
-      out = clock::time_of_day();   // the game's clock port (capsule/core/clock.h)
-      return true;
+      if constexpr (exclude::kEffectRefTimeOfDay)
+      {
+         return false;
+      }
+      else
+      {
+         out = clock::time_of_day();   // the game's clock port (capsule/core/clock.h)
+         return true;
+      }
    default:
       return false;
    }
@@ -1370,14 +1415,32 @@ Outcome host_action(HostState& host, EffectRun& r, const Action& a)
       // G3: the recruit checks (recruit.cpp); success ends the battle, a refusal fails the run
       return recruit_battler(s, i, a.args[0]);
    case Op::RecruitRate:
-      // D-51: the same with an addend to the recruit rate (recruit_odds' rate_bonus)
-      return recruit_battler(s, i, a.args[0], a.args[1]);
+      // D-51: the same with an addend to the recruit rate (recruit_odds' rate_bonus). D-52: an op the build's
+      // exclusion manifest leaves out has no code (no program emits it: the battle compiler checks); it fails the run
+      if constexpr (exclude::kEffectOpRecruitRate)
+      {
+         return Outcome{0, false, false, true};
+      }
+      else
+      {
+         return recruit_battler(s, i, a.args[0], a.args[1]);
+      }
    case Op::TransformsWith:
       // D-51: whether the subject's species would transform with the item (its manifest index) now
-      return Outcome{transforms_with(s, i, a.args[0]) ? 1 : 0, false, false, false};
+      if constexpr (exclude::kEffectOpTransformsWith)
+      {
+         return Outcome{0, false, false, true};
+      }
+      else
+      {
+         return Outcome{transforms_with(s, i, a.args[0]) ? 1 : 0, false, false, false};
+      }
    case Op::KeepItem:
       // D-51: the Item action in progress keeps its item (item_action.cpp reads it; nothing outside one)
-      s.item_kept = s.recruit.item != kNone16 ? 1 : 0;
+      if constexpr (!exclude::kEffectOpKeepItem)
+      {
+         s.item_kept = s.recruit.item != kNone16 ? 1 : 0;
+      }
       break;
    case Op::Form:
       // G4: the subject's form by name (growth_battle.cpp); pushes whether it changed

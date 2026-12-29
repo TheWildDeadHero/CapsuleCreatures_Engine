@@ -5,7 +5,8 @@
 /// listed areas, a hidden one on none), the dex switch keeps the entry, the met count survives a save and a load, and
 /// the held items are the Starter species' unowned_items. D-51: every lit area has a tier (or none for an added
 /// area), and the reveal rules follow the seen and caught marks (this test's own dex: capsule_game() would give the
-/// sandbox one) and the met count.
+/// sandbox one) and the met count. D-52: sightings and defeats raise the research counters; their points and levels,
+/// and the color shown at research level 1.
 #include "browser.h"
 
 #include "capsule/bestiary/bestiary.h"
@@ -91,13 +92,17 @@ void check_reveal(sb::Browser& b)
    CHECK(sb::shown(b, BESTIARY_PARAM_HEIGHT) && sb::shown(b, BESTIARY_PARAM_HOME));
    CHECK(sb::shown(b, BESTIARY_FUNCTION_HELD));   // the held items function, named by the caught rule
    CHECK(!sb::shown(b, BESTIARY_PARAM_SIZES));   // caught, met fewer than twice
-   sb::act(b, sb::Action::Bump);
-   sb::act(b, sb::Action::Bump);
+   CHECK(!sb::shown(b, BESTIARY_PARAM_COLOR) && sb::research_level(b) == 0);   // D-52: research level 1
+   sb::act(b, sb::Action::Sighting);
+   CHECK(sb::research_points(b) == 10 && sb::research_level(b) == 0);
+   sb::act(b, sb::Action::Sighting);
    CHECK(sb::shown(b, BESTIARY_PARAM_SIZES));
+   CHECK(sb::research_points(b) == 20 && sb::research_level(b) == 1 && sb::shown(b, BESTIARY_PARAM_COLOR));
    sb::act(b, sb::Action::Seen);   // the seen mark off: caught still counts as seen
    CHECK(sb::shown(b, BESTIARY_PARAM_CATEGORY));
    sb::act(b, sb::Action::Reset);  // a new game: no marks, met 0
    CHECK(!sb::shown(b, BESTIARY_PARAM_CATEGORY) && !sb::shown(b, BESTIARY_PARAM_SIZES));
+   CHECK(sb::research_points(b) == 0 && !sb::shown(b, BESTIARY_PARAM_COLOR));
 }
 
 } // namespace
@@ -130,12 +135,17 @@ int main()
    CHECK(bs::tier(BESTIARY_ENTRY_VOLTMINK, BESTIARY_AREA_MEADOW, bs::kAnyMethod) == BESTIARY_TIER_HABITAT_RARE);
    CHECK(bs::tier(BESTIARY_ENTRY_DUSKOWL, BESTIARY_AREA_CAVE, bs::kAnyMethod) == BESTIARY_TIER_HABITAT_UNCOMMON);
 
-   // the met count: bumped, saved, reset, loaded back
-   sb::act(b, sb::Action::Bump);
-   sb::act(b, sb::Action::Bump);
-   sb::act(b, sb::Action::Bump);
-   sb::act(b, sb::Action::Unbump);
+   // D-52: the research counters raised by the events (sightings and defeats), saved, reset, loaded back
+   sb::act(b, sb::Action::Sighting);
+   sb::act(b, sb::Action::Sighting);
+   sb::act(b, sb::Action::Defeat);
    CHECK(bs::number(BESTIARY_ENTRY_STARMOTE, BESTIARY_PARAM_MET) == 2);
+   CHECK(bs::number(BESTIARY_ENTRY_STARMOTE, BESTIARY_PARAM_DEFEATED) == 1);
+   constexpr uint32_t kStarmotePoints = 10 + 10 + 10;   // sightings at 1 and 2, defeats at 1
+   CHECK(sb::research_points(b) == kStarmotePoints && sb::research_level(b) == 1);
+   sb::act(b, sb::Action::Defeat);
+   sb::act(b, sb::Action::Defeat);   // defeats at 3: 20 more, level 2
+   CHECK(sb::research_points(b) == kStarmotePoints + 20 && sb::research_level(b) == 2);
    sb::act(b, sb::Action::Save);
    CHECK(b.last == capsule::save::Status::Ok);
    sb::act(b, sb::Action::Reset);
@@ -143,7 +153,12 @@ int main()
    sb::act(b, sb::Action::Load);
    CHECK(b.last == capsule::save::Status::Ok && b.notes.dropped_bestiary == 0);
    CHECK(bs::number(BESTIARY_ENTRY_STARMOTE, BESTIARY_PARAM_MET) == 2);
+   CHECK(bs::number(BESTIARY_ENTRY_STARMOTE, BESTIARY_PARAM_DEFEATED) == 3 && sb::research_level(b) == 2);
    CHECK(b.changes > 0);
+   // the battle's way in: a sighting of Duskowl's species raises its first entry's met count
+   CHECK(bs::raise_event(bs::TaskEvent::Seen, bs::species(BESTIARY_ENTRY_DUSKOWL)) == 1);
+   CHECK(bs::number(BESTIARY_ENTRY_DUSKOWL, BESTIARY_PARAM_MET) == 1);
+   CHECK(capsule::script::dex::research_points(BESTIARY_ENTRY_DUSKOWL) == 10);
 
    // the held items: Tidepup's two (the Starter's unowned_items, 50% and 5% of a draw of 100), Glimmet's one, none for
    // an entry whose species lists none

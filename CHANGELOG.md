@@ -5,6 +5,21 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Bestiary research** ([Bestiary](docs/DATA_FORMATS.md#bestiary-d-45)): the `research` function kind names tasks,
+  each a save counter of the entry that an event raises (`recruited`, `defeated`, `transformed`, `form_changed`,
+  `move_used` with an optional move, `seen`; optionally for some entries only), with steps that give points; the
+  points reach research levels (`bestiary::research_points()`, `research_level()`, `task_steps()`,
+  `BESTIARY_TASK_*`), and a reveal rule may ask for one (`{"research_level": N}`). The battle raises the counters
+  through its new port `battle::research_event()` ([Battle](docs/BATTLE.md#research-events): a foe seen or defeated,
+  a recruit, a transformation or form change, a move used on either side); game code with
+  `bestiary::raise_event()` / `raise_entry()`. Without a research function nothing is linked but a weak nullptr.
+  Scripts: `dex raise <entry> <param> [<amount>] [-> var(v)];`, `dex research points|level <entry> -> var(v);`.
+- **Scripts name the bestiary's ids**: the script compiler reads the project's bestiary (`--bestiary`, which
+  `capsule_game()` passes; or the scripts manifest's `"bestiary"`), so the dex statements' operands may name
+  entries, parameters, functions, areas and dexes (bare or as strings), and every `bestiary_ids.h` constant is a
+  script constant; numbers keep working.
+- The bestiary sandbox's A / B are a sighting and a defeat (research events), and its page shows the research
+  points and level; ctest `research_battle_tests` covers the battle's events.
 - **Bestiary**: spawn-rarity tiers on the habitat (`"tiers"`: named, each the least share of a table; every method
   of a record gets one, from the species' best share of the area's tables by that method; `bestiary::tier()`,
   `BESTIARY_TIER_*`), and the `reveal` function kind (which parameters and functions an entry shows once seen,
@@ -33,6 +48,15 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
   recruit rate (`recruit_odds`' new input `rate_bonus`), `keep_item` keeps the Item action's item and an item's
   `on recruited` handler acts on the recruited record before it is placed. The Starter's Dusk and Care Orbs and its
   battle kinds use them (`apps/starter_battle`); fixture `tests/data/recruit_context`.
+- **Exclusion manifest** ([Usage](docs/USAGE.md#exclusion-manifest)): effect VM items a game's battle logic does
+  not use can be compiled out: `effect_ops` (RecruitRate, TransformsWith, KeepItem), `effect_refs`
+  (`encounter_method`, `map_kind`, `battle_kind`, `time_of_day`, `caught`, `base_stat`) and `effect_hooks`
+  (`recruited`). The battle compiler records the reads and hooks (`effect.ref`, `effect.hook`) beside the ops, the
+  build's suggestion lists the unused ones, the check and the battle compiler's new `--exclude` refuse an excluded
+  one the logic uses, and a build with `CAPSULE_EXCLUDE` writes `capsule::exclude::kEffectOp*` / `kEffectRef*` /
+  `kEffectHook*` for the battle module's cut points. Without them every program is the same as before (the
+  Starter's text is byte for byte the same); the Starter played headless with its four unused items out is 791 B
+  smaller. Other effect ops have no cut point yet.
 - **Connectors**: the purity check also reads `importlib.import_module(...)` and `__import__(...)` with a literal
   name, and refuses a connector that loads `cffi` or Qt at run time (a computed name, or through another
   module), checked after it is imported and after each hook.

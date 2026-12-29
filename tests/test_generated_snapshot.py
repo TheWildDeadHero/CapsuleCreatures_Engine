@@ -1514,6 +1514,31 @@ RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RE
                             "test_effects_vm.cpp": CAPTURE_VM}.items()})
 
 
+## Why the bestiaries changed in D-52 (the research function): the ids count the research's tasks and levels
+## (NUM_BESTIARY_TASKS, NUM_BESTIARY_RESEARCH_LEVELS: 0 without one).
+RESEARCH_IDS = "The ids end with NUM_BESTIARY_TASKS and NUM_BESTIARY_RESEARCH_LEVELS (0: no research function)"
+## Why the fixture and the bestiary sandbox changed further: they declare a research function.
+RESEARCH_FIXTURE = ("The fixture's research (defeats, sightings, Strike's strikes for two entries; levels 10, 30, 60) "
+                    "with two more save counters (sightings, strikes) and a reveal rule asking research level 2: "
+                    "kResearch* tables, research_data(), BESTIARY_TASK_* and RevealWhen::ResearchLevel")
+RESEARCH_SANDBOX = ("The bestiary sandbox's research (sightings on met, defeats on a new defeated counter; levels 20, "
+                    "40, 60), its color shown at research level 1 instead of once caught: kResearch* tables, "
+                    "research_data(), BESTIARY_TASK_*")
+## Why the test scripts changed in D-52: the script bestiary_research (`dex raise`, `dex research points|level` and the
+## bestiary fixture's names; the manifest names the fixture).
+RESEARCH_SCRIPTS = ("The test script bestiary_research (`dex raise` with and without a result, `dex research points` "
+                    "and `dex research level`, bestiary names: tidepup, height, \"sproutle\", habitat, valley, "
+                    "BESTIARY_ENTRY_GLIMMET), SCRIPT_BESTIARY_RESEARCH")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {"bestiary/bestiary.cpp": RESEARCH_FIXTURE,
+                                           "bestiary/bestiary_ids.h": RESEARCH_IDS + "; " + RESEARCH_FIXTURE,
+                                           "sandbox_bestiary/bestiary.cpp": RESEARCH_SANDBOX,
+                                           "sandbox_bestiary/bestiary_ids.h": RESEARCH_IDS + "; " + RESEARCH_SANDBOX,
+                                           "sandbox_map/bestiary_ids.h": RESEARCH_IDS,
+                                           "test_script.cpp": RESEARCH_SCRIPTS,
+                                           "test_script_ids.h": RESEARCH_SCRIPTS}.items()})
+
+
 def sequence_symbol(name: str) -> str:
    """Symbol CMakeLists.txt gives a test sequence: kSeq + the CamelCased file name.
    @param name  file name without .json
@@ -1640,6 +1665,8 @@ def game_runs(app: Path) -> list[Run]:
               "--depfile", f"{gen}/scripts.d"]
       if project.get("debug_names"):
          args.append("--debug-names")
+      if project.get("bestiary"):   # D-52: capsule_game() gives the scripts the bestiary's names
+         args += ["--bestiary", str(app / project["bestiary"])]
       runs.append(("script_compiler.py", args + page, [f"{name}/scripts.cpp", f"{name}/script_ids.h"]))
    if project.get("bestiary"):   # D-45: the bestiary, with the project's world and battle manifest
       path = app / project["bestiary"]

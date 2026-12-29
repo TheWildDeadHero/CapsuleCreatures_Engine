@@ -161,15 +161,16 @@ class FixtureTests(unittest.TestCase):
       self.assertEqual(b["habitat"]["computed"][entry_of(b, "clodbun")], [])   # the cave was its only map
 
    def test_save_section(self) -> None:
-      """!The section: head 3, 5 per save parameter, then every entry's values (defeated 2 bytes, temper 1)."""
+      """!The section: head 3, 5 per save parameter, then every entry's values (defeated 2 bytes, temper 1, D-52 the
+      research's sightings and strikes 1 each)."""
       n = len(self.b["entries"])
-      self.assertEqual(bc.save_section_bytes(self.b), 3 + 2 * 5 + n * (2 + 1))
-      self.assertEqual(self.b["save_bytes"], n * 3)
+      self.assertEqual(bc.save_section_bytes(self.b), 3 + 4 * 5 + n * (2 + 1 + 1 + 1))
+      self.assertEqual(self.b["save_bytes"], n * 5)
       layout = bc.save_layout(MANIFEST)   # the manifest alone gives the same
       self.assertEqual(bc.save_section_bytes(layout), bc.save_section_bytes(self.b))
       payload = bc.save_payload(self.b)
       self.assertEqual(len(payload), bc.save_section_bytes(self.b))
-      self.assertEqual(payload[-1], 0xFF)   # temper's default -1, one byte
+      self.assertEqual(payload[-1 - 2 * n], 0xFF)   # temper's default -1, one byte (then sightings and strikes)
 
    def test_save_layout_tool(self) -> None:
       """!tools/save_layout.py adds the Bestiary section when the project names a bestiary."""
@@ -182,7 +183,7 @@ class FixtureTests(unittest.TestCase):
       """!The source defines data(); the ids name parameters, choices, flags, dexes, areas and entries."""
       cpp = bc.emit_cpp(self.b, debug_names=True)
       self.assertIn("const capsule::bestiary::Data* capsule::bestiary::data()", cpp)
-      self.assertIn("CAPSULE_EWRAM_BSS uint8_t g_save[21];", cpp)
+      self.assertIn("CAPSULE_EWRAM_BSS uint8_t g_save[35];", cpp)
       self.assertIn("kEntryNames", cpp)
       self.assertNotIn("kEntryNames", bc.emit_cpp(self.b))
       ids = bc.emit_ids(self.b)
@@ -194,13 +195,13 @@ class FixtureTests(unittest.TestCase):
    def test_sizes_and_usage(self) -> None:
       """!The summary names the ROM, RAM and save bytes; the usage record holds them."""
       size = bc.sizes(self.b, bc.layout(self.b))
-      self.assertEqual(size["ram"], 21)
-      self.assertEqual(size["save"], 34)
+      self.assertEqual(size["ram"], 35)
+      self.assertEqual(size["save"], 58)
       self.assertIn("ROM", bc.summary(self.b, size))
       used = bc.bestiary_usage(self.b, size)
-      self.assertEqual(used["bestiary.bytes"]["save"], 34)
+      self.assertEqual(used["bestiary.bytes"]["save"], 58)
       self.assertEqual(used["bestiary.feature"]["habitat"], 1)
-      self.assertEqual(used["bestiary.feature"]["save_number"], 2)
+      self.assertEqual(used["bestiary.feature"]["save_number"], 4)
 
 
 class KindTests(unittest.TestCase):
@@ -302,7 +303,7 @@ class KindTests(unittest.TestCase):
       self.check_error(d, "parameter 'seen_marks'", "31 flags")
       d = fixture()
       d["parameters"] = [p for p in d["parameters"] if p.get("storage") != "save"]
-      d["functions"].pop()   # the reveal function counts defeats
+      d["functions"] = d["functions"][:1]   # the reveal function counts defeats, the research's tasks count
       b = compile_variant(d)
       self.assertEqual(bc.save_section_bytes(b), 0)
       self.assertEqual(bc.save_payload(b), b"")
@@ -545,9 +546,9 @@ class RevealTests(unittest.TestCase):
       self.assertEqual(rules[2]["when"], [(1, 0, 0), (2, ids["defeated"], 3)])
       cpp = bc.emit_cpp(b)
       self.assertIn("RevealWhen::AtLeast", cpp)
-      self.assertIn("constexpr Reveal kReveal = {kRevealRules, kRevealTests, 6, 0};", cpp)
+      self.assertIn("constexpr Reveal kReveal = {kRevealRules, kRevealTests, 7, 0};", cpp)
       size = bc.sizes(b, bc.layout(b))
-      self.assertEqual(bc.bestiary_usage(b, size)["bestiary.feature"]["reveal_rules"], 4)
+      self.assertEqual(bc.bestiary_usage(b, size)["bestiary.feature"]["reveal_rules"], 5)
 
    def test_shown(self) -> None:
       """!reveal_shown(): unnamed always; seen covers caught; rules for one subject are alternatives."""
@@ -555,7 +556,7 @@ class RevealTests(unittest.TestCase):
       rules = b["reveal"]["rules"]
       ids = {p["name"]: k for k, p in enumerate(b["params"])}
       d = ids["defeated"]
-      self.assertTrue(bc.reveal_shown(rules, ids["color"], False, False))      # no rule names it
+      self.assertTrue(bc.reveal_shown(rules, ids["marks"], False, False))      # no rule names it
       self.assertFalse(bc.reveal_shown(rules, ids["category"], False, False))
       self.assertTrue(bc.reveal_shown(rules, ids["category"], True, False))
       self.assertTrue(bc.reveal_shown(rules, ids["category"], False, True))    # caught counts as seen
@@ -597,10 +598,177 @@ class RevealTests(unittest.TestCase):
    def test_no_reveal(self) -> None:
       """!Without a reveal function: Data::reveal is nullptr."""
       d = fixture()
-      d["functions"].pop()
+      d["functions"] = [f for f in d["functions"] if f["kind"] != "reveal"]
       b = compile_variant(d)
       self.assertIsNone(b["reveal"])
       self.assertIn("&kHabitat, nullptr, nullptr};", bc.emit_cpp(b))
+
+
+class ResearchTests(unittest.TestCase):
+   """!D-52: the research function: tasks (an event, a counter, steps, points, a move, entries) and levels."""
+
+   def check_error(self, data: JsonDict, *words: str, **kw: Any) -> None:
+      """!Compiling fails with a message holding the file's name and every word.
+      @param data   the manifest
+      @param words  what the message says
+      @param kw     compile_bestiary() keywords
+      """
+      KindTests.check_error(self, data, *words, **kw)   # type: ignore[arg-type]
+
+   def test_fixture(self) -> None:
+      """!The fixture's three tasks: their events, counters, steps and points, the move, the entries; the levels."""
+      b = bc.compile_bestiary(MANIFEST, world=WORLD)
+      r = b["research"]
+      ids = {p["name"]: k for k, p in enumerate(b["params"])}
+      defeats, sightings, strikes = r["tasks"]
+      self.assertEqual((defeats["event"], defeats["counter"], defeats["move"], defeats["entries"]),
+                       (bc.TASK_EVENTS.index("defeated"), ids["defeated"], None, None))
+      self.assertEqual(defeats["steps"], [(1, 10), (3, 10), (10, 10)])
+      self.assertEqual(sightings["steps"], [(2, 5), (5, 15)])
+      self.assertEqual((strikes["move"], strikes["move_name"]), (0, "Strike"))   # the Starter's first move
+      self.assertEqual(strikes["entries"], [entry_of(b, "sproutle"), entry_of(b, "duskowl")])
+      self.assertEqual(r["levels"], [10, 30, 60])
+      ids_h = bc.emit_ids(b)
+      for name in ("BESTIARY_TASK_STRIKES = 2", "NUM_BESTIARY_TASKS = 3", "NUM_BESTIARY_RESEARCH_LEVELS = 3",
+                   "BESTIARY_FUNCTION_RESEARCH = 130"):
+         self.assertIn(name, ids_h)
+      cpp = bc.emit_cpp(b)
+      self.assertIn("{0x0000, 5, 0, 2, TaskEvent::MoveUsed, 11, 1, {0}},", cpp)
+      self.assertIn("capsule::bestiary::research_data()", cpp)
+      self.assertIn("{2, RevealWhen::ResearchLevel, 0, {0, 0}},", cpp)
+      size = bc.sizes(b, bc.layout(b))
+      self.assertEqual(bc.bestiary_usage(b, size)["bestiary.feature"]["research_tasks"], 3)
+      self.assertIn(", research tasks 3;", bc.summary(b, size))
+
+   def test_points_and_levels(self) -> None:
+      """!task_steps(), research_points() and research_level() as the engine counts them; a task of other entries
+      gives nothing; the research level in a reveal rule."""
+      b = bc.compile_bestiary(MANIFEST, world=WORLD)
+      r = b["research"]
+      ids = {p["name"]: k for k, p in enumerate(b["params"])}
+      counters = {ids["defeated"]: 3, ids["sightings"]: 4, ids["strikes"]: 1}
+      sproutle, tidepup = entry_of(b, "sproutle"), entry_of(b, "tidepup")
+      self.assertEqual(bc.task_steps(r, 0, sproutle, counters), 2)
+      self.assertEqual(bc.task_steps(r, 1, sproutle, counters), 1)
+      self.assertEqual(bc.task_steps(r, 2, tidepup, counters), 0)   # not one of tidepup's tasks
+      self.assertEqual(bc.research_points(r, sproutle, counters), 20 + 5 + 20)
+      self.assertEqual(bc.research_points(r, tidepup, counters), 25)
+      self.assertEqual(bc.research_points(r, sproutle, {}), 0)
+      self.assertEqual([bc.research_level(r, n) for n in (0, 9, 10, 45, 60, 1000)], [0, 0, 1, 2, 3, 3])
+      rules = b["reveal"]["rules"]
+      self.assertFalse(bc.reveal_shown(rules, ids["color"], True, True, research_level=1))
+      self.assertTrue(bc.reveal_shown(rules, ids["color"], False, False, research_level=2))
+
+   def test_shared_counters(self) -> None:
+      """!Two tasks share a counter only on different entries."""
+      d = fixture()
+      tasks = d["functions"][2]["tasks"]
+      tasks.append({"name": "again", "event": "recruited", "counter": "strikes", "steps": [1], "points": 1,
+                    "entries": ["tidepup"]})
+      b = compile_variant(d)
+      self.assertEqual(b["research"]["tasks"][3]["entries"], [entry_of(b, "tidepup")])
+      tasks[3]["entries"] = ["duskowl"]
+      self.check_error(d, "share the counter 'strikes' on entry 'duskowl'")
+      del tasks[3]["entries"]
+      self.check_error(d, "share the counter 'strikes'")
+
+   def test_errors(self) -> None:
+      """!A bad event, counter, move, steps, points, entries or levels; one research function; no values."""
+      base = {"name": "t", "event": "seen", "counter": "sightings", "steps": [1, 2], "points": 1}
+      cases = (
+         ({"event": "heard"}, "event is one of"),
+         ({"counter": "height"}, "counter names a save number parameter"),
+         ({"counter": "temper", "steps": [1]}, None),   # a signed counter is a number too
+         ({"move": "Strike"}, "move filters a move_used task only"),
+         ({"event": "move_used", "move": "Nothing"}, "unknown move 'Nothing'"),
+         ({"steps": [2, 2]}, "steps must rise"),
+         ({"steps": [0]}, "steps[0]"),
+         ({"steps": [300]}, "reaches 255"),
+         ({"steps": []}, "steps lists 1 to 255"),
+         ({"points": [1]}, "one number per step (2)"),
+         ({"points": -1}, "points"),
+         ({"entries": ["nobody"]}, "unknown entry 'nobody'"),
+         ({"entries": []}, "entries lists entry keys"),
+         ({"x": 1}, "unknown key(s) x"),
+      )
+      for change, words in cases:
+         d = fixture()
+         d["functions"][2]["tasks"] = [{**base, **change}]
+         with self.subTest(change=change):
+            if words is None:
+               compile_variant(d)
+            else:
+               self.check_error(d, "function 'research'", words)
+      for levels, words in (({}, "levels lists"), ([10, 10], "levels must rise"), ([0], "levels[0]")):
+         d = fixture()
+         d["functions"][2]["levels"] = levels
+         with self.subTest(levels=levels):
+            self.check_error(d, "function 'research'", words)
+      d = fixture()
+      d["functions"][2]["tasks"] = {}
+      self.check_error(d, "tasks lists up to")
+      d = fixture()   # no tasks and no levels yet: a research being written (level 0, nothing raised)
+      d["functions"][2] = {"name": "research", "kind": "research"}
+      d["functions"][1]["rules"].pop()
+      b = compile_variant(d)
+      self.assertEqual((b["research"]["tasks"], b["research"]["levels"]), ([], []))
+      self.assertIn("{kResearchTasks, kResearchSteps, kResearchEntries, kResearchLevels, 0, 0, 0}", bc.emit_cpp(b))
+      d = fixture()
+      d["functions"][2]["tasks"].append(dict(d["functions"][2]["tasks"][0]))
+      self.check_error(d, "name 'defeats' given twice")
+      d = fixture()
+      d["functions"].append({"name": "research2", "kind": "research"})
+      self.check_error(d, "at most one research function")
+      d = fixture()
+      d["values"]["sproutle"]["research"] = 1
+      self.check_error(d, "'research' is a function that takes no per-entry value")
+
+   def test_reveal_conditions(self) -> None:
+      """!research_level needs a research function; its optional name must be it; a level is 0 to 255."""
+      d = fixture()
+      d["functions"][1]["rules"][-1]["when"] = {"research_level": 1, "research": "research"}
+      compile_variant(d)
+      d["functions"][1]["rules"][-1]["when"] = {"research_level": 1, "research": "habitat"}
+      self.check_error(d, "research names the research function")
+      d["functions"][1]["rules"][-1]["when"] = {"research_level": 300}
+      self.check_error(d, "research_level")
+      d["functions"][1]["rules"][-1]["when"] = {"research_level": 1, "at_least": 2}
+      self.check_error(d, "unknown key(s) at_least")
+      d = fixture()
+      d["functions"].pop()   # the research function
+      self.check_error(d, "declares no research function")
+
+   def test_without_research(self) -> None:
+      """!Without a research function: no table, no research_data(), the ids count none."""
+      d = fixture()
+      d["functions"].pop()
+      d["functions"][1]["rules"].pop()   # the research level rule
+      b = compile_variant(d)
+      self.assertIsNone(b["research"])
+      self.assertNotIn("research_data", bc.emit_cpp(b))
+      self.assertIn("NUM_BESTIARY_TASKS = 0;", bc.emit_ids(b))
+      plain = bc.sizes(b, bc.layout(b))["rom"]
+      full = bc.compile_bestiary(MANIFEST, world=WORLD)
+      r = full["research"]
+      grown = bc.sizes(full, bc.layout(full))["rom"] - plain
+      self.assertEqual(grown, bc.RESEARCH_STRUCT_BYTES + 3 * bc.RESEARCH_TASK_BYTES + 6 * bc.RESEARCH_STEP_BYTES +
+                       2 * bc.U16_BYTES + len(r["levels"]) * bc.U32_BYTES + bc.REVEAL_RULE_BYTES +
+                       bc.REVEAL_TEST_BYTES)
+
+   def test_script_names(self) -> None:
+      """!script_names(): the manifest's names and every bestiary_ids.h constant, from the manifest alone."""
+      n = bc.script_names(MANIFEST)
+      self.assertEqual(n["entries"]["glimmet"], 6)
+      self.assertEqual(n["params"]["strikes"], 11)
+      self.assertEqual(n["save_params"], ["defeated", "temper", "sightings", "strikes"])
+      self.assertEqual(n["functions"]["research"], bc.FUNCTION_SUBJECT + 2)
+      self.assertEqual((n["areas"]["cave"], n["dexes"]["valley"], n["tiers"]["rare"], n["tasks"]["sightings"]),
+                       (3, 1, 2, 1))
+      b = bc.compile_bestiary(MANIFEST, world=WORLD)
+      for line in bc.emit_ids(b).splitlines():
+         words = line.rstrip(";").split()
+         if words[:2] == ["inline", "constexpr"]:
+            self.assertEqual(n["ids"][words[3]], int(words[5]))
 
 
 class CommandLineTests(unittest.TestCase):
@@ -695,11 +863,12 @@ class ImageTests(unittest.TestCase):
       """!save_payload() writes what the engine writes: the head, the keys and widths, the values."""
       b = bc.compile_bestiary(MANIFEST, world=WORLD)
       p = bc.save_payload(b, {"defeated": [1, 2, 3, 4, 5, 6, 7]})
-      self.assertEqual(p[:3], bytes([7, 0, 2]))
+      self.assertEqual(p[:3], bytes([7, 0, 4]))
       self.assertEqual(p[3:7], bc.le(bc.save_key("defeated"), 4))
       self.assertEqual(p[7], 2)
       self.assertEqual(p[12], 1 | bc.SAVE_SIGNED)
-      self.assertEqual(p[13:15], bytes([1, 0]))
+      values = 3 + 4 * 5   # the head and four parameters' keys and widths
+      self.assertEqual(p[values:values + 2], bytes([1, 0]))
 
 
 class HeldItemTests(unittest.TestCase):
@@ -740,7 +909,7 @@ class HeldItemTests(unittest.TestCase):
       records = sum(len(r) for r in b["held_items"]["records"])
       self.assertEqual(grown, bc.HELD_ITEMS_STRUCT_BYTES + records * bc.HELD_ITEM_BYTES +
                        (len(b["entries"]) + 1) * bc.U16_BYTES)
-      self.assertIn(", held items 3;", bc.summary(b, bc.sizes(b, bc.layout(b))))
+      self.assertIn(", held items 3,", bc.summary(b, bc.sizes(b, bc.layout(b))))
       self.assertEqual(bc.bestiary_usage(b, bc.sizes(b, bc.layout(b)))["bestiary.feature"]["held_items"], 1)
 
    def test_refusals(self) -> None:

@@ -87,4 +87,24 @@ CAPSULE_WEAK int32_t held_chance(int32_t entry, int32_t k)
    return 0;
 }
 
+CAPSULE_WEAK int32_t raise(int32_t entry, int32_t id, int32_t amount)
+{
+   (void)entry;
+   (void)id;
+   (void)amount;
+   return 0;
+}
+
+CAPSULE_WEAK int32_t research_points(int32_t entry)
+{
+   (void)entry;
+   return 0;
+}
+
+CAPSULE_WEAK int32_t research_level(int32_t entry)
+{
+   (void)entry;
+   return 0;
+}
+
 } // namespace capsule::script::dex

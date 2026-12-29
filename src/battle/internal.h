@@ -371,6 +371,7 @@ void end_battle(State& s, Outcome o);
 void finish_ended(State& s);
 bool switch_allowed(const State& s, uint8_t active, uint8_t bench);
 void write_back(State& s);
+void research(const State& s, ResearchEvent event, uint8_t i, uint16_t move = kNone16);
 bool needs_replacement(const State& s, uint8_t pos);
 
 // -- item_action.cpp, recruit.cpp (G3) ---------------------------------------------------------

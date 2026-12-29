@@ -1,6 +1,6 @@
 {
  "schema": "capsule.bestiary/1",
- "editor": {"notes": "The bestiary fixture (tests/test_bestiary_compiler.py, tests/bestiary_tests.cpp): seven entries (Sproutle twice, as a second form), two dexes, parameters of every kind (two save parameters, one signed), four areas over the fixture's world (the house, which has no tables, in none) and the habitat with overrides (Glimmet added to the heights, Clodbun hidden, Voltmink's pond removed); D-51: three spawn-rarity tiers on the habitat and a reveal function (the category and habitat once seen, height and weight once caught, the sizes once caught with 3 defeats or with 10)."},
+ "editor": {"notes": "The bestiary fixture (tests/test_bestiary_compiler.py, tests/bestiary_tests.cpp): seven entries (Sproutle twice, as a second form), two dexes, parameters of every kind (two save parameters, one signed), four areas over the fixture's world (the house, which has no tables, in none) and the habitat with overrides (Glimmet added to the heights, Clodbun hidden, Voltmink's pond removed); D-51: three spawn-rarity tiers on the habitat and a reveal function (the category and habitat once seen, height and weight once caught, the sizes once caught with 3 defeats or with 10; D-52: the color at research level 2) and a research function (defeats on the defeated counter, sightings on its own, Strike used by Sproutle or Duskowl; levels at 10, 30 and 60 points)."},
  "entries": [
   {"key": "sproutle", "species": "Sproutle"},
   {"key": "duskowl", "species": "Duskowl"},
@@ -24,7 +24,9 @@
   {"name": "home", "kind": "area"},
   {"name": "sizes", "kind": "list", "of": "number", "bits": 8, "length": 3},
   {"name": "defeated", "kind": "number", "bits": 16, "storage": "save"},
-  {"name": "temper", "kind": "number", "min": -8, "max": 7, "storage": "save", "default": -1}
+  {"name": "temper", "kind": "number", "min": -8, "max": 7, "storage": "save", "default": -1},
+  {"name": "sightings", "kind": "number", "bits": 8, "storage": "save"},
+  {"name": "strikes", "kind": "number", "bits": 8, "storage": "save"}
  ],
  "areas": [
   {"name": "meadow", "maps": ["meadow_east", "meadow_west"]},
@@ -39,8 +41,15 @@
    {"params": ["category", "habitat"], "when": "seen"},
    {"params": ["height", "weight"], "when": "caught"},
    {"params": ["sizes"], "when": ["caught", {"param": "defeated", "at_least": 3}]},
-   {"params": ["sizes"], "when": {"param": "defeated", "at_least": 10}}
-  ]}
+   {"params": ["sizes"], "when": {"param": "defeated", "at_least": 10}},
+   {"params": ["color"], "when": {"research_level": 2}}
+  ]},
+  {"name": "research", "kind": "research", "tasks": [
+   {"name": "defeats", "event": "defeated", "counter": "defeated", "steps": [1, 3, 10], "points": 10},
+   {"name": "sightings", "event": "seen", "counter": "sightings", "steps": [2, 5], "points": [5, 15]},
+   {"name": "strikes", "event": "move_used", "move": "Strike", "counter": "strikes", "steps": [1], "points": 20,
+    "entries": ["sproutle", "duskowl"]}
+  ], "levels": [10, 30, 60]}
  ],
  "values": {
   "sproutle": {"category": "Seed", "height": 7, "weight": 40, "color": "green", "marks": ["footprint"],

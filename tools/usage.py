@@ -685,8 +685,9 @@ def exclude_command(args: argparse.Namespace) -> int:
          text = usage_exclude.manifest_text(manifest)
          if unreadable:
             print(f"warning: {usage_exclude.unreadable_warning(unreadable)}", file=sys.stderr)
-         print(f"exclude: {len(manifest['modules'])} modules and {len(manifest['script_ops'])} script ops can be "
-               f"excluded")
+         effect = sum(len(manifest[key]) for key in usage_exclude.EFFECT_LISTS)
+         print(f"exclude: {len(manifest['modules'])} modules, {len(manifest['script_ops'])} script ops and {effect} "
+               f"effect items can be excluded")
          failed = False
       else:
          found = usage_exclude.check(usage_exclude.load(args.manifest), report, refs, ops, unreadable)

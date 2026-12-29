@@ -5,19 +5,24 @@ ops a game does not build, generated from its usage report and its own object fi
 A game names its manifest in `capsule.project/1` (`"exclude": "reference/exclude.json"`):
 
     {"schema": "capsule.exclude/1", "game": "starter_battle", "generated_from": "usage/starter_battle.json",
-     "modules": [{"name": "seq", "reason": "..."}], "script_ops": [{"name": "Nursery", "reason": "..."}]}
+     "modules": [{"name": "seq", "reason": "..."}], "script_ops": [{"name": "Nursery", "reason": "..."}],
+     "effect_ops": [{"name": "TransformsWith", "reason": "..."}],
+     "effect_refs": [{"name": "map_kind", "reason": "..."}], "effect_hooks": [{"name": "recruited", "reason": "..."}]}
 
 `generate()` lists what can be excluded: an excludable module (EXCLUDABLE_MODULES) that no usage record names and
 that none of the game's object files references (their undefined symbols, by mangled namespace, as the link
-comparison reads them: this finds a game's own C++ that calls an engine module, which no compiler sees), and a
-generic script op the game's scripts do not emit. `check()` compares a manifest with the report and the objects:
+comparison reads them: this finds a game's own C++ that calls an engine module, which no compiler sees), a
+generic script op the game's scripts do not emit, and (D-52) an excludable effect VM item (EFFECT_LISTS: ops,
+reads, hooks with a cut point in the battle module) that none of the game's effect programs uses. `check()` compares
+a manifest with the report and the objects:
 
 - error: an excluded item the game uses, a module that cannot be excluded, an item listed twice;
 - warning: an item this engine does not have (a stale exclusion);
 - suggestion: an item nothing uses that the manifest does not exclude.
 
-Run by tools/usage.py (`exclude`, `exclude-check`) and by the script compiler (`--exclude`: an excluded op a script
-emits is an error at that statement). A parent build that sets CAPSULE_EXCLUDE to the manifest compiles the excluded
+Run by tools/usage.py (`exclude`, `exclude-check`), by the script compiler (`--exclude`: an excluded op a script
+emits is an error at that statement) and by the battle compiler (`--exclude`: an excluded effect item the battle
+data's logic uses is an error naming it). A parent build that sets CAPSULE_EXCLUDE to the manifest compiles the excluded
 modules out of the engine library (step 3B, cmake/exclude.cmake).
 """
 from __future__ import annotations
@@ -34,10 +39,27 @@ import usage
 
 ## The manifest's schema.
 SCHEMA = "capsule.exclude/1"
+## D-52: the effect VM items a game can exclude, by manifest list: (the usage category its programs' uses are noted
+## under by tools/effect_compiler.py, the excludable names in the compiler's spelling). Each has a cut point in the
+## always-compiled battle module that reads capsule/exclude_config.h (cmake/exclude.cmake writes kEffectOpRecruitRate,
+## kEffectRefMapKind, kEffectHookRecruited, ...; CAPSULE_EXCLUDABLE_EFFECT_* there are the same lists): the D-51
+## ops, the battle context and species reads and the after-recruit hook. Other effect ops have no cut point yet.
+EFFECT_LISTS = {
+   "effect_ops": ("effect.op", ("RecruitRate", "TransformsWith", "KeepItem")),
+   "effect_refs": ("effect.ref", ("encounter_method", "map_kind", "battle_kind", "time_of_day", "caught", "base_stat")),
+   "effect_hooks": ("effect.hook", ("recruited",)),
+}
+## What an effect list's items are called in the findings.
+EFFECT_WORDS = {"effect_ops": "effect op", "effect_refs": "effect read", "effect_hooks": "effect hook"}
+## The usage category every battle data compile records (tools/battle_compiler.py battle_usage()): a report with it
+## compiled battle data, so its effect items can be judged.
+BATTLE_CATEGORY = "battle.feature"
+## An effect item's reason.
+EFFECT_REASON = "no effect program uses it"
 ## The manifest's keys.
-KEYS = frozenset({"schema", "game", "generated_from", "about", "modules", "script_ops"})
+KEYS = frozenset({"schema", "game", "generated_from", "about", "modules", "script_ops", *EFFECT_LISTS})
 ## The item lists of a manifest.
-ITEM_LISTS = ("modules", "script_ops")
+ITEM_LISTS = ("modules", "script_ops", *EFFECT_LISTS)
 ## An item's keys.
 ITEM_KEYS = frozenset({"name", "reason"})
 ## The engine modules a game can exclude (package 3: the modules the link comparison found linked but unused). Step 3B
@@ -185,6 +207,27 @@ def used_ops(report: Mapping[str, Any]) -> dict[str, int] | None:
    return None if counts is None else {k: v for k, v in counts.items() if v > 0}
 
 
+def used_effect(report: Mapping[str, Any], key: str) -> dict[str, int] | None:
+   """!The items of an effect list a report's effect programs use (D-52).
+   @param report  the usage report
+   @param key     an EFFECT_LISTS key
+   @return name -> uses, or None when the game compiles no battle data
+   """
+   used = report.get("used", {})
+   if BATTLE_CATEGORY not in used and not any(c in used for c, _names in EFFECT_LISTS.values()):
+      return None
+   counts = used.get(EFFECT_LISTS[key][0], {})
+   return {k: v for k, v in counts.items() if v > 0}
+
+
+def effect_names(manifest: Mapping[str, Any]) -> dict[str, list[str]]:
+   """!The effect items a manifest excludes (D-52), by EFFECT_LISTS key.
+   @param manifest  the manifest
+   @return key -> names
+   """
+   return {key: names(manifest, key) for key in EFFECT_LISTS}
+
+
 def generate(report: Mapping[str, Any], refs: Mapping[str, Mapping[str, str]], ops: Sequence[str],
              generated_from: str = "") -> dict[str, Any]:
    """!The manifest of everything the game can exclude.
@@ -199,8 +242,12 @@ def generate(report: Mapping[str, Any], refs: Mapping[str, Mapping[str, str]], o
               if m in reported and not reported[m].get("used") and m not in refs]
    emitted = used_ops(report)
    excluded_ops = [] if emitted is None else [{"name": o, "reason": OP_REASON} for o in ops if o not in emitted]
-   return {"schema": SCHEMA, "game": report.get("game", ""), "generated_from": generated_from,
-           "modules": modules, "script_ops": excluded_ops}
+   out = {"schema": SCHEMA, "game": report.get("game", ""), "generated_from": generated_from,
+          "modules": modules, "script_ops": excluded_ops}
+   for key, (_category, excludable) in EFFECT_LISTS.items():
+      used = used_effect(report, key)
+      out[key] = [] if used is None else [{"name": n, "reason": EFFECT_REASON} for n in excludable if n not in used]
+   return out
 
 
 def validate(manifest: Any, where: str = "") -> dict[str, Any]:
@@ -242,7 +289,7 @@ def load(path: Path) -> dict[str, Any]:
 def names(manifest: Mapping[str, Any], key: str) -> list[str]:
    """!The names a manifest's list holds.
    @param manifest  the manifest
-   @param key       "modules" or "script_ops"
+   @param key       one of ITEM_LISTS
    @return them, in order
    """
    return [item["name"] for item in manifest.get(key, [])]
@@ -272,8 +319,8 @@ def check(manifest: Mapping[str, Any], report: Mapping[str, Any], refs: Mapping[
    reported = report.get("modules", {})
    modules = names(manifest, "modules")
    excluded_ops = names(manifest, "script_ops")
-   for key, items in (("modules", modules), ("script_ops", excluded_ops)):
-      found.errors += [f"{key}: {n} is listed more than once" for n in duplicates(items)]
+   for key in ITEM_LISTS:
+      found.errors += [f"{key}: {n} is listed more than once" for n in duplicates(names(manifest, key))]
 
    for module in dict.fromkeys(modules):
       if module not in reported:
@@ -299,7 +346,31 @@ def check(manifest: Mapping[str, Any], report: Mapping[str, Any], refs: Mapping[
    if used_ops(report) is not None:
       found.suggestions += [f"script op {op}: no script emits it; it could be excluded" for op in ops
                             if op not in emitted and op not in excluded_ops]
+   check_effect(manifest, report, found)
    return found
+
+
+def check_effect(manifest: Mapping[str, Any], report: Mapping[str, Any], found: Findings) -> None:
+   """!The manifest's effect items against the report (D-52): an excluded one the effect programs use is an error,
+   one this engine cannot exclude a warning (a stale or unknown exclusion), one nothing uses a suggestion.
+   @param manifest  the manifest
+   @param report    the usage report
+   @param found     the findings to add to
+   @return None
+   """
+   for key, (_category, excludable) in EFFECT_LISTS.items():
+      word = EFFECT_WORDS[key]
+      excluded = names(manifest, key)
+      used = used_effect(report, key)
+      for name in dict.fromkeys(excluded):
+         if name not in excludable:
+            found.warnings.append(f"{word} {name}: this engine cannot exclude it (excludable: "
+                                  f"{', '.join(excludable)})")
+         elif used is not None and name in used:
+            found.errors.append(f"{word} {name} is excluded but the effect programs use it {used[name]} times")
+      if used is not None:
+         found.suggestions += [f"{word} {name}: no effect program uses it; it could be excluded" for name in excludable
+                               if name not in used and name not in excluded]
 
 
 def findings_text(found: Findings) -> str:

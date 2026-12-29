@@ -144,6 +144,33 @@ bool human_on_side(const State& s, uint8_t side)
    return false;
 }
 
+/// D-52: tells the research port (battle::research_event()) about an event of a battler: Defeated and Seen only for
+/// a battler of a side opposing a human party's (no human party: none), the others for any battler.
+/// @param s      battle
+/// @param event  what happened
+/// @param i      the battler
+/// @param move   MoveUsed: the move (else kNone16)
+void research(const State& s, ResearchEvent event, uint8_t i, uint16_t move)
+{
+   if (i >= s.battler_count)
+   {
+      return;
+   }
+   if (event == ResearchEvent::Defeated || event == ResearchEvent::Seen)
+   {
+      bool human = false;   // some party is the player's
+      for (int t = 0; t < s.party_count; ++t)
+      {
+         human = human || s.parties[t].controller == Controller::Human;
+      }
+      if (!human || human_on_side(s, s.parties[s.battlers[i].party].side))
+      {
+         return;   // not a foe of the player
+      }
+   }
+   research_event(event, s.battlers[i].species, move);
+}
+
 /// Sends a battler into a position.
 /// @param s      battle
 /// @param i      battler
@@ -173,6 +200,7 @@ void send_in(State& s, uint8_t i, uint8_t pos, bool hooks)
       say(s, Msg::SendOut, i);
    }
    emit(s, EventKind::SwitchIn, i, pos);
+   research(s, ResearchEvent::Seen, i);   // D-52: a foe entering the field
    // Record who faced whom (experience).
    for (uint8_t p = 0; p < format(s).positions; ++p)
    {

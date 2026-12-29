@@ -433,6 +433,7 @@ void check_faints(State& s, uint8_t attacker)
       b.lock_flags = 0;
       b.lock_move = kNone16;
       emit(s, EventKind::Faint, i, b.position);
+      research(s, ResearchEvent::Defeated, i);   // D-52: a foe defeated
       say(s, Msg::Fainted, i);
       hook_simple(s, effect::Hook::Faint, i, attacker);
       if (attacker != kBench && attacker < s.battler_count && side_of(s, attacker) != side_of(s, i))

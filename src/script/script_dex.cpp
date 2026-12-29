@@ -4,7 +4,7 @@
 /// numbers) defines these. Without a regional list the regional count is every entry's; completion and the national
 /// mode are game rules, so they answer 0 and do nothing. D-45: a bestiary entry's parameter, area, dex number and
 /// unowned held items answer from the project's bestiary (capsule/bestiary/bestiary.h: 0 without one); D-51: its
-/// tiers and reveal too.
+/// tiers and reveal too; D-52: its research (a counter raised by the script, an entry's points and level).
 #include "capsule/bestiary/bestiary.h"
 #include "capsule/core/memory.h"
 #include "capsule/dex/dex.h"
@@ -99,6 +99,23 @@ CAPSULE_WEAK int32_t held_item(int32_t entry, int32_t k)
 CAPSULE_WEAK int32_t held_chance(int32_t entry, int32_t k)
 {
    return static_cast<int32_t>(capsule::bestiary::held_chance(id16(entry), id16(k)));
+}
+
+CAPSULE_WEAK int32_t raise(int32_t entry, int32_t id, int32_t amount)
+{
+   return capsule::bestiary::add(id16(entry), id8(id), amount);
+}
+
+CAPSULE_WEAK int32_t research_points(int32_t entry)
+{
+   constexpr uint32_t kMost = 0x7FFFFFFF;   // the answer's int32 range (no sum of 16-bit points reaches it)
+   const uint32_t points = capsule::bestiary::research_points(id16(entry));
+   return static_cast<int32_t>(points < kMost ? points : kMost);
+}
+
+CAPSULE_WEAK int32_t research_level(int32_t entry)
+{
+   return capsule::bestiary::research_level(id16(entry));
 }
 
 } // namespace capsule::script::dex
