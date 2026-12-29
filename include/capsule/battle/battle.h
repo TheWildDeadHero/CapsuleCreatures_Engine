@@ -112,7 +112,21 @@ enum SetupFlag : uint8_t
 {
    SETUP_NO_ESCAPE,   ///< Nobody can run from this battle.
    SETUP_NO_RECRUIT,  ///< Nobody can be recruited in this battle (effect `recruit` refuses; G3).
+   SETUP_NO_UNOWNED_ITEMS,   ///< The unowned battlers draw no unowned held items (capsule/battle/data/unowned_items.h).
    NUM_SETUP_FLAGS    ///< Number of flags.
+};
+
+/// What a battle is about besides its parties (D-51): the effect language reads it (`field.encounter_method`,
+/// `field.map_kind`, `field.battle_kind`; `field.time_of_day` asks the clock port instead). The game fills it when it
+/// sets a battle up: every value is an index of names the battle data's structure section battle_context gives (the
+/// encounter methods and map kinds are the world's, in its order: the world's compile checks they match), or kNone8
+/// when the battle has none (a field context's State reads none).
+struct BattleContext
+{
+   uint8_t encounter_method = kNone8;   ///< The encounter method that started it (world encounter_methods index).
+   uint8_t map_kind = kNone8;           ///< The kind of map it is on (world map_kinds index: map::MapHeader::kind - 1).
+   uint8_t kind = kNone8;               ///< The kind of battle (structure battle_context.battle_kinds index).
+   uint8_t reserved = 0;                ///< 0.
 };
 
 /// Battle setup.
@@ -128,6 +142,7 @@ struct Setup
                                           ///< with another OwnerId earn exp_gain() with outsider = 1).
    storage::Storage* storage = nullptr;   ///< The storage boxes a recruited creature goes to when the player's party
                                           ///< is full (G3), or nullptr: none.
+   BattleContext context;                 ///< What the battle is about (D-51; none by default).
 };
 
 /// Codes in a battler's display name (a nickname's length), without its end code.
@@ -599,6 +614,10 @@ struct State
                          ///< choose() says why once per turn, C5).
    storage::Storage* storage;   ///< Setup::storage (G3).
    RecruitState recruit;        ///< The Item action in progress and the recruit's result (G3).
+   BattleContext context;       ///< Setup::context (D-51).
+   monster::Record* recruit_record;   ///< While a device's `recruited` hook runs: the recruited battler's new record
+                                      ///< (its role reads and writes; D-51), else nullptr.
+   uint8_t item_kept;           ///< 1 once the Item action in progress said `keep_item` (its item is not used up).
    uint32_t levelled;           ///< Battlers that levelled up in this battle (bit per battler; growth's level_up
                                 ///< trigger once it is over, growth::levelled_members(); G4).
 };
@@ -765,8 +784,19 @@ struct RecruitOdds
 /// @param user    the item's user
 /// @param target  the battler to recruit
 /// @param bonus   the item logic's bonus (0-255)
+/// @param rate_bonus  the item logic's addend to the recruit rate (`recruit WHO BONUS rate N`; D-51)
 /// @return the odds (out_of 0 for a battler that does not exist)
-RecruitOdds recruit_odds_preview(const State& s, uint8_t user, uint8_t target, int32_t bonus);
+RecruitOdds recruit_odds_preview(const State& s, uint8_t user, uint8_t target, int32_t bonus,
+                                 int32_t rate_bonus = 0);
+
+/// Whether a species is in the dex's caught set (effect `holder.caught`; D-51). A link-time port: the engine
+/// library's src/battle/caught_dex.cpp answers from capsule/dex/dex.h, the entry being the bestiary's first entry of
+/// the species (capsule/bestiary/bestiary.h entry_of()) when the build has a bestiary, else the species index + 1;
+/// a program with the battle modules alone links src/battle/caught_none.cpp (never). A game whose dex numbers its
+/// species otherwise defines its own.
+/// @param species  species index
+/// @return true when it is caught
+bool species_caught(uint16_t species);
 /// Damage of a self-hit (a confused battler hitting itself) at Rules::self_hit_power.
 /// @param s        the battle
 /// @param battler  battler index
@@ -795,6 +825,15 @@ bool format_text(const State& s, const Event& e, text::Code* out, int cap);
 /// @param r        stream for the random parts
 /// @return false if the layout lacks a required role or the species is invalid
 bool make_monster(monster::Record& rec, uint16_t species, uint8_t level, rng::Stream& r);
+
+/// The unowned held item a creature of a species holds (capsule/battle/data/unowned_items.h): one draw from @p r
+/// against the species' list, or none when the species lists no item or its one item has the whole share. start() makes it
+/// for each unowned battler that holds nothing; game code may call it for a creature it makes itself (a gift, a
+/// scripted encounter).
+/// @param species  species index
+/// @param r        stream to draw from
+/// @return the item id, or 0: none
+uint16_t roll_unowned_item(uint16_t species, rng::Stream& r);
 
 /// A role's value in a record: the stored value when the layout holds the role; else the value its
 /// generation entry gives (derived: rules::derive() over the record; constant: the constant), which is how an

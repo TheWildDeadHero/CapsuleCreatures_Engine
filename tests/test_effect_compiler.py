@@ -280,6 +280,9 @@ DIAGNOSTICS = [
    ("pure-hook", 'passive "Quick Paddle" { on ai_score { text skip; } }'),
    ("absorb-context", 'passive "Quick Paddle" { on damaging_hit { absorb; } }'),
    ("recruit-context", 'passive "Quick Paddle" { on damaging_hit { recruit other 1; } }'),
+   # D-51: keep_item belongs to an item's battle use; a constant rate addend within recruit_odds' rate_bonus
+   ("keep-context", 'passive "Quick Paddle" { on damaging_hit { keep_item; } }'),
+   ("rate-range", 'item "Berrypack" { on use_battle { recruit holder 1 rate 300; } }'),
    # F1: the encounter primitives belong to the encounter hooks, a re-pick to encounter_made, operands in range
    ("encounter-context", 'passive "Quick Paddle" { on switch_in { encounter_rate 1 2; } }'),
    # The step effect read outside a steps handler
@@ -568,9 +571,12 @@ class BattleFormTests(unittest.TestCase):
    def test_new_refs(self) -> None:
       """`acted` and `locked` are host reads after the VM's own refs (player_side; F1: the field effect refs
       appended last)."""
-      self.assertEqual(ec.REFS[-14:], ["acted", "locked", "resource", "resource_max", "move_cost", "targeted_by",
-                                       "delayed_turns", "human", "unowned", "gene", "player_side", "absorbed",
-                                       "field_effect_active", "field_effect_remaining"])
+      self.assertEqual(ec.REFS[-20:-6], ["acted", "locked", "resource", "resource_max", "move_cost", "targeted_by",
+                                          "delayed_turns", "human", "unowned", "gene", "player_side", "absorbed",
+                                          "field_effect_active", "field_effect_remaining"])
+      # D-51: what the battle is about, the clock, the dex and a base stat, appended last
+      self.assertEqual(ec.REFS[-6:], ["encounter_method", "map_kind", "battle_kind", "time_of_day", "caught",
+                                      "base_stat"])
       unit = compile_text('move "Everything" { use { if user.acted or user.locked { fail; } } }', VM)
       self.assertTrue(unit.ok(), unit.diagnostics)
 
@@ -634,6 +640,71 @@ int main()
    }
 }
 """
+
+
+class CaptureReadTests(unittest.TestCase):
+   """D-51: the battle context, the clock, the dex, base stats and transformation rules a recruit device reads, and
+   the recruit results (the rate addend, keep_item, the recruited hook)."""
+
+   def ops_of(self, text: str) -> list[str]:
+      """The opcode names a source's programs emit.
+      @param text  the source
+      @return names
+      """
+      unit = compile_text(text, VM)
+      self.assertTrue(unit.ok(), [str(d) for d in unit.diagnostics])
+      return [name for _at, name, _v in ec.instructions(unit.bank().code)]
+
+   def test_context_reads(self) -> None:
+      """`field.map_kind == deep` and its kin read the context refs and compare with the battle_context names."""
+      ops = self.ops_of('item "Net" { on use_battle { if field.map_kind == deep and field.encounter_method == walk '
+                        'and field.battle_kind != party and field.time_of_day == dark { recruit holder 1; } } }')
+      self.assertEqual(ops.count("Get"), 4)
+      unit = compile_text('item "Net" { on use_battle { if field.map_kind == none { fail; } } }', VM)
+      self.assertTrue(unit.ok(), unit.diagnostics)   # none: a battle without a map kind
+      unit = compile_text('item "Net" { on use_battle { if field.map_kind == nowhere { fail; } } }', VM)
+      self.assertIn("unknown-id", codes(unit))
+      structure = dict(VM)
+      del structure["map_kinds"]
+      unit = compile_text('item "Net" { on use_battle { if field.map_kind == deep { fail; } } }', structure)
+      self.assertIn("no-list", codes(unit))
+
+   def test_dex_base_and_transforms(self) -> None:
+      """`holder.caught`, `holder.base(STAT)` are Get reads; `holder.transforms_with(ITEM)` pushes the item and asks
+      TransformsWith; point handlers may not ask it."""
+      ops = self.ops_of('item "Net" { on use_battle { if holder.caught and holder.base(atk) > 1 or '
+                        'holder.transforms_with(Stone) { recruit holder 1; } } }')
+      self.assertIn("TransformsWith", ops)
+      unit = compile_text('item "Net" { on use_battle { if holder.transforms_with(Nope) { fail; } } }', VM)
+      self.assertIn("unknown-id", codes(unit))
+      unit = compile_text('passive "p" { point power { if holder.transforms_with(Stone) { modify by 2; } } }',
+                          {**VM, "passives": ["p"], "points": [{"name": "power", "range": [0, 65535]}]})
+      self.assertIn("pure", codes(unit))
+
+   def test_recruit_results(self) -> None:
+      """`recruit WHO BONUS rate N` is RecruitRate (two operands), `keep_item` KeepItem; `on recruited` is an item
+      hook whose cost a recruit counts."""
+      ops = self.ops_of('item "Net" { on use_battle { recruit holder 10 rate -20; keep_item; } }')
+      self.assertIn("RecruitRate", ops)
+      self.assertIn("KeepItem", ops)
+      self.assertNotIn("Recruit", ops)
+      text = 'item "Net" { on use_battle { recruit holder 10 rate 5; } }'
+      self.assertEqual(ec.format(ec.parse(text)), 'item "Net" {\n   on use_battle {\n      recruit holder 10 rate 5;\n'
+                       '   }\n}\n')
+      unit = compile_text('item "Net" { on recruited { holder.role(bond) = 1; restore holder life; } }', VM)
+      self.assertTrue(unit.ok(), unit.diagnostics)
+      unit = compile_text('passive "p" { on recruited { } }', {**VM, "passives": ["p"]})
+      self.assertIn("hook-owner", codes(unit))
+      unit = compile_text('item "Net" { on recruited { recruit holder 1; } }', VM)
+      self.assertIn("recruit-context", codes(unit))
+      # the recruited handler's events count in the recruit's budget
+      heavy = 'item "Net" { on use_battle { recruit holder 1; } on recruited { ' + "text t; " * 13 + '} }'
+      unit = compile_text(heavy, {**VM, "texts": ["t"]})
+      self.assertIn("hook-budget", codes(unit))
+      # ... only its own item's: another device's handler is not this recruit's
+      other = 'item "Net" { on use_battle { recruit holder 1; } } item "Stone" { on recruited { ' + \
+         "text t; " * 20 + '} }'
+      self.assertTrue(compile_text(other, {**VM, "texts": ["t"]}).ok())
 
 
 class PrimitiveTests(unittest.TestCase):

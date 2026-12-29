@@ -544,6 +544,20 @@
    "price": 300,
    "use": "field",
    "consumed": true
+  },
+  {
+   "name": "Dusk Orb",
+   "pocket": "orbs",
+   "price": 60,
+   "use": "battle",
+   "target": "battler"
+  },
+  {
+   "name": "Care Orb",
+   "pocket": "orbs",
+   "price": 60,
+   "use": "battle",
+   "target": "battler"
   }
  ],
  "traits": [
@@ -899,6 +913,16 @@
    ],
    "combine_moves": [
     "Mist Veil"
+   ],
+   "unowned_items": [
+    {
+     "item": "Mana Drop",
+     "chance": "50%"
+    },
+    {
+     "item": "Focus Lens",
+     "chance": "5%"
+    }
    ]
   },
   {
@@ -1154,6 +1178,12 @@
    ],
    "combine_moves": [
     "Mend Light"
+   ],
+   "unowned_items": [
+    {
+     "item": "Remedy",
+     "chance": "100%"
+    }
    ]
   },
   {
@@ -2232,6 +2262,7 @@
   "tonic_used": "{user} feels better!",
   "mana_tea_used": "{user}'s MP came back!",
   "spark_snack_used": "{user} is full of energy!",
-  "orb_thrown": "{target} threw an Orb!"
+  "orb_thrown": "{target} threw an Orb!",
+  "care_orb_kept": "The Care Orb rolled back!"
  }
 }

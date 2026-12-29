@@ -107,6 +107,9 @@
 /// | Encounter | kind8 id8 | a b c | | an encounter hook's change to the roll (EncounterOp; capsule/battle/encounter_lead.h): outside an encounter or encounter_made run the run fails (F1) |
 /// | FieldEffect | effect8 | amount | 1 | starts a timed field effect by its stack rule (capsule/script/field_effects.h); refused: the run fails (F1) |
 /// | Inherit | subj8 role8 mode8 | a b | changed | the combine hook's inheritance into the result's record (InheritOp; subj8 = the input or kSubjNone); outside a combination the run fails (B1) |
+/// | RecruitRate | subj8 | bonus rate | 1 / 0 | Recruit with an addend to the recruit rate (recruit_odds' rate_bonus input; `recruit WHO BONUS rate N`) |
+/// | TransformsWith | subj8 | item | 0 / 1 | whether the subject's species would transform with an item now: an item_use transformation rule of its species holds for its record with that item (capsule/growth/growth.h find(); `holder.transforms_with(ITEM)`) |
+/// | KeepItem | — | | | the Item action in progress does not use its item up (`keep_item`; e.g. a recruit device kept after it broke open); outside an Item action nothing |
 ///
 /// Restore and Raise reach a battler resource, or the context move's slot of a move resource
 /// (kResourceEverySlot: every slot); Ref::Resource reads and writes the same pool (D-25).
@@ -246,6 +249,9 @@ enum class Op : uint8_t
    Encounter,     ///< Change the encounter roll in progress (an encounter hook; EncounterOp; F1).
    FieldEffect,   ///< Start a timed field effect (F1).
    Inherit,       ///< Inherit into a combination's result record (the combine hook; InheritOp; B1).
+   RecruitRate,   ///< Recruit with an addend to the recruit rate (`recruit WHO BONUS rate N`).
+   TransformsWith,   ///< Whether a battler's species would transform with an item now (pushes 0 / 1).
+   KeepItem,      ///< The Item action in progress keeps its item (`keep_item`).
    NUM_OPS        ///< Number of opcodes.
 };
 /// Number of opcodes.
@@ -403,6 +409,9 @@ inline constexpr OpInfo kOpInfo[kOpCount] = {
    {kImm2, kPop3, kPush0, Imm::IdFlags},       // Encounter (id = EncounterOp, flags = type / species field)
    {kImm1, kPop1, kPush1, Imm::Id},            // FieldEffect (id = the effect; amount)
    {kImm3, kPop2, kPush1, Imm::SubjIdFlags},   // Inherit (id = the role, flags = InheritOp; a, b)
+   {kImm1, kPop2, kPush1, Imm::Subj},          // RecruitRate (bonus, rate)
+   {kImm1, kPop1, kPush1, Imm::Subj},          // TransformsWith (item)
+   {kImm0, kPop0, kPush0, Imm::None},          // KeepItem
 };
 
 /// What an Encounter op changes in the roll in progress (F1; tools/effect_compiler.py ENCOUNTER_KINDS mirrors the
@@ -504,6 +513,14 @@ enum class Ref : uint8_t
    Absorbed,        ///< 1 when a decoy took the latest hit of the move in progress (Op::Absorb; G1).
    FieldEffectActive,     ///< 1 while timed field effect arg runs (capsule/script/field_effects.h; F1).
    FieldEffectRemaining,  ///< What timed field effect arg has left (steps or minutes; F1).
+   EncounterMethod,  ///< The battle's encounter method (Setup::context; the world's encounter_methods index,
+                     ///< kNone8: none).
+   MapKind,          ///< The kind of map the battle is on (Setup::context; the world's map_kinds index,
+                     ///< kNone8: none).
+   BattleKind,       ///< The battle's kind (Setup::context; structure battle_context.battle_kinds, kNone8).
+   TimeOfDay,        ///< The game's time of day now (clock::time_of_day(), capsule/core/clock.h).
+   Caught,           ///< 1 when the battler's species is in the dex's caught set (battle::species_caught()).
+   BaseStat,         ///< A base stat of the battler's species as its form gives it (arg = stat).
    NUM_REFS         ///< Number of refs.
 };
 
@@ -687,6 +704,8 @@ enum class Hook : uint8_t
                     ///< result, input.N = the inputs, value = the method, dealt = their count; fail / block refuse.
    Hatch,           ///< An egg cycle out of battle (B2): holder = each member not an egg, value = the steps
                     ///< each egg's counter loses (modify changes it; the largest answer counts).
+   Recruited,       ///< Item-owned: its recruit succeeded (D-51): holder = the recruited battler, its new record
+                    ///< taking role writes (restore / cure carry over), other = the user; before it is placed.
    NUM_HOOKS        ///< Number of hooks.
 };
 /// Number of hooks (HookMask bits).

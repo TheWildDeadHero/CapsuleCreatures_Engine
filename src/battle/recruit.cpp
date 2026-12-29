@@ -6,6 +6,9 @@
 /// check that passes; the first that fails ends them). Every check passed: the battler's record, with the battle
 /// changes the rules keep, joins the user's party (else the storage boxes, Setup::storage) and the battle ends with
 /// Outcome::Recruited.
+/// D-51: `recruit WHO BONUS rate N` (Op::RecruitRate) passes recruit_odds an addend to the rate (rate_bonus); after
+/// a success the item's own `on recruited` handler runs on the recruited battler before its record is placed (role
+/// writes go into the new record, restores and cures carry over); `keep_item` (item_action.cpp) keeps a device.
 /// See capsule/battle/battle.h; the modules share internal.h.
 #include "capsule/combine/eggs.h"
 
@@ -16,6 +19,10 @@ namespace capsule::battle::detail
 
 namespace
 {
+
+/// The largest addend `recruit WHO BONUS rate N` passes recruit_odds either way (its rate_bonus input's range; a
+/// species field rate is a byte).
+constexpr int32_t kMaxRateBonus = kCountMax8;
 
 /// Shows a recruit moment: its event and, when the rules give one, its message.
 /// @param s        battle
@@ -113,39 +120,13 @@ void keep_battle_self(const Battler& b, monster::Record& out)
    rederive(out);
 }
 
-/// The record of a battler as the recruit rules keep it: its party record (or a fresh one for a battler given as
-/// data, keep_battle_self()), its moves, level, experience and held item from the battle, its pools (the hit points
-/// and the others, never above the record's maximum) and status as the rules keep them (else full / none), the
-/// player as its owner and the item in the item role.
-/// @param s    battle
-/// @param i    the battler
-/// @param out  the record
-/// @return false when no record can be made (an unknown species)
-bool recruited_record(State& s, uint8_t i, monster::Record& out)
+/// The battle state a recruited record keeps as the rules say (structure recruit.keep): the battler's pools (the hit
+/// points and the others, never above the record's maximum, else full) and its status (else none).
+/// @param b    the battler
+/// @param out  its record
+void keep_battle_state(const Battler& b, monster::Record& out)
 {
    using monster::Role;
-   const Battler& b = s.battlers[i];
-   const PartyState& p = s.parties[b.party];
-   if (has_flag(b.flags, BATTLER_FROM_RECORD) && p.records != nullptr)
-   {
-      out = p.records->members[b.party_slot];
-   }
-   else
-   {
-      rng::Stream draws = s.rng;   // its own copy: the battle's stream stays as it is
-      if (!make_monster(out, b.species, b.level, draws))
-      {
-         return false;
-      }
-      keep_battle_self(b, out);
-   }
-   monster::set(out, Role::Experience, b.exp);
-   monster::set(out, Role::Level, b.level);
-   monster::set(out, Role::HeldItem, b.item);
-   for (int m = 0; m < move_slots(); ++m)
-   {
-      monster::set(out, Role::Moves, m, b.moves[m]);
-   }
    // the battle's pools, then what the rules do not keep back to full
    store_resources(b, out);
    monster::Record full = out;
@@ -181,6 +162,41 @@ bool recruited_record(State& s, uint8_t i, monster::Record& out)
    const uint32_t counter = b.status_counter < counter_max ? b.status_counter : counter_max;
    monster::set(out, Role::PrimaryStatus,
                 keep_status ? static_cast<uint32_t>(b.status) | counter << status_id_bits() : 0u);
+}
+
+/// The record of a battler as the recruit rules keep it: its party record (or a fresh one for a battler given as
+/// data, keep_battle_self()), its moves, level, experience and held item from the battle, its pools and status as the
+/// rules keep them (keep_battle_state()), the player as its owner and the item in the item role.
+/// @param s    battle
+/// @param i    the battler
+/// @param out  the record
+/// @return false when no record can be made (an unknown species)
+bool recruited_record(State& s, uint8_t i, monster::Record& out)
+{
+   using monster::Role;
+   const Battler& b = s.battlers[i];
+   const PartyState& p = s.parties[b.party];
+   if (has_flag(b.flags, BATTLER_FROM_RECORD) && p.records != nullptr)
+   {
+      out = p.records->members[b.party_slot];
+   }
+   else
+   {
+      rng::Stream draws = s.rng;   // its own copy: the battle's stream stays as it is
+      if (!make_monster(out, b.species, b.level, draws))
+      {
+         return false;
+      }
+      keep_battle_self(b, out);
+   }
+   monster::set(out, Role::Experience, b.exp);
+   monster::set(out, Role::Level, b.level);
+   monster::set(out, Role::HeldItem, b.item);
+   for (int m = 0; m < move_slots(); ++m)
+   {
+      monster::set(out, Role::Moves, m, b.moves[m]);
+   }
+   keep_battle_state(b, out);
    if (monster::has(Role::OwnerId))
    {
       monster::set(out, Role::OwnerId, s.owner_id);
@@ -190,6 +206,27 @@ bool recruited_record(State& s, uint8_t i, monster::Record& out)
       monster::set(out, static_cast<monster::RoleId>(kRecruit.item_role), 0, s.recruit.item);
    }
    return true;
+}
+
+/// The device's `on recruited` handler (D-51): runs on the recruited battler with its new record standing in for
+/// the battler's (State::recruit_record: role reads and writes reach it), then the battler's pools and status, which
+/// the handler may have restored or cured, go into the record again.
+/// @param s       battle
+/// @param target  the recruited battler
+/// @param rec     its new record
+void after_recruit(State& s, uint8_t target, monster::Record& rec)
+{
+   const uint16_t item = s.recruit.item;
+   const uint16_t owner = item < data().item_count ? data().items[item].owner : kNone16;
+   const effect::Owner* o = owner_at(owner);
+   if (o == nullptr || !effect::has_hook(*o, effect::Hook::Recruited))
+   {
+      return;   // no handler: nothing runs, the record stays as made
+   }
+   s.recruit_record = &rec;
+   run_own(s, owner, effect::Hook::Recruited, target, s.recruit.user, 0, kNone16);
+   s.recruit_record = nullptr;
+   keep_battle_state(s.battlers[target], rec);
 }
 
 /// Puts a recruited record where it goes: the user's party, else the storage boxes.
@@ -224,29 +261,32 @@ void place(State& s, uint8_t target, const monster::Record& rec)
 /// @param user    the item's user
 /// @param target  the battler to recruit
 /// @param bonus   the item logic's bonus (clamped to a byte)
+/// @param rate    the item logic's addend to the rate (D-51; clamped to kMaxRateBonus either way)
 /// @return sure and the odds
-ChanceResult check_odds(const State& s, rng::Stream* rng, uint8_t user, uint8_t target, int32_t bonus)
+ChanceResult check_odds(const State& s, rng::Stream* rng, uint8_t user, uint8_t target, int32_t bonus, int32_t rate)
 {
    const Battler& t = s.battlers[target];
    const Battler& u = s.battlers[user];
-   const int32_t rate = kRecruit.rate_field != kNone8 ? rules::species_field_of(t.species, kRecruit.rate_field) : 0;
+   const int32_t field = kRecruit.rate_field != kNone8 ? rules::species_field_of(t.species, kRecruit.rate_field) : 0;
    const int32_t status = kRecruit.status_bonus != nullptr && t.status < data().status_count
                         ? kRecruit.status_bonus[t.status] : 0;
    PipelineCtx c = pipeline_ctx(s, rng, user, target, kNone16, rng != nullptr ? kNoFixedRoll : 0);
-   const RecruitOddsInputs in{t.hp, max_hp(t), rate, clamp_to<int32_t>(bonus, 0, kCountMax8), status, t.level,
-                              u.level, s.turn};
+   const RecruitOddsInputs in{t.hp,    max_hp(t), field,  clamp_to<int32_t>(bonus, 0, kCountMax8),
+                              status,  t.level,   u.level, s.turn,
+                              clamp_to<int32_t>(rate, -kMaxRateBonus, kMaxRateBonus)};
    return rules::recruit_odds(c, in);
 }
 
 } // namespace
 
-/// Effect `recruit WHO BONUS` (Op::Recruit): the refusals, the checks and, when every check passes, the record placed
-/// and the battle ended with Outcome::Recruited.
+/// Effect `recruit WHO BONUS [rate N]` (Op::Recruit, Op::RecruitRate): the refusals, the checks and, when every
+/// check passes, the item's `on recruited` handler, the record placed and the battle ended with Outcome::Recruited.
 /// @param s       battle
 /// @param target  the battler to recruit
 /// @param bonus   the item logic's bonus (fed to recruit_odds)
+/// @param rate    its addend to the recruit rate (recruit_odds' rate_bonus; 0 for `recruit WHO BONUS`)
 /// @return pushes 1 when recruited, 0 when it broke free; fails the run when refused (the item stays)
-effect::Outcome recruit_battler(State& s, uint8_t target, int32_t bonus)
+effect::Outcome recruit_battler(State& s, uint8_t target, int32_t bonus, int32_t rate)
 {
    constexpr effect::Outcome kRefused{0, false, false, true};   // the run fails: no effect, the item stays
    // C6 (review4 finding 11): a refusal the rules say uses the item up goes on as a failed check does (pushes 0)
@@ -277,7 +317,7 @@ effect::Outcome recruit_battler(State& s, uint8_t target, int32_t bonus)
       return has_flag(kRecruit.flags, RECRUIT_CONSUME_NO_ROOM) ? kConsumed : kRefused;
    }
    // the checks: all must pass (sure: no draw); the first that fails ends them
-   const ChanceResult odds = check_odds(s, &s.rng, user, target, bonus);
+   const ChanceResult odds = check_odds(s, &s.rng, user, target, bonus, rate);
    uint8_t passed = 0;
    while (passed < kRecruit.checks && passed < kMaxRecruitChecks)
    {
@@ -303,6 +343,7 @@ effect::Outcome recruit_battler(State& s, uint8_t target, int32_t bonus)
    }
    moment(s, RecruitMoment::Recruited, target, passed, message_of(RecruitMoment::Recruited));
    s.recruit.battler = target;
+   after_recruit(s, target, rec);   // D-51: the device's `on recruited` handler on the new record
    place(s, target, rec);
    end_battle(s, Outcome::Recruited);
    return effect::Outcome{1, false, true, false};   // the battle is over: the run goes no further
@@ -315,13 +356,13 @@ namespace capsule::battle
 
 using namespace detail;
 
-RecruitOdds recruit_odds_preview(const State& s, uint8_t user, uint8_t target, int32_t bonus)
+RecruitOdds recruit_odds_preview(const State& s, uint8_t user, uint8_t target, int32_t bonus, int32_t rate_bonus)
 {
    if (user >= s.battler_count || target >= s.battler_count)
    {
       return RecruitOdds{0, 0, 0};
    }
-   const ChanceResult r = check_odds(s, nullptr, user, target, bonus);
+   const ChanceResult r = check_odds(s, nullptr, user, target, bonus, rate_bonus);
    return RecruitOdds{static_cast<uint8_t>(r.result != 0 ? 1 : 0), static_cast<uint32_t>(rules::max32(r.chance, 0)),
                       static_cast<uint32_t>(rules::max32(r.out_of, 0))};
 }

@@ -2463,3 +2463,11 @@ CAPSULE_WEAK const capsule::bestiary::Data* capsule::bestiary::data()
 {
    return nullptr;
 }
+
+/// The engine's default: no held_items function (a bestiary that declares one defines it in its generated source,
+/// beside data()).
+/// @return nullptr
+CAPSULE_WEAK const capsule::bestiary::HeldItems* capsule::bestiary::held_items_data()
+{
+   return nullptr;
+}

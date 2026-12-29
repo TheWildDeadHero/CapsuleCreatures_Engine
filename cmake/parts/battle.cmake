@@ -33,6 +33,8 @@ set(CAPSULE_BATTLE_SOURCES
    src/battle/teach.cpp
    src/battle/text.cpp
    src/battle/turn.cpp
+   # The unowned held items' draws at a battle's start (and their table's weak default)
+   src/battle/unowned_items.cpp
    # G3: the Item action takes from the bag and a recruit may deposit into the storage boxes
    src/inventory/bag.cpp
    src/storage/storage.cpp

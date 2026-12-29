@@ -184,7 +184,7 @@ class SectionTests(unittest.TestCase):
       spec = ec.HOOKS[ec.HOOK["hatch"]]
       self.assertEqual(spec["owners"], {"global", "passive", "item"})
       self.assertEqual(spec["value"], (0, ec.MAX_HATCH_STEPS))
-      self.assertEqual(ec.HOOK["hatch"], len(ec.HOOKS) - 1)
+      self.assertEqual(ec.HOOK["hatch"], ec.HOOK["recruited"] - 1)   # D-51's recruited hook after it
       self.assertIn("hatch", bc.GLOBAL_HOOKS)
       bank = self.c["effects"]["bank"]
       self.assertTrue(any(ec.HOOKS[h]["name"] == "hatch" for h, _f, _p in bank.handlers))

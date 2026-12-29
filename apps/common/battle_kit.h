@@ -54,6 +54,9 @@ struct StartItem
    uint16_t count;   ///< How many.
 };
 
+/// D-51: a scenario's battle without a battle kind (battle::kNone8).
+inline constexpr uint8_t kNoKind = 0xFF;
+
 /// What a game gives the kit: its title, starting party, formats, the unowned scenarios and its starting bag.
 /// Formats, parties and items are the game's battle_ids values.
 struct GameConfig
@@ -80,6 +83,11 @@ struct GameConfig
    /// nullptr: no About page.
    const char* const* about = nullptr;
    uint8_t about_count = 0;          ///< Its lines.
+   /// D-51: the battle kinds (battle_ids.h BATTLE_KIND_<NAME>) the scenarios' battles are about (Setup::context.kind:
+   /// effect logic's field.battle_kind), or 0xFF: none.
+   uint8_t unowned_kind = kNoKind;     ///< The unowned battles'.
+   uint8_t party_kind = kNoKind;       ///< The data parties' battles.
+   uint8_t exhibition_kind = kNoKind;  ///< The AI vs AI exhibition's.
 };
 
 /// D-40: most About lines a page shows (the rows between the title and the controls).

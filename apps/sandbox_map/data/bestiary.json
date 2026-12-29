@@ -1,6 +1,6 @@
 {
  "schema": "capsule.bestiary/1",
- "editor": {"notes": "The Starter game's bestiary (D-45), over the map sample's world: an entry per Starter creature in the battle manifest's order (the dex's numbering), one dex, three parameters (category text, height, color choice) and the habitat from the world's encounter tables over three areas (the park is the showcase map; the hut has no tables and is in none)."},
+ "editor": {"notes": "The Starter game's bestiary (D-45), over the map sample's world: an entry per Starter creature in the battle manifest's order (the dex's numbering), one dex, three parameters (category text, height, color choice) and the habitat from the world's encounter tables over three areas (the park is the showcase map; the hut has no tables and is in none), with three spawn-rarity tiers (common from 30%, uncommon from 10%, rare)."},
  "entries": [
   {"key": "emberkit", "species": "Emberkit"},
   {"key": "breezle", "species": "Breezle"},
@@ -33,7 +33,8 @@
   {"name": "meadow", "maps": ["meadow"]},
   {"name": "cave", "maps": ["cave"]}
  ],
- "functions": [{"name": "habitat", "kind": "habitat"}],
+ "functions": [{"name": "habitat", "kind": "habitat",
+                "tiers": [{"name": "common", "min": "30%"}, {"name": "uncommon", "min": "10%"}, {"name": "rare", "min": 0}]}],
  "values": {
   "emberkit": {"category": "Ember", "height": 3, "color": "red"},
   "breezle": {"category": "Breeze", "height": 4, "color": "white"},

@@ -15,6 +15,10 @@ World manifest keys (capsule.world/1):
   - battle: the capsule.battle/1 manifest whose species encounters name
     (relative to the world file; levels are checked against rules.level_max
     of the structure manifest it names). Needed once any map has encounters.
+    D-51: when that structure's battle_context names encounter_methods or
+    map_kinds (tools/battlec/context.py) and the world names its own, they
+    must be the world's, in its order (the game's battle::Setup::context
+    numbers them so).
   - encounter_methods: up to 16 methods {"name", "trigger": "step" |
     "script", "vehicles": [vehicle classes]}. Step methods roll when the
     walker arrives on an encounter cell while in one of their vehicle
@@ -275,11 +279,13 @@ def key_of(ns: str, name: str, where: str) -> int:
 class Species:
    """!The species of a battle manifest, indexed as the battle compiler does."""
 
-   def __init__(self, names: Sequence[str], level_max: int, path: Path | None) -> None:
+   def __init__(self, names: Sequence[str], level_max: int, path: Path | None,
+                context: Mapping[str, Any] | None = None) -> None:
       """!Wraps the species list.
       @param names      species names (manifest order)
       @param level_max  the ruleset's highest level
       @param path       battle manifest, or None
+      @param context    the structure's battle_context section as given (D-51), or None
       """
       keyed = sorted((key_of("species", n, f"battle species {n!r}"), n) for n in names)
       ## Species names in index order (sorted by key, like battle_compiler.py).
@@ -290,6 +296,9 @@ class Species:
       self.level_max = level_max
       ## Battle manifest path, or None.
       self.path = path
+      ## D-51: the structure's battle_context section as given ({} without one; the world's lists are checked
+      ## against it).
+      self.context = dict(context) if isinstance(context, Mapping) else {}
 
    def index(self, name: Json, where: str) -> int:
       """!A species index.
@@ -334,10 +343,19 @@ def load_species(path: str | Path, deps: list[Path] | None = None, sources: Sour
    lm = rules.get("level_max", DEFAULT_LEVEL_MAX) if isinstance(rules, dict) else DEFAULT_LEVEL_MAX
    if isinstance(lm, int) and not isinstance(lm, bool) and MIN_LEVEL_MAX <= lm <= MAX_LEVEL_MAX:
       level_max = lm
-   return Species(names, level_max, path)
+   return Species(names, level_max, path, b.get("battle_context"))
 
 
 # -- world settings -----------------------------------------------------------------------------
+
+def world_map_kinds(world: Mapping[str, Any]) -> list[str] | None:
+   """!The world's map kind names (map_compiler map_kinds; the map compiler reports malformed ones).
+   @param world  stripped world manifest
+   @return names, or None when it names none
+   """
+   raw = world.get("map_kinds")
+   return [k for k in raw if isinstance(k, str)] if isinstance(raw, list) else None
+
 
 def compile_methods(raw: Json, classes: Sequence[str]) -> list[dict[str, Any]]:
    """!The world's encounter methods.
@@ -543,6 +561,15 @@ def compile_encounters(world: dict[str, Any], world_path: Path, classes: Sequenc
       if not isinstance(world.get("battle"), str):
          raise ManifestError("world battle: expected a file name")
       need_species("world")
+      # D-51: the battle structure names the world's encounter methods and map kinds by the world's order
+      from battlec.common import ManifestError as BattleManifestError
+      from battlec.context import check_world
+      try:
+         given_methods = method_names if world.get("encounter_methods") is not None else None
+         check_world(need_species("world").context,
+                     {"encounter_methods": given_methods, "map_kinds": world_map_kinds(world)}, "world battle")
+      except BattleManifestError as e:
+         raise ManifestError(str(e)) from None
 
    bank = Bank()
    shared = {}

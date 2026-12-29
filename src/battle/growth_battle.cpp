@@ -295,6 +295,35 @@ effect::Outcome transform_primitive(State& s, uint8_t i, uint16_t owner)
    return fail;   // no rule holds (or the blocked expression does): no effect, the item stays
 }
 
+/// Effect read `holder.transforms_with(ITEM)` (Op::TransformsWith, D-51): whether one of the battler's item_use
+/// transformation rules holds now with that item (growth::find() over its record: its party record, else a fresh one
+/// of its species and level, so a rule that reads more than the item reads that record).
+/// @param s     the State
+/// @param i     battler
+/// @param item  the item's manifest index (the effect language's item ids; engine item ids are one higher)
+/// @return true when a rule makes it another species
+bool transforms_with(State& s, uint8_t i, int32_t item)
+{
+   if (i >= s.battler_count || item < 0 || item + 1 >= data().item_count)
+   {
+      return false;
+   }
+   const growth::Context ctx = growth::make_context(growth::Trigger::ItemUse, static_cast<uint16_t>(item + 1));
+   const monster::Record* held = record_of(s, i);
+   if (held != nullptr)
+   {
+      return growth::find(*held, ctx).kind == growth::ChangeKind::Species;
+   }
+   const Battler& b = s.battlers[i];
+   monster::Record fresh{};
+   rng::Stream draws = s.rng;   // its own copy: the battle's stream stays as it is
+   if (!make_monster(fresh, b.species, b.level, draws))
+   {
+      return false;
+   }
+   return growth::find(fresh, ctx).kind == growth::ChangeKind::Species;
+}
+
 /// Effect `train WHO STAT AMOUNT` (Op::Train): a training value within the structure's caps; stats follow.
 /// @param s       the State
 /// @param i       battler

@@ -276,7 +276,9 @@ register_keys({
    "effect": {"name", "announce", "handlers"},
    # Transforms / forms are tools/battlec/growth.py's
    "species": {"name", "types", "base", "passives", "growth", "exp_yield", "front", "back", "learnset", "fields",
-               "transforms", "forms", "teachable", "combine_moves"},
+               "transforms", "forms", "teachable", "combine_moves",
+               # the items a creature met without an owner holds, battlec/unowned_items.py
+               "unowned_items"},
    "species_field": {"name", "width", "default", "values"},
    "party": {"name", "presenters", "reward", "rank", "escape", "ai", "members", "items"},
    "member": {"species", "level", "moves", "item", "passive", "genes", "trait"},

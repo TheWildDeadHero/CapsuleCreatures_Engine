@@ -556,7 +556,7 @@
    },
    {
     "let": "chance",
-    "expr": "clamp(recruit_rate * (PCT + missing) / RECRUIT_RATE_DIV + bonus + status_bonus, 0, PCT)"
+    "expr": "clamp(max(0, recruit_rate + rate_bonus) * (PCT + missing) / RECRUIT_RATE_DIV + bonus + status_bonus, 0, PCT)"
    },
    {
     "let": "out_of",

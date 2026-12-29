@@ -354,6 +354,10 @@ from battlec.inventory import (POCKET_NAME, SORT_RULES, DEFAULT_SORT, DEFAULT_QU
                                BATTLE_TARGETS, MAX_PRICE, ITEM_FIELDS, ITEM_FLAG_BITS, MAX_SHOPS, MAX_SHOP_ITEMS,
                                NO_POCKET, compile_pockets, item_fields, item_hooks, check_item_logic, compile_shops,
                                compile_inventory, check_held_items)  # noqa: E402, F401
+# D-51: what a battle is about (the names effect logic reads the battle's context by)
+from battlec.context import (CONTEXT_KEY as BATTLE_CONTEXT_KEY, LISTS as BATTLE_CONTEXT_LISTS,
+                             compile_context, check_world as check_battle_context_world,
+                             context_ids)  # noqa: E402, F401
 # G3 (D-26 section 3): recruitment, the storage boxes and the AI's item-use rules
 from battlec.recruit import (MAX_CHECKS as RECRUIT_MAX_CHECKS, MAX_BREAK_FREE as RECRUIT_MAX_BREAK_FREE,
                              MOMENTS as RECRUIT_MOMENTS, KEEPS as RECRUIT_KEEPS, OWNED as RECRUIT_OWNED,
@@ -428,6 +432,10 @@ from battlec.nursery import (EGGS_KEY, NURSERY_KEY, ALLOW_EGGS, EGG_MEMBER_VAR, 
                              TRANSFER_EGGS_KEY, TRANSFER_EGGS, EGG_TRANSFER_NAME, egg_transfer_key,
                              transfer_flags, EGG_FLAG_LEAD, EGG_FLAG_TRANSFORM,
                              EGG_FLAG_TRANSFER_HATCH)  # noqa: E402, F401
+# Unowned held items: species `unowned_items`, the structure's `unowned_item_roll` (re-exported for the studio)
+from battlec.unowned_items import (MAX_UNOWNED_ITEMS, UNOWNED_ITEMS_KEY, ROLL_KEY as UNOWNED_ITEM_ROLL_KEY,
+                                   EMPTY_PLACES as UNOWNED_ITEM_EMPTY_PLACES, compile_unowned_items,
+                                   unowned_item_table)  # noqa: E402, F401
 
 ## A random generator's name (re-exported for the studio: a scenario's "rng", a declared generator).
 RNG_NAME = GENERATOR_NAME
@@ -455,7 +463,7 @@ BATTLE_COUNTED = ("types", "moves", "species", "items", "passives", "statuses", 
                   "side_conditions", "field_conditions", "formats", "parties", "traits", "growth", "effects",
                   "delayed_hits")
 ## Sections of compiled battle data a usage record notes when present (battle.feature: 1).
-BATTLE_SECTIONS = ("inventory", "ai", "recruit", "storage", "transform", "field", "combine")
+BATTLE_SECTIONS = ("inventory", "ai", "recruit", "storage", "transform", "field", "combine", "unowned_items")
 
 
 def load_battle(path: str | Path, sources: Sources | None = None,
@@ -601,7 +609,12 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
    # E13a: the species' numeric data columns (derived expressions read them as species.NAME; E13b: effect logic
    # as species_field(NAME))
    species_fields = compile_species_fields(b.get("species_fields"), swhere)
-   names = {**{k: [e["name"] for e in lists[k]] for k in lists}, "stats": [st["name"] for st in stats],
+   # D-51: the battle context's names (the clock's periods default to the transformation's time_of_day values)
+   transformation = b.get("transformation") if isinstance(b.get("transformation"), dict) else {}
+   battle_context = compile_context(b.get(BATTLE_CONTEXT_KEY),
+                                    compile_contexts(transformation.get("context_values"),
+                                                     f"{swhere}: transformation.context_values"), swhere)
+   names = {**battle_context,**{k: [e["name"] for e in lists[k]] for k in lists}, "stats": [st["name"] for st in stats],
             "volatiles": [v["source_name"] for v in volatiles],
             "side_conditions": [sc["source_name"] for sc in side_conds],
             "field_conditions": [fc["source_name"] for fc in field_conds], "move_flags": move_flags, "tags": tags,
@@ -652,6 +665,8 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
    growth = compile_growth(growth_src, growth_names, ruleset, rules["level_max"], swhere)
    species = compile_species(lists["species"], n, growth_names, rules["level_max"], where, enc,
                              [st["name"] for st in stats], chart["types_per_species"], passive_slots, species_fields)
+   # the species' unowned held items (one draw per unowned battler at a battle's start), holdable items only
+   unowned_items = compile_unowned_items(b, species, inventory["items"], where, swhere)
    formats = compile_formats(lists["formats"], swhere, enc, layout["party_size"])
    presenters = compile_presenters(lists["presenters"], path, where, deps, codepage, terms, field)
    parties = compile_parties(lists["parties"], species, n, rules, where, enc, role_max_value(layout, "stat_genes"),
@@ -723,7 +738,9 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
            "effect_catalog": effect_catalog,
            "platform": platform or build_settings.DEFAULT_PLATFORM, "names": names, "inventory": inventory,
            "ai": ai, "delayed_hits": delayed_hits, "recruit": recruit, "storage": storage, "transform": transform,
-           "weather_suppress_tags": weather_suppress_tags, "field": field, "combine": combine}
+           "weather_suppress_tags": weather_suppress_tags, "field": field, "combine": combine,
+           "unowned_items": unowned_items,
+           "battle_context": battle_context}
 
 
 def check_delayed_phase(effects: Mapping[str, Any], turn: Mapping[str, Any], where: str) -> None:

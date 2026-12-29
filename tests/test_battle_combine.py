@@ -262,7 +262,7 @@ class LogicTests(unittest.TestCase):
       spec = ec.HOOKS[ec.HOOK["combine"]]
       self.assertEqual(spec["owners"], {"global"})
       self.assertEqual(spec["value"], (0, ec.MAX_COMBINE_METHOD))
-      self.assertEqual(ec.HOOK["combine"], len(ec.HOOKS) - 2)   # appended (Hook::Combine; B2's hatch after it)
+      self.assertEqual(ec.HOOK["combine"], ec.HOOK["hatch"] - 1)   # appended (Hook::Combine; B2's hatch after it)
       self.assertIn("combine", bc.GLOBAL_HOOKS)
       c = compile_with()
       bank = c["effects"]["bank"]

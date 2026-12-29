@@ -684,6 +684,9 @@ STEP_TEST_SETS = [("steps", "steps/battle.json")]
 ## The combination's leftover: the combination fixture (cmake/parts/combine_tests.cmake combine_tests / nursery_tests),
 ## apart from BATTLE_TEST_SETS so the earlier packages' recorded changes do not name it.
 COMBINE_TEST_SETS = [("combine", "combine/battle.json")]
+## D-51: the recruit context fixture (cmake/parts/recruit_tests.cmake recruit_context_tests), apart from the others so
+## their recorded changes do not name it.
+CAPTURE_TEST_SETS = [("recruit_context", "recruit_context/battle.json")]
 ## The Starter sample (cmake/parts/battle_tests.cmake starter_golden_tests): output folder, manifest under the
 ## repository root (its game, apps/starter_battle, is in game_runs()).
 STARTER_SET = ("starter", "samples/starter/battle.json")
@@ -1451,6 +1454,65 @@ WARP_ORIGINS = ("Each Warp initializer gains the destination's warp number and t
 RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
                          for name, why in {"test_world.cpp": WARP_ORIGINS,
                                            "sandbox_map/world.cpp": WARP_ORIGINS}.items()})
+## Why the Starter's battle outputs changed for the unowned held items (Tidepup's and Glimmet's species unowned_items,
+## the structure's unowned_item_roll: battle.cpp ends with the kUnownedItems table and its unowned_item_data(); data
+## without unowned held items writes nothing more).
+UNOWNED_ITEMS_STARTER = ("The Starter's unowned held items: battle.cpp ends with kUnownedFirst, kUnownedList, "
+                         "kUnownedItems (a draw of 100, the empty share first) and "
+                         "capsule::battle::unowned_item_data()")
+## Why the bestiary sandbox's output changed (its held_items function: kHeldList, kHeldFirst, kHeldItems after the
+## dexes, capsule::bestiary::held_items_data() after data()).
+HELD_ITEMS_SANDBOX = ("The bestiary sandbox's held_items function: kHeldList, kHeldFirst and kHeldItems, and "
+                      "capsule::bestiary::held_items_data()")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {**{f"{app}/battle.cpp": UNOWNED_ITEMS_STARTER
+                                              for app in ("sandbox_map", "sandbox_party", "starter_battle",
+                                                          "test_battle")},
+                                           "starter/test_battle.cpp": UNOWNED_ITEMS_STARTER,
+                                           "sandbox_bestiary/bestiary.cpp": HELD_ITEMS_SANDBOX}.items()})
+
+
+## Why the bestiaries changed in D-51 (spawn-rarity tiers on the habitat, the reveal function).
+BESTIARY_TIERS = ("Habitat gains its tiers pointer and Data its reveal pointer; the fixture, the bestiary sandbox and "
+                  "the map sample declare spawn-rarity tiers (kTiers, BESTIARY_TIER_*), the fixture and the sandbox "
+                  "a reveal function (kReveal); the ids name the functions (BESTIARY_FUNCTION_*)")
+## Why the script outputs changed in D-51 (`dex tier`, `dex shown`).
+BESTIARY_TIER_QUERIES = "The test script bestiary_queries gains `dex tier` and `dex shown`"
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {**{f"{app}/{out}": BESTIARY_TIERS
+                                              for app in ("bestiary", "sandbox_bestiary", "sandbox_map")
+                                              for out in ("bestiary.cpp", "bestiary_ids.h")},
+                                           "test_script.cpp": BESTIARY_TIER_QUERIES}.items()})
+## Why the bestiary sandbox changed when the two D-51 bestiary changes met: its functions are the habitat (with
+## tiers), the reveal and the held items (BESTIARY_FUNCTION_HELD = 0x82), and the reveal's caught rule names the held
+## items function.
+BESTIARY_HELD_REVEAL = ("The bestiary sandbox declares habitat (tiers), reveal and held items together: the ids name "
+                        "BESTIARY_FUNCTION_HELD and the reveal's caught rule lists it as a subject")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {"sandbox_bestiary/bestiary.cpp": BESTIARY_HELD_REVEAL,
+                                           "sandbox_bestiary/bestiary_ids.h": BESTIARY_HELD_REVEAL}.items()})
+
+
+## Why the Starter's outputs changed in D-51 (capture conditions): its structure names battle kinds (BATTLE_KIND_
+## ids), its recruit_odds adds the logic's rate addend, and the Dusk and Care Orbs read the battle context, the clock
+## and base stats, add to the rate, roll back (keep_item) and act after a recruit (`on recruited`).
+CAPTURE_STARTER = ("The Starter's battle_context names three battle kinds (BATTLE_KIND_UNOWNED, _RIVAL, _EXHIBITION), "
+                   "recruit_odds reads rate_bonus, and the Dusk Orb and Care Orb (items 14 and 15, their logic, the "
+                   "care_orb_kept text) are new")
+## Why the effect VM's opcode fixture changed in D-51: Net reads the battle context, the dex, a base stat and the
+## transformation rules, adds to the rate, keeps itself and has an `on recruited` handler.
+CAPTURE_VM = ("vm_ops.ceffect's item Net reads field.map_kind / encounter_method / battle_kind / time_of_day, "
+              "holder.caught, holder.base(atk) and holder.transforms_with(Stone), recruits with a rate addend "
+              "(RecruitRate), says keep_item (KeepItem) and has an `on recruited` handler (Hook::Recruited)")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {
+                            **{n: CAPTURE_STARTER for n in (
+                               "sandbox_map/battle.cpp", "sandbox_map/battle_ids.h", "sandbox_party/battle.cpp",
+                               "sandbox_party/battle_ids.h", "starter/battle_ids.h", "starter/test_battle.cpp",
+                               "starter_battle/battle.cpp", "starter_battle/battle_ids.h", "test_battle/battle.cpp",
+                               "test_battle/battle_ids.h")},
+                            "test_effects_vm.cpp": CAPTURE_VM}.items()})
+
 
 def sequence_symbol(name: str) -> str:
    """Symbol CMakeLists.txt gives a test sequence: kSeq + the CamelCased file name.
@@ -1485,7 +1547,7 @@ def engine_runs() -> list[Run]:
        ["test_map_scripts.cpp", "test_map_script_ids.h"]),
    ]
    # the other battle data sets of the battle tests (cmake/parts/battle_tests.cmake)
-   for folder, manifest in BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS:
+   for folder, manifest in BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS + CAPTURE_TEST_SETS:
       runs.append(("battle_compiler.py", [str(t / manifest), "{out}/" + folder + "/test_battle.cpp",
                                           "--ids", "{out}/" + folder + "/battle_ids.h",
                                           "--depfile", "{out}/" + folder + "/test_battle.d"] + PLATFORM_ARGS,

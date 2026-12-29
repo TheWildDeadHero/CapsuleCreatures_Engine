@@ -95,6 +95,42 @@ item "Orb" {
    }
 }
 
+# D-51 (README "Recruiting"): orbs that read what the battle is about and what the creature is. The Dusk Orb's bonus
+# is 15 in the evening and at night (the game's clock port: the sandbox's battles take place in the evening), else 3,
+# and in an unowned battle (the battle's kind, Setup::context) it adds half the creature's base hit points (at most
+# 100) to its recruit rate; the Care Orb rolls back with odds 1 in 2 when the creature broke free, and a creature it
+# recruits joins healed and cured with a bond of 100.
+item "Dusk Orb" {
+   on use_battle {
+      text orb_thrown;
+      let bonus = 3;
+      if field.time_of_day == evening or field.time_of_day == night {
+         bonus = 15;
+      }
+      if field.battle_kind == unowned {
+         recruit holder bonus rate min(holder.base(hp) / 2, 100);
+      } else {
+         recruit holder bonus;
+      }
+   }
+}
+
+item "Care Orb" {
+   on use_battle {
+      text orb_thrown;
+      recruit holder 5;
+      chance 1/2 {
+         keep_item;
+         text care_orb_kept;
+      }
+   }
+   on recruited {
+      holder.role(bond) = 100;
+      restore holder hp;
+      cure holder;
+   }
+}
+
 # G4 (D-26 section 4): a charm that transforms Sproutle (its item_use rule), a key charm that toggles Glimmet's
 # Radiant form, and notes that train attack (within the structure's caps; the notes stop at 16 of their own)
 

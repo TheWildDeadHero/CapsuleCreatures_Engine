@@ -192,6 +192,9 @@ bool can_pay(const Battler& b, uint16_t move, int slot);
 int32_t cost_share(const Battler& b, uint16_t move, int slot, int32_t scale);
 void pay(State& s, uint8_t i, uint16_t move, int slot);
 void regen_battler(State& s, uint8_t i);
+/// The unowned held items of the unowned battlers that hold nothing (src/battle/unowned_items.cpp; start()).
+/// @param s  the battle being started
+void roll_unowned_items(State& s);
 int32_t restore_resource(State& s, uint8_t i, const effect::Action& a, uint16_t move);
 int32_t raise_resource(State& s, uint8_t i, const effect::Action& a, uint16_t move);
 
@@ -373,7 +376,7 @@ bool needs_replacement(const State& s, uint8_t pos);
 // -- item_action.cpp, recruit.cpp (G3) ---------------------------------------------------------
 
 void item_action(State& s, uint8_t i, const Action& a);
-effect::Outcome recruit_battler(State& s, uint8_t target, int32_t bonus);
+effect::Outcome recruit_battler(State& s, uint8_t target, int32_t bonus, int32_t rate = 0);
 
 // -- ai.cpp --------------------------------------------------------------------------------------
 
@@ -406,6 +409,7 @@ void store_training(const Battler& b, monster::Record& rec);
 void write_growth(const Battler& b, monster::Record& rec);
 effect::Outcome form_primitive(State& s, uint8_t i, uint8_t name);
 effect::Outcome transform_primitive(State& s, uint8_t i, uint16_t owner);
+bool transforms_with(State& s, uint8_t i, int32_t item);
 effect::Outcome train_primitive(State& s, uint8_t i, uint8_t stat, int32_t amount);
 
 // -- combine_battle.cpp (B1): the Inherit op, with the record lookup of effect_host.cpp ---------------------------

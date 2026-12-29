@@ -14,8 +14,8 @@
 /// Fixed point is Q8 (P-4); chances are integer odds (P-5).
 ///
 /// The tables are declared in parts (capsule/battle/data/: common, chart,
-/// creatures, moves, conditions, formats, parties, messages, rules, points, resources, ai, recruit); this
-/// header includes every part and adds BattleData, which holds them all.
+/// creatures, moves, conditions, formats, parties, messages, rules, points, resources, ai, recruit,
+/// unowned_items); this header includes every part and adds BattleData, which holds them all.
 #pragma once
 
 #include "capsule/battle/data/ai.h"
@@ -31,6 +31,7 @@
 #include "capsule/battle/data/recruit.h"
 #include "capsule/battle/data/resources.h"
 #include "capsule/battle/data/rules.h"
+#include "capsule/battle/data/unowned_items.h"
 #include "capsule/battle/effect.h"
 
 #include "capsule/text/encode.h"

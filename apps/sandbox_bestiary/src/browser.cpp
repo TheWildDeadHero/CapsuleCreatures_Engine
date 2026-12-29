@@ -3,6 +3,7 @@
 #include "browser.h"
 
 #include "capsule/bestiary/bestiary.h"
+#include "capsule/dex/dex.h"
 
 #include "bestiary_ids.h"
 
@@ -34,6 +35,16 @@ void go_to_dex(Browser& b, uint8_t dex)
    b.number = n != bs::kNoNumber ? n : 1;
 }
 
+/// Every dex mark clear (a new game's dex).
+void clear_marks()
+{
+   for (uint32_t e = 1; e <= capsule::dex::entries(); ++e)
+   {
+      capsule::dex::mark(false, static_cast<uint16_t>(e), false);
+      capsule::dex::mark(true, static_cast<uint16_t>(e), false);
+   }
+}
+
 } // namespace
 
 uint16_t entry(const Browser& b)
@@ -45,6 +56,7 @@ void start(Browser& b)
 {
    b = Browser{};
    bs::clear();
+   clear_marks();
 }
 
 void act(Browser& b, Action a)
@@ -84,6 +96,13 @@ void act(Browser& b, Action a)
       break;
    case Action::Reset:
       bs::clear();
+      clear_marks();
+      break;
+   case Action::Seen:
+      capsule::dex::mark(false, entry(b), !capsule::dex::seen(entry(b)));
+      break;
+   case Action::Caught:
+      capsule::dex::mark(true, entry(b), !capsule::dex::caught(entry(b)));
       break;
    case Action::NUM_ACTIONS:
       return;
@@ -94,6 +113,16 @@ void act(Browser& b, Action a)
 bool lit(const Browser& b, uint16_t area)
 {
    return bs::in_area(entry(b), area);
+}
+
+uint8_t tier(const Browser& b, uint16_t area)
+{
+   return bs::tier(entry(b), area, bs::kAnyMethod);
+}
+
+bool shown(const Browser& b, uint8_t subject)
+{
+   return bs::shown(entry(b), subject);
 }
 
 } // namespace sandbox_bestiary

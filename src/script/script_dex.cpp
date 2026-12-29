@@ -2,8 +2,9 @@
 /// D-36 §3.1 G3: the Dex statement's port (capsule/script/port.h, capsule::script::dex) over the engine's records
 /// (capsule/dex/dex.h). Weak: a game with its own rules (a regional list, a completion rule, ids that are not its dex
 /// numbers) defines these. Without a regional list the regional count is every entry's; completion and the national
-/// mode are game rules, so they answer 0 and do nothing. D-45: a bestiary entry's parameter, area and dex number
-/// answer from the project's bestiary (capsule/bestiary/bestiary.h: 0 without one).
+/// mode are game rules, so they answer 0 and do nothing. D-45: a bestiary entry's parameter, area, dex number and
+/// unowned held items answer from the project's bestiary (capsule/bestiary/bestiary.h: 0 without one); D-51: its
+/// tiers and reveal too.
 #include "capsule/bestiary/bestiary.h"
 #include "capsule/core/memory.h"
 #include "capsule/dex/dex.h"
@@ -78,6 +79,26 @@ CAPSULE_WEAK int32_t in_area(int32_t entry, int32_t area)
 CAPSULE_WEAK int32_t number(int32_t dex, int32_t entry)
 {
    return capsule::bestiary::number_in(id8(dex), id16(entry));
+}
+
+CAPSULE_WEAK int32_t tier(int32_t entry, int32_t area, int32_t method)
+{
+   return capsule::bestiary::tier(id16(entry), id16(area), method);
+}
+
+CAPSULE_WEAK int32_t shown(int32_t entry, int32_t subject)
+{
+   return capsule::bestiary::shown(id16(entry), id8(subject)) ? 1 : 0;
+}
+
+CAPSULE_WEAK int32_t held_item(int32_t entry, int32_t k)
+{
+   return capsule::bestiary::held_item(id16(entry), id16(k));
+}
+
+CAPSULE_WEAK int32_t held_chance(int32_t entry, int32_t k)
+{
+   return static_cast<int32_t>(capsule::bestiary::held_chance(id16(entry), id16(k)));
 }
 
 } // namespace capsule::script::dex

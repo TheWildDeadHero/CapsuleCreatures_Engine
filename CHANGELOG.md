@@ -5,6 +5,34 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Bestiary**: spawn-rarity tiers on the habitat (`"tiers"`: named, each the least share of a table; every method
+  of a record gets one, from the species' best share of the area's tables by that method; `bestiary::tier()`,
+  `BESTIARY_TIER_*`), and the `reveal` function kind (which parameters and functions an entry shows once seen,
+  once caught or past a save counter; `bestiary::shown()`, `BESTIARY_FUNCTION_*`). Scripts read them with
+  `dex tier <entry> <area> <method>` and `dex shown <entry> <param>`. The bestiary sandbox shows both (Left / Right
+  toggle the entry's seen and caught marks); the map sample's bestiary declares tiers.
+- **Unowned held items** ([Battle](docs/BATTLE.md#unowned-held-items)): a species lists the items a creature of it
+  met without an owner holds (`"unowned_items": [{"item", "chance"}]`, up to 4, holdable items); when a battle
+  starts, each unowned battler that holds nothing makes one draw from the battle's stream and holds the item it
+  falls on (what item-taking effects take, what a recruited creature keeps). The structure's `unowned_item_roll`
+  lays the draw out (`out_of`, the empty share `last` or `first`: a classic 45 / 50 / 5 item roll); setup flag
+  `SETUP_NO_UNOWNED_ITEMS` skips it, `battle::roll_unowned_item()` makes it for game code. The table is generated
+  only when a species lists items: other data writes the same tables and draws the same as before. The Starter's
+  Tidepup and Glimmet list items.
+- **Bestiary**: the `held_items` function kind lists each entry's unowned held items with their chances
+  (`bestiary::held_items()`, `held_item()`, `held_chance()`; the Dex statement's `dex held item` and
+  `dex held chance`); the bestiary sandbox shows them (once caught, by its reveal rules: a reveal rule may name the
+  held items function).
+
+- **Recruit devices** ([BATTLE.md](docs/BATTLE.md#recruit-devices-what-their-logic-reads-and-the-recruit-results-d-51)):
+  effect logic reads what the battle is about (`battle::Setup::context`: `field.encounter_method`,
+  `field.map_kind`, `field.battle_kind`, named by the structure's new `battle_context` section, whose world lists
+  the encounter compiler checks against the world) and the clock (`field.time_of_day`), whether the species is in
+  the dex's caught set (`holder.caught`, the port `battle::species_caught()`), base stats (`holder.base(STAT)`) and
+  whether an item would transform it (`holder.transforms_with(ITEM)`); `recruit WHO BONUS rate N` adds to the
+  recruit rate (`recruit_odds`' new input `rate_bonus`), `keep_item` keeps the Item action's item and an item's
+  `on recruited` handler acts on the recruited record before it is placed. The Starter's Dusk and Care Orbs and its
+  battle kinds use them (`apps/starter_battle`); fixture `tests/data/recruit_context`.
 - **Connectors**: the purity check also reads `importlib.import_module(...)` and `__import__(...)` with a literal
   name, and refuses a connector that loads `cffi` or Qt at run time (a computed name, or through another
   module), checked after it is imported and after each hook.

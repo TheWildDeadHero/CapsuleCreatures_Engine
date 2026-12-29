@@ -478,6 +478,8 @@ script bestiary_queries {
     dex param 3 9 -> var(v16);
     dex area 2 1 -> var(answer);
     dex number 1 2 -> var(num);
+    dex tier 2 1 3 -> var(v8);
+    dex shown 4 5 -> var(out);
 }
 script battle_events {
     battle prepare 4 5 item 6 event;

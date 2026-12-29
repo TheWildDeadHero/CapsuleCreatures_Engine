@@ -57,4 +57,34 @@ CAPSULE_WEAK int32_t number(int32_t dex, int32_t entry)
    return 0;
 }
 
+CAPSULE_WEAK int32_t tier(int32_t entry, int32_t area, int32_t method)
+{
+   constexpr int32_t kNoTier = 0xFF;   // capsule::bestiary::kNoTier: none
+   (void)entry;
+   (void)area;
+   (void)method;
+   return kNoTier;
+}
+
+CAPSULE_WEAK int32_t shown(int32_t entry, int32_t subject)
+{
+   (void)entry;
+   (void)subject;
+   return 0;
+}
+
+CAPSULE_WEAK int32_t held_item(int32_t entry, int32_t k)
+{
+   (void)entry;
+   (void)k;
+   return 0;
+}
+
+CAPSULE_WEAK int32_t held_chance(int32_t entry, int32_t k)
+{
+   (void)entry;
+   (void)k;
+   return 0;
+}
+
 } // namespace capsule::script::dex

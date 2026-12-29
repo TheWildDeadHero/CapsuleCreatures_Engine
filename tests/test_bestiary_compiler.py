@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """!The bestiary compiler (tools/bestiary_compiler.py, D-45) on its fixture (tests/data/bestiary): every parameter kind,
-the dexes, the dex count agreement, the habitat from the fixture world's encounter tables and its overrides, unknown
-names, the map-in-no-area warning, the save section's size and bytes, the error messages (they name the file and the
-entry), the ids and the command line. The older save images tests/bestiary_tests.cpp loads are written here
+the dexes, the dex count agreement, the habitat from the fixture world's encounter tables and its overrides (D-51: its
+spawn-rarity tiers from the tables' shares, and the reveal function's rules), unknown names, the map-in-no-area
+warning, the save section's size and bytes, the error messages (they name the file and the entry), the ids, the
+command line and the held_items function. The older save images tests/bestiary_tests.cpp loads are written here
 (`--record` rewrites them; ctest compares them).
 """
 from __future__ import annotations
@@ -301,6 +302,7 @@ class KindTests(unittest.TestCase):
       self.check_error(d, "parameter 'seen_marks'", "31 flags")
       d = fixture()
       d["parameters"] = [p for p in d["parameters"] if p.get("storage") != "save"]
+      d["functions"].pop()   # the reveal function counts defeats
       b = compile_variant(d)
       self.assertEqual(bc.save_section_bytes(b), 0)
       self.assertEqual(bc.save_payload(b), b"")
@@ -333,8 +335,8 @@ class NameTests(unittest.TestCase):
       param(d, "height")["kind"] = "real"
       self.check_error(d, "kind must be one of")
       d = fixture()
-      d["functions"][0]["kind"] = "reveal"
-      self.check_error(d, "functions[0]", "habitat")
+      d["functions"][0]["kind"] = "census"
+      self.check_error(d, "functions[0]", "habitat, reveal")
       d = fixture()
       d["areas"][1]["maps"] = ["lake"]
       self.check_error(d, "areas[1] (pond)", "unknown map 'lake'")
@@ -429,6 +431,178 @@ class OverrideTests(unittest.TestCase):
       self.assertEqual(b["warnings"], [])
 
 
+class TierTests(unittest.TestCase):
+   """!D-51: spawn-rarity tiers on the habitat's records."""
+
+   def check_error(self, data: JsonDict, *words: str, **kw: Any) -> None:
+      """!Compiling fails with a message holding the file's name and every word.
+      @param data   the manifest
+      @param words  what the message says
+      @param kw     compile_bestiary() keywords
+      """
+      KindTests.check_error(self, data, *words, **kw)   # type: ignore[arg-type]
+
+   def test_shares(self) -> None:
+      """!A share is the best over the condition sets the table's entries require (each the only ones active)."""
+      #  meadow_west: Sproutle 50, Voltmink 20 (rain), Duskowl 30 (night and rain)
+      sp, volt, dusk = 0, 1, 2
+      table = ((sp, 1, 1, 50, 0, 0, ()), (volt, 1, 1, 20, 2, 0, ()), (dusk, 1, 1, 30, 3, 0, ()))
+      shares = bc.table_shares(table)
+      self.assertEqual(shares[sp], 1)                       # nothing active: it alone
+      self.assertEqual(shares[volt], bc.Fraction(20, 70))   # rain: Sproutle and Voltmink
+      self.assertEqual(shares[dusk], bc.Fraction(30, 100))  # night and rain: all three
+      # an exclusion leaves the species out where its condition is active
+      table = ((sp, 1, 1, 60, 0, 1, ()), (dusk, 1, 1, 40, 1, 0, ()))
+      self.assertEqual(bc.table_shares(table), {sp: 1, dusk: 1})
+      # one species twice in a table: its weights add up
+      table = ((sp, 1, 1, 1, 0, 0, ()), (sp, 2, 2, 1, 0, 0, ()), (dusk, 1, 1, 2, 0, 0, ()))
+      self.assertEqual(bc.table_shares(table)[sp], bc.Fraction(1, 2))
+
+   def test_fixture_tiers(self) -> None:
+      """!The fixture's tiers (common 60%, uncommon 3/10, rare 0) on its records, method by method."""
+      b = bc.compile_bestiary(MANIFEST, world=WORLD)
+      h = b["habitat"]
+      common, uncommon, rare = range(3)
+      self.assertEqual(h["tier_names"], ["common", "uncommon", "rare"])
+      self.assertEqual(h["tiers"][entry_of(b, "sproutle")], [(common,)])
+      # Duskowl: the meadow's best table (the east, alone at night) and the cave (half at night)
+      self.assertEqual(h["shares"][entry_of(b, "duskowl")], [(1,), (bc.Fraction(1, 2),)])
+      self.assertEqual(h["tiers"][entry_of(b, "duskowl")], [(common,), (uncommon,)])
+      # Tidepup: swim alone, the lure 3 of 4 in the rain: one tier per method
+      self.assertEqual(h["tiers"][entry_of(b, "tidepup")], [(common, common)])
+      self.assertEqual(h["tiers"][entry_of(b, "voltmink")], [(rare,)])   # 2/7: below 3/10
+      self.assertEqual(h["tiers"][entry_of(b, "glimmet")], [()])         # added: no tier
+      self.assertEqual(h["tiers"][entry_of(b, "clodbun")], [])           # hidden
+      self.assertEqual(h["computed_tiers"][entry_of(b, "clodbun")], [(common,)])        # what hiding hides
+      self.assertEqual(h["computed_tiers"][entry_of(b, "voltmink")], [(rare,), (rare,)])   # the pond (1 of 4) taken out
+      cpp = bc.emit_cpp(b)
+      self.assertIn("constexpr Tiers kTiers = {kTierValues, kTierFirst, 3,", cpp)
+      self.assertIn("kHabitat = {kRecords, kFirst, kHidden, &kTiers};", cpp)
+      ids = bc.emit_ids(b)
+      for name in ("BESTIARY_TIER_HABITAT_COMMON = 0", "BESTIARY_TIER_HABITAT_RARE = 2", "NUM_BESTIARY_TIERS = 3",
+                   "BESTIARY_FUNCTION_HABITAT = 128", "BESTIARY_FUNCTION_REVEAL = 129"):
+         self.assertIn(name, ids)
+      used = bc.bestiary_usage(b, bc.sizes(b, bc.layout(b)))
+      self.assertEqual(used["bestiary.feature"]["tiers"], 3)
+
+   def test_no_tiers(self) -> None:
+      """!Without tiers the records have none and the ROM holds no tier table (the size falls by exactly it)."""
+      d = fixture()
+      d["functions"][0].pop("tiers")
+      b = compile_variant(d)
+      self.assertEqual(b["habitat"]["tier_names"], [])
+      self.assertEqual(b["habitat"]["tiers"][entry_of(b, "tidepup")], [()])
+      self.assertEqual(len(b["habitat"]["shares"][entry_of(b, "tidepup")][0]), 2)   # shares are still computed
+      cpp = bc.emit_cpp(b)
+      self.assertNotIn("kTiers", cpp)
+      self.assertIn("kHabitat = {kRecords, kFirst, kHidden, nullptr};", cpp)
+      self.assertIn("NUM_BESTIARY_TIERS = 0", bc.emit_ids(b))
+      with_tiers = bc.compile_bestiary(MANIFEST, world=WORLD)
+      n = len(b["entries"])
+      values = sum(len(t) for ts in with_tiers["habitat"]["tiers"] for t in ts)
+      self.assertEqual(bc.sizes(with_tiers, bc.layout(with_tiers))["rom"] - bc.sizes(b, bc.layout(b))["rom"],
+                       bc.TIERS_STRUCT_BYTES + values + (n + 1) * 2)
+
+   def test_tier_of(self) -> None:
+      """!The first tier whose min the share reaches; below every min, the last."""
+      tiers = bc.compile_tiers([{"name": "a", "min": "50%"}, {"name": "b", "min": 0.25}], "t")
+      self.assertEqual([bc.tier_of(bc.Fraction(x, 100), tiers) for x in (100, 50, 49, 25, 10)], [0, 0, 1, 1, 1])
+      self.assertEqual(bc.compile_tiers(None, "t"), [])
+
+   def test_tier_errors(self) -> None:
+      """!Mins must fall, stay within the table and parse; names are unique; keys known."""
+      for tiers, words in (([{"name": "a", "min": "10%"}, {"name": "b", "min": "20%"}], ("(b)", "below")),
+                           ([{"name": "a", "min": "3/2"}], ("above the whole table",)),
+                           ([{"name": "a"}], ("needs a min",)),
+                           ([{"name": "a", "min": "often"}], ("expected a number",)),
+                           ([{"name": "a", "min": 1}, {"name": "a", "min": 0}], ("given twice",)),
+                           ([{"name": "a", "min": 1, "odds": 2}], ("unknown key(s) odds",)),
+                           ([], ("1 to 32 tiers",))):
+         d = fixture()
+         d["functions"][0]["tiers"] = tiers
+         with self.subTest(tiers=tiers):
+            self.check_error(d, "tiers", *words)
+
+
+class RevealTests(unittest.TestCase):
+   """!D-51: the reveal function's rules."""
+
+   def check_error(self, data: JsonDict, *words: str, **kw: Any) -> None:
+      """!Compiling fails with a message holding the file's name and every word.
+      @param data   the manifest
+      @param words  what the message says
+      @param kw     compile_bestiary() keywords
+      """
+      KindTests.check_error(self, data, *words, **kw)   # type: ignore[arg-type]
+
+   def test_rules(self) -> None:
+      """!The fixture's rules: subjects as ids (functions from 0x80), conditions as (kind, param, least)."""
+      b = bc.compile_bestiary(MANIFEST, world=WORLD)
+      rules = b["reveal"]["rules"]
+      ids = {p["name"]: k for k, p in enumerate(b["params"])}
+      self.assertEqual(rules[0]["subjects"], [ids["category"], bc.FUNCTION_SUBJECT])
+      self.assertEqual(rules[0]["when"], [(0, 0, 0)])
+      self.assertEqual(rules[2]["when"], [(1, 0, 0), (2, ids["defeated"], 3)])
+      cpp = bc.emit_cpp(b)
+      self.assertIn("RevealWhen::AtLeast", cpp)
+      self.assertIn("constexpr Reveal kReveal = {kRevealRules, kRevealTests, 6, 0};", cpp)
+      size = bc.sizes(b, bc.layout(b))
+      self.assertEqual(bc.bestiary_usage(b, size)["bestiary.feature"]["reveal_rules"], 4)
+
+   def test_shown(self) -> None:
+      """!reveal_shown(): unnamed always; seen covers caught; rules for one subject are alternatives."""
+      b = bc.compile_bestiary(MANIFEST, world=WORLD)
+      rules = b["reveal"]["rules"]
+      ids = {p["name"]: k for k, p in enumerate(b["params"])}
+      d = ids["defeated"]
+      self.assertTrue(bc.reveal_shown(rules, ids["color"], False, False))      # no rule names it
+      self.assertFalse(bc.reveal_shown(rules, ids["category"], False, False))
+      self.assertTrue(bc.reveal_shown(rules, ids["category"], True, False))
+      self.assertTrue(bc.reveal_shown(rules, ids["category"], False, True))    # caught counts as seen
+      self.assertFalse(bc.reveal_shown(rules, bc.FUNCTION_SUBJECT, False, False))   # the habitat
+      self.assertFalse(bc.reveal_shown(rules, ids["height"], True, False))
+      self.assertFalse(bc.reveal_shown(rules, ids["sizes"], True, True, {d: 2}))
+      self.assertTrue(bc.reveal_shown(rules, ids["sizes"], True, True, {d: 3}))
+      self.assertTrue(bc.reveal_shown(rules, ids["sizes"], False, False, {d: 10}))   # the second rule
+
+   def test_reveal_errors(self) -> None:
+      """!Unknown names, a counter that is not a save number, itself as a subject, a bad when, two reveals."""
+      cases = (
+         ([{"params": ["moon"], "when": "seen"}], ("unknown parameter or function 'moon'",)),
+         ([{"params": ["reveal"], "when": "seen"}], ("unknown parameter or function 'reveal'",)),
+         ([{"params": ["height"], "when": {"param": "height", "at_least": 1}}], ("save number parameter",)),
+         ([{"params": ["height"], "when": {"param": "defeated", "at_least": "x"}}], ("at_least",)),
+         ([{"params": ["height"], "when": "heard"}], ("\"seen\", \"caught\"",)),
+         ([{"params": ["height"]}], ("needs a when",)),
+         ([{"params": [], "when": "seen"}], ("params lists",)),
+         ([{"params": ["height"], "when": [], "x": 1}], ("unknown key(s) x",)),
+         ([{"params": ["height"], "when": []}], ("1 to 255 conditions",)),
+         ({"params": ["height"]}, ("a list of",)),
+      )
+      for rules, words in cases:
+         d = fixture()
+         d["functions"][1]["rules"] = rules
+         with self.subTest(rules=rules):
+            self.check_error(d, "function 'reveal' rules", *words)
+      d = fixture()
+      d["functions"].append({"name": "reveal2", "kind": "reveal", "rules": []})
+      self.check_error(d, "at most one reveal function")
+      d = fixture()
+      d["values"]["sproutle"]["reveal"] = 1
+      self.check_error(d, "'reveal' is a function that takes no per-entry value")
+      d = fixture()
+      d["functions"][1]["tiers"] = []
+      self.check_error(d, "unknown key(s) tiers")
+
+   def test_no_reveal(self) -> None:
+      """!Without a reveal function: Data::reveal is nullptr."""
+      d = fixture()
+      d["functions"].pop()
+      b = compile_variant(d)
+      self.assertIsNone(b["reveal"])
+      self.assertIn("&kHabitat, nullptr, nullptr};", bc.emit_cpp(b))
+
+
 class CommandLineTests(unittest.TestCase):
    """!The command line."""
 
@@ -460,7 +634,7 @@ class CommandLineTests(unittest.TestCase):
       r = self.run_tool(str(MANIFEST), "--world", str(WORLD))
       self.assertEqual(r.returncode, 0, r.stderr)
       self.assertIn("clodbun: hidden", r.stdout)
-      self.assertIn("duskowl: meadow (walk; requires night), cave (walk; requires night)", r.stdout)
+      self.assertIn("duskowl: meadow (walk: common; requires night), cave (walk: uncommon; requires night)", r.stdout)
 
    def test_errors(self) -> None:
       """!An error names the file; a bad command line prints the usage."""
@@ -526,6 +700,98 @@ class ImageTests(unittest.TestCase):
       self.assertEqual(p[7], 2)
       self.assertEqual(p[12], 1 | bc.SAVE_SIGNED)
       self.assertEqual(p[13:15], bytes([1, 0]))
+
+
+class HeldItemTests(unittest.TestCase):
+   """!The held_items function: each entry's unowned held items, from its species' `unowned_items` (the Starter's
+   Tidepup and Glimmet list them, under the structure's draw of 100)."""
+
+   def held(self) -> dict[str, Any]:
+      """!The fixture with a held_items function.
+      @return its compile result
+      """
+      data = fixture()
+      data["functions"].append({"name": "held", "kind": "held_items"})
+      return compile_variant(data)
+
+   def test_records(self) -> None:
+      """!Tidepup's two items in its list's order with their shares, Glimmet's one, none for the others."""
+      b = self.held()
+      h = b["held_items"]
+      self.assertEqual(h["out_of"], 100)
+      tidepup = h["records"][entry_of(b, "tidepup")]
+      self.assertEqual([h["items"][i - 1] for i, _s in tidepup], ["Mana Drop", "Focus Lens"])
+      self.assertEqual([s for _i, s in tidepup], [50, 5])
+      self.assertEqual(len(h["records"][entry_of(b, "glimmet")]), 1)
+      self.assertEqual(h["records"][entry_of(b, "sproutle")], [])
+      self.assertEqual(bc.describe_held(b, entry_of(b, "tidepup")), "Mana Drop 50%, Focus Lens 5%")
+      self.assertEqual(bc.describe_held(b, entry_of(b, "duskowl")), "")
+
+   def test_emitted(self) -> None:
+      """!The tables and held_items_data() only with the function; its size, summary and usage."""
+      b = self.held()
+      cpp = bc.emit_cpp(b)
+      self.assertIn("constexpr HeldItems kHeldItems = {kHeldList, kHeldFirst, 100, 0};", cpp)
+      self.assertIn("capsule::bestiary::held_items_data()", cpp)
+      plain = bc.compile_bestiary(MANIFEST, world=WORLD)
+      self.assertIsNone(plain["held_items"])
+      self.assertNotIn("held_items_data", bc.emit_cpp(plain))
+      grown = bc.sizes(b, bc.layout(b))["rom"] - bc.sizes(plain, bc.layout(plain))["rom"]
+      records = sum(len(r) for r in b["held_items"]["records"])
+      self.assertEqual(grown, bc.HELD_ITEMS_STRUCT_BYTES + records * bc.HELD_ITEM_BYTES +
+                       (len(b["entries"]) + 1) * bc.U16_BYTES)
+      self.assertIn(", held items 3;", bc.summary(b, bc.sizes(b, bc.layout(b))))
+      self.assertEqual(bc.bestiary_usage(b, bc.sizes(b, bc.layout(b)))["bestiary.feature"]["held_items"], 1)
+
+   def test_refusals(self) -> None:
+      """!At most one held_items function, no value for it, and it needs a battle manifest."""
+      data = fixture()
+      data["functions"] += [{"name": "held", "kind": "held_items"}, {"name": "held2", "kind": "held_items"}]
+      with self.assertRaisesRegex(bc.ManifestError, "at most one held_items"):
+         compile_variant(data)
+      data = fixture()
+      data["functions"].append({"name": "held", "kind": "held_items"})
+      data["values"].setdefault("tidepup", {})["held"] = ["Tonic"]
+      with self.assertRaisesRegex(bc.ManifestError, "gives no value"):
+         compile_variant(data)
+      data = fixture()
+      data["functions"] = [{"name": "held", "kind": "held_items"}]
+      for values in data["values"].values():
+         values.pop("habitat", None)
+      with self.assertRaisesRegex(bc.ManifestError, "no battle manifest"):
+         compile_variant(data, world=None)
+
+   def test_with_reveal(self) -> None:
+      """!A reveal rule may name the held items function (a subject above the parameters); its own keys only."""
+      data = fixture()
+      data["functions"].append({"name": "held", "kind": "held_items"})
+      held_index = len(data["functions"]) - 1
+      data["functions"][1]["rules"].append({"params": ["held"], "when": "caught"})
+      b = compile_variant(data)
+      rules = b["reveal"]["rules"]
+      subject = bc.FUNCTION_SUBJECT + held_index
+      self.assertEqual(rules[-1]["subjects"], [subject])
+      self.assertFalse(bc.reveal_shown(rules, subject, seen=True, caught=False))
+      self.assertTrue(bc.reveal_shown(rules, subject, seen=True, caught=True))
+      self.assertIn(f"BESTIARY_FUNCTION_HELD = {subject}", bc.emit_ids(b))
+      data = fixture()
+      data["functions"].append({"name": "held", "kind": "held_items", "tiers": []})
+      with self.assertRaisesRegex(bc.ManifestError, "unknown key"):
+         compile_variant(data)
+
+   def test_without_lists(self) -> None:
+      """!A battle manifest whose species list no items: every entry holds nothing."""
+      import battle_compiler as battle
+      view = battle.view_of(BATTLE)
+      for sp in view["species"]:
+         sp.pop("unowned_items", None)
+      view.pop("unowned_item_roll", None)
+      data = fixture()
+      data["functions"].append({"name": "held", "kind": "held_items"})
+      sources = {VARIANT.resolve(): data, **battle.sources_of(BATTLE, view)}
+      b = bc.compile_bestiary(VARIANT, world=WORLD, sources=sources)
+      self.assertEqual(b["held_items"]["out_of"], 1)
+      self.assertTrue(all(r == [] for r in b["held_items"]["records"]))
 
 
 if __name__ == "__main__":

@@ -97,6 +97,18 @@ class EncounterCompilerTests(unittest.TestCase):
       self.assertEqual((fern[1], fern[2], fern[3], fern[5]), (3, 5, 60, 1))   # excludes night (bit 0)
       self.assertEqual(grass[2][2][6], ((1, 0),))                             # rain x0
 
+   def test_battle_context_names(self) -> None:
+      """!D-51: the battle structure's battle_context names the world's encounter methods and map kinds in its
+      order (a list it leaves out is not checked)."""
+      rel = "../battle/structure.json"
+      st = self.load(rel)
+      st["battle_context"] = {"encounter_methods": ["walk", "swim", "old lure"], "map_kinds": ["square", "grounds"]}
+      self.save(rel, st)
+      self.compile()
+      self.broken(rel, lambda d: d["battle_context"].update(encounter_methods=["swim", "walk", "old lure"]),
+                  "encounter_methods")
+      self.broken(rel, lambda d: d["battle_context"].update(map_kinds=["grounds"]), "map_kinds")
+
    def test_species_follow_battle_order(self) -> None:
       """!Species indices are the battle compiler's (sorted by key)."""
       sys.path.insert(0, str(ROOT / "tools"))

@@ -252,6 +252,8 @@ add_library(capsule_engine STATIC
    src/battle/field_actions.cpp
    src/battle/step_effects.cpp
    src/battle/presenter_view.cpp
+   # D-51: effect `holder.caught` over the dex's caught set (the bestiary's entries)
+   src/battle/caught_dex.cpp
    ${CAPSULE_RNG_SOURCES}
    src/encounter/encounter.cpp
    src/field/doors.cpp
@@ -801,9 +803,10 @@ function(capsule_game dir)
    endif()
 
    # D-45: the project's bestiary (tools/bestiary_compiler.py): its parameters, dexes and habitat (from the world's
-   # encounter tables) as capsule::bestiary::data(), replacing the engine's default (none, src/save/save.cpp), and
-   # bestiary_ids.h for the game's code; its save parameters are the image's Bestiary section. The compiler's summary
-   # line names the ROM, RAM and save bytes, and its usage record holds them (bestiary.bytes).
+   # encounter tables; its held items from the battle manifest's species) as capsule::bestiary::data(), replacing
+   # the engine's default (none, src/save/save.cpp), and bestiary_ids.h for the game's code; its save parameters are
+   # the image's Bestiary section. The compiler's summary line names the ROM, RAM and save bytes, and its usage record
+   # holds them (bestiary.bytes).
    if(bestiary)
       set(bestiary_args --dex ${dex_entries})
       if(world)
@@ -824,6 +827,7 @@ function(capsule_game dir)
          DEPENDS ${CAPSULE_ROOT}/tools/bestiary_compiler.py ${CAPSULE_ROOT}/tools/encounter_compiler.py
                ${CAPSULE_ROOT}/tools/connectors.py
                ${CAPSULE_ROOT}/tools/map_compiler.py ${CAPSULE_ROOT}/tools/usage.py ${CAPSULE_TEXT_DEPENDS}
+               ${CAPSULE_ROOT}/tools/battlec/unowned_items.py   # the held_items function reads the species' lists
                ${bestiary_file} ${page}
          DEPFILE ${gen}/bestiary.d   # the world, its maps and encounter files, the battle manifest
          COMMENT "Compiling the bestiary of ${name}")
@@ -1273,6 +1277,8 @@ if(CAPSULE_ENGINE_TESTS AND CAPSULE_PLATFORM MATCHES "^(desktop|headless)$")
    include(cmake/parts/growth_tests.cmake)
    # The Item action, recruitment and the storage boxes (cmake/parts/recruit_tests.cmake).
    include(cmake/parts/recruit_tests.cmake)
+   # Unowned held items: the draws at a battle's start (cmake/parts/unowned_items_tests.cmake).
+   include(cmake/parts/unowned_items_tests.cmake)
    # The save image's migrations, cut writes and failing reads (cmake/parts/save_tests.cmake).
    include(cmake/parts/save_tests.cmake)
    # F1: the lead rule, the encounter hooks and pipelines, the timed field effects (cmake/parts/field_tests.cmake).

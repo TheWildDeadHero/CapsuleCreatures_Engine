@@ -522,9 +522,12 @@ DEX_WORD, DEX_KINDS, DEX_REGIONAL = "dex", VM.words("DexOp"), "regional"
 SAVE_WORD = "save"
 ## C21: the dex kinds that answer one species, and the one that answers nothing.
 DEX_SPECIES_KINDS, DEX_ENABLE = ("seen species", "caught species"), "enable national"
-## D-45: the dex kinds that read the bestiary, each with two operands (an entry and a parameter, an entry and an
-## area, a dex and an entry).
-DEX_BESTIARY_KINDS = ("param", "area", "number")
+## D-45: the dex kinds that read the bestiary and their operands (an entry and a parameter, an entry and an area, a
+## dex and an entry; D-51: an entry, an area and a method; an entry and a parameter or function).
+DEX_BESTIARY_KINDS = {"param": 2, "area": 2, "number": 2, "tier": 3, "shown": 2}
+## The first word of the dex kinds that read a bestiary entry's unowned held items (`dex held item|chance <entry> <k>`),
+## and their second words.
+DEX_HELD_WORD, DEX_HELD_PARTS = "held", ("item", "chance")
 ## C18: the operand naming a map's index (`map(Name)`, the numbering the map_index query answers).
 MAP_REF_WORD = "map"
 ## C16: the statement word of the storage queries (`boxes <kind> -> var(v);`).
@@ -2148,8 +2151,10 @@ class Parser:
    def dex_statement(self, t: Token) -> Node:
       """!C21: `dex seen|caught [regional] -> var(v);`, `dex seen|caught species <s> -> var(v);`,
       `dex complete [regional] -> var(v);`, `dex national -> var(v);` or `dex enable national;`; D-45: `dex param
-      <entry> <param> -> var(v);`, `dex area <entry> <area> -> var(v);` or `dex number <dex> <entry> -> var(v);`
-      (the bestiary's ids as numbers or constants).
+      <entry> <param> -> var(v);`, `dex area <entry> <area> -> var(v);` or `dex number <dex> <entry> -> var(v);`;
+      D-51: `dex tier <entry> <area> <method> -> var(v);` or `dex shown <entry> <param> -> var(v);` (the bestiary's
+      ids as numbers or constants); `dex held item <entry> <k> -> var(v);` (the entry's k-th unowned held item, 0:
+      none) or `dex held chance <entry> <k> -> var(v);` (its chance in hundredths of a percent).
       @param t  the statement's first token
       @return its node
       """
@@ -2160,6 +2165,12 @@ class Parser:
       regional = False
       operands = None
       if first in DEX_BESTIARY_KINDS:
+         operands = [self.operand() for _ in range(DEX_BESTIARY_KINDS[first])]
+      elif first == DEX_HELD_WORD:
+         part = self.take().text
+         if part not in DEX_HELD_PARTS:
+            raise self.error(f"dex held: {' or '.join(DEX_HELD_PARTS)}, got {part!r}")
+         kind = f"{first} {part}"
          operands = [self.operand(), self.operand()]
       elif first in ("seen", "caught") and self.accept("species"):
          kind = f"{first} species"
@@ -4513,7 +4524,7 @@ class Compiler:
             e.u16(self.var_id(s["result"], s))
          if s["species"] is not None:
             self.emit_operand(e, s["species"])
-         for o in s.get("operands") or ():   # D-45: the bestiary kinds' two operands
+         for o in s.get("operands") or ():   # D-45: the bestiary kinds' operands
             self.emit_operand(e, o)
          return True
       if k == "boxes":   # C16: the kind, the result

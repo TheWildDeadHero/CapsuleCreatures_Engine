@@ -48,7 +48,11 @@ rivals (Duo Ash & Bly in 2 vs 2), unowned battles (1 vs 1, 2 vs 2), a 2 vs 2 pla
 "Heal party". The party menu and the command menu show MP and EP; the move menu shows four of up to eight moves at
 a time (Up / Down past a page's edge turns it), each with its cost, type and power, and greys out a move whose cost
 cannot be paid (with none payable, FIGHT uses Strike). It links the engine's default generator. SELECT on the
-first menu opens the About page (the engine's licence and the devkitPro credit); B, A or SELECT go back.
+first menu opens the About page (the engine's licence and the devkitPro credit); B, A or SELECT go back. D-51: its
+bag also holds Dusk and Care Orbs, recruit devices that read the battle's context and the clock (each scenario
+names its battle kind, `GameConfig::unowned_kind` / `party_kind` / `exhibition_kind`; the sandbox's clock port says
+evening), base stats, add to the recruit rate, roll back when the creature broke free and act on the recruited
+record (BATTLE.md "Recruit devices").
 
 ## Battle sandbox
 
@@ -163,8 +167,8 @@ line use):
 
 The map sample also carries the **Starter's bestiary** (`data/bestiary.json`: an entry per Starter creature in the
 battle manifest's order, one dex, a category text, a height and a color, and the habitat over three areas of this
-world: the park (showcase), the meadow and the cave). The build compiles it with the world; the sandbox's own code
-does not read it yet.
+world: the park (showcase), the meadow and the cave), with three spawn-rarity tiers (common from 30%, uncommon from
+10%, rare). The build compiles it with the world; the sandbox's own code does not read it yet.
 
 ## Bestiary sandbox
 
@@ -174,15 +178,23 @@ Starter's creatures (Sproutle twice, as its Bloom form), two dexes (national, ev
 order), a parameter of every kind and one save parameter (met). Its world (`data/world.json`: five one-chunk maps
 with encounter tables for walking, swimming and a script method, in the night and the rain) is only read for the
 habitat: four areas lit on a 2 x 2 grid, each record's methods (W, S, L) and conditions (n, r) under it, `+` for an
-area the manifest adds, "habitat hidden" for Starmote. The dex's seen and caught sets come from the bestiary.
+area the manifest adds, "habitat hidden" for Starmote. Row 10 shows the entry's held items (its `held_items`
+function: the Starter species' `unowned_items`, as item id and chance, `4:50% 3:5%`-style; "nothing" for most). The
+dex's seen and caught sets come from the bestiary. Each lit cell is filled with the entry's spawn-rarity tier there
+(C common from 60%, U uncommon from 40%, R rare; `#` an added area), each record line ends with it, and the reveal
+rules decide what the page shows: the category and the habitat once seen, the other parameters and the held items
+once caught, the sizes once caught and met twice (`???` until then; the met count is always shown); the entry's
+marks are the last cells of row 1 (`s`, `c`).
 
 - Up / Down: the previous / next number of the dex (wrapping); L / R: the other dex (the entry stays when it has
   it).
 - A / B: the entry's met count + 1 / - 1 (kept within its range).
+- Left / Right: toggle the entry's seen / caught mark.
 - START: write the save image; SELECT: read it back (the status and `Notes::dropped_bestiary` on row 17).
 
 Its logic is `src/browser.cpp` (no HAL); `tests/bestiary_sandbox_smoke.cpp` runs it headless over the same data
-(ctest `bestiary_sandbox_smoke`: every entry of both dexes, the dex switch, the met count across a save and load).
+(ctest `bestiary_sandbox_smoke`: every entry of both dexes, the dex switch, the met count across a save and load,
+the held items and their Dex port, each lit area's tier, the reveal over the marks and the met count).
 
 ## Sequence sandbox
 

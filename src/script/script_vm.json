@@ -920,9 +920,9 @@
    "id": 108,
    "name": "Dex",
    "kind": "generic",
-   "doc": "C21: the dex's counts, a species' record, completion and national mode, through the game's dex port; D-45: a bestiary entry's parameter, area or dex number.",
-   "bytes": "kind8 (DexOp), regional8 (1: the regional list), [not EnableNational: var16], [SeenSpecies / CaughtSpecies: operand (species)], [Param / Area / Number: operand (Param, Area: the entry; Number: the dex), operand (Param: the parameter; Area: the area; Number: the entry)]",
-   "does": "C21: dex::count() / species() / complete() / national() into var; EnableNational: dex::enable_national(); D-45: dex::param() / in_area() / number() into var"
+   "doc": "C21: the dex's counts, a species' record, completion and national mode, through the game's dex port; D-45: a bestiary entry's parameter, area or dex number; D-51: a habitat record's spawn-rarity tier, whether an entry shows a parameter, or one of an entry's unowned held items and its chance.",
+   "bytes": "kind8 (DexOp), regional8 (1: the regional list), [not EnableNational: var16], [SeenSpecies / CaughtSpecies: operand (species)], [Param / Area / Number / Shown / HeldItem / HeldChance: operand (Param, Area, Shown, HeldItem, HeldChance: the entry; Number: the dex), operand (Param: the parameter; Area: the area; Number: the entry; Shown: the parameter or function; HeldItem, HeldChance: the item's index)], [Tier: operand (the entry), operand (the area), operand (the method, -1 any)]",
+   "does": "C21: dex::count() / species() / complete() / national() into var; EnableNational: dex::enable_national(); D-45: dex::param() / in_area() / number() into var; D-51: dex::tier() / shown() / held_item() / held_chance() into var"
   },
   {
    "id": 109,
@@ -2488,6 +2488,26 @@
      "name": "Number",
      "doc": "D-45: a bestiary entry's number in a dex (`dex number <dex> <entry> -> var(v);`).",
      "word": "number"
+    },
+    {
+     "name": "Tier",
+     "doc": "D-51: a bestiary entry's spawn-rarity tier in an area by a method (`dex tier <entry> <area> <method> -> var(v);`; method -1: the most common; 255: none).",
+     "word": "tier"
+    },
+    {
+     "name": "Shown",
+     "doc": "D-51: whether a bestiary entry shows a parameter or function by the reveal rules (`dex shown <entry> <param> -> var(v);`).",
+     "word": "shown"
+    },
+    {
+     "name": "HeldItem",
+     "doc": "A bestiary entry's k-th unowned held item, 0: none (`dex held item <entry> <k> -> var(v);`).",
+     "word": "held item"
+    },
+    {
+     "name": "HeldChance",
+     "doc": "Its chance in hundredths of a percent, 10000: always (`dex held chance <entry> <k> -> var(v);`).",
+     "word": "held chance"
     }
    ],
    "count": {
