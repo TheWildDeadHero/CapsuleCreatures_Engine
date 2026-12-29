@@ -3,6 +3,12 @@
 All notable changes to the CapsuleCreatures Engine. Versions are calendar
 versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
+## Unreleased
+
+- **Connectors**: the purity check also reads `importlib.import_module(...)` and `__import__(...)` with a literal
+  name, and refuses a connector that loads `cffi` or Qt at run time (a computed name, or through another
+  module), checked after it is imported and after each hook.
+
 ## 2026.12.28.1297
 
 - **Connectors**: the `bestiary` and `area` attach points (the bestiary's own `"ext"` and each area's); the
