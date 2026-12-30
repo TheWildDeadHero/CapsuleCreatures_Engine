@@ -1015,6 +1015,53 @@ int32_t known_fee(uint8_t method, const Ingredient* inputs, uint8_t count, uint1
    return fee_for(method, *method_at(method), in, species, level);
 }
 
+/// What a record has of a list's entry.
+/// @param list   the list
+/// @param rec    the record
+/// @param value  Values: the value; Places: the place
+/// @return its amount (the highest one where the record lists a value twice; a list without amounts: 1; 0: none)
+int32_t amount_in(const ListData& list, const monster::Record& rec, uint32_t value)
+{
+   if (list.entries == ListEntries::Places)
+   {
+      return static_cast<int32_t>(monster::get(rec, list.role, static_cast<int>(value)));
+   }
+   int32_t best = 0;
+   for (int e = 0; e < monster::count(list.role); ++e)
+   {
+      if (monster::get(rec, list.role, e) == value)
+      {
+         const int32_t amount =
+            list.amounts != monster::kNoRole ? static_cast<int32_t>(monster::get(rec, list.amounts, e)) : 1;
+         best = amount > best ? amount : best;
+      }
+   }
+   return best;
+}
+
+/// What a list's amount reads about one entry.
+/// @param list    the list
+/// @param inputs  the input records
+/// @param result  the result before it inherits
+/// @param value   Values: the value; Places: the place
+/// @return the entry over the records the list reads
+ListEntry entry_of(const ListData& list, const monster::Party& inputs, const monster::Record& result, uint32_t value)
+{
+   ListEntry out{static_cast<int32_t>(value), 0, 0, 0, amount_in(list, result, value)};
+   for (uint8_t r = 0; r < inputs.count; ++r)
+   {
+      if (list.from != kAnyInput && list.from != r)
+      {
+         continue;
+      }
+      const int32_t amount = amount_in(list, inputs.members[r], value);
+      out.best = amount > out.best ? amount : out.best;
+      out.sum += amount;
+      out.count += amount > 0 ? 1 : 0;
+   }
+   return out;
+}
+
 } // namespace
 
 // -- what the generated expressions read --------------------------------------------------------------------
@@ -1237,10 +1284,10 @@ int32_t fee_of(uint8_t method, const monster::Record* const* inputs, uint8_t cou
 Combination::Combination(battle::State& s, monster::Party& party, storage::Storage* boxes, uint8_t method,
                          const InputRef* inputs, uint8_t count, rng::Stream& rng, inventory::Bag* bag)
    : m_state(s), m_party(party), m_boxes(boxes), m_rng(rng), m_result_party{}, m_bag(bag), m_inputs{}, m_refs{},
-     m_quantities{}, m_candidates{}, m_order{},
+     m_quantities{}, m_candidates{}, m_amounts{}, m_order{},
      m_result{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false, 0}, m_options{},
-     m_placed{From::Party, 0, 0}, m_method(method), m_count(0), m_candidate_count(0), m_chosen_count(0),
-     m_stage(Stage::Refused)
+     m_placed{From::Party, 0, 0}, m_method(method), m_count(0), m_list(kMoveList), m_candidate_count(0),
+     m_chosen_count(0), m_stage(Stage::Refused)
 {
    const MethodData* m = method_at(method);
    bool from_nursery = false;
@@ -1316,7 +1363,6 @@ void Combination::choose_result_random()
 
 void Combination::build()
 {
-   const MethodData* m = method_at(m_method);
    Ingredient given[kMaxInputs] = {};
    ingredients(given);
    // the result record at its level, then the game's `on combine` logic over it and the inputs
@@ -1337,30 +1383,77 @@ void Combination::build()
    }
    battle::fill_resources(result);   // its stats may follow what it inherited
    m_result.fee = fee;
-   // the moves: the sources' candidates, then the chooser
-   gather_moves();
-   m_stage = Stage::Ready;
-   if (m->source_count == 0)
+   pick_lists(kMoveList, false);
+}
+
+void Combination::pick_lists(uint8_t first, bool random)
+{
+   const MethodData& m = *method_at(m_method);
+   for (uint8_t k = first; k <= m.list_count; ++k)
    {
-      return;   // the result keeps its own moves
+      m_list = k;
+      m_candidate_count = 0;
+      m_chosen_count = 0;
+      if (!(k == kMoveList ? pick_moves(random) : pick_list(random)))
+      {
+         m_stage = Stage::Choosing;   // the player picks (choose() / done_choosing() / choose_random())
+         return;
+      }
    }
-   if (m_candidate_count <= move_limit() || m->chooser == Chooser::Ordered)
+   m_stage = Stage::Ready;
+}
+
+bool Combination::pick_moves(bool random)
+{
+   const MethodData& m = *method_at(m_method);
+   // the sources' candidates, then the chooser
+   gather_moves();
+   if (m.source_count == 0)
+   {
+      return true;   // the result keeps its own moves
+   }
+   if (m_candidate_count <= move_limit() || m.chooser == Chooser::Ordered)
    {
       // C9: pushed moves are all learned in order (the last ones stay), else the first ones up to the limit
-      const bool every = (m->flags & kPushMoves) != 0;
+      const bool every = (m.flags & kPushMoves) != 0;
       for (uint8_t k = 0; k < m_candidate_count && (every || m_chosen_count < move_limit()); ++k)
       {
          m_order[m_chosen_count++] = k;
       }
-      apply_moves();
-      return;
    }
-   if (m->chooser == Chooser::Random)
+   else if (m.chooser == Chooser::Random || random)
    {
-      choose_random();
-      return;
+      draw_candidates();
    }
-   m_stage = Stage::Choosing;   // the player picks (choose() / done_choosing() / choose_random())
+   else
+   {
+      return false;
+   }
+   apply_moves();
+   return true;
+}
+
+bool Combination::pick_list(bool random)
+{
+   const ListData& l = *list();
+   gather_list(l);
+   if (m_candidate_count <= choice_limit() || l.chooser == Chooser::Ordered)
+   {
+      for (uint8_t k = 0; k < m_candidate_count && m_chosen_count < choice_limit(); ++k)
+      {
+         m_order[m_chosen_count++] = k;
+      }
+   }
+   else if (l.chooser == Chooser::Random || random)
+   {
+      draw_candidates();
+   }
+   else
+   {
+      return false;
+   }
+   apply_list(l);
+   return true;
 }
 
 bool Combination::take_inputs(const InputRef* inputs, uint8_t count, bool& nursery)
@@ -1535,6 +1628,28 @@ uint8_t Combination::move_limit() const
    return static_cast<uint8_t>(m != nullptr && m->move_limit < slots ? m->move_limit : slots);
 }
 
+const ListData* Combination::list() const
+{
+   return m_list == kMoveList ? nullptr
+                              : &kCombine.lists[method_at(m_method)->first_list + m_list - kFirstList];
+}
+
+uint16_t Combination::candidate_amount(uint8_t k) const
+{
+   return m_list != kMoveList && k < m_candidate_count ? m_amounts[k] : uint16_t{0};
+}
+
+uint8_t Combination::choice_limit() const
+{
+   const ListData* l = list();
+   if (l == nullptr)
+   {
+      return move_limit();
+   }
+   const int count = monster::count(l->role);
+   return static_cast<uint8_t>(l->limit < count ? l->limit : count);
+}
+
 bool Combination::choose(uint8_t k)
 {
    if (m_stage != Stage::Choosing || k >= m_candidate_count || chosen(k))
@@ -1542,10 +1657,9 @@ bool Combination::choose(uint8_t k)
       return false;
    }
    m_order[m_chosen_count++] = k;
-   if (m_chosen_count >= move_limit() || m_chosen_count >= m_candidate_count)
+   if (m_chosen_count >= choice_limit() || m_chosen_count >= m_candidate_count)
    {
-      apply_moves();
-      m_stage = Stage::Ready;
+      done_choosing();
    }
    return true;
 }
@@ -1554,17 +1668,37 @@ void Combination::done_choosing()
 {
    if (m_stage == Stage::Choosing)
    {
+      apply_choice();
+      pick_lists(static_cast<uint8_t>(m_list + 1), false);
+   }
+}
+
+void Combination::apply_choice()
+{
+   const ListData* l = list();
+   if (l == nullptr)
+   {
       apply_moves();
-      m_stage = Stage::Ready;
+   }
+   else
+   {
+      apply_list(*l);
    }
 }
 
 void Combination::choose_random()
 {
-   if (m_stage != Stage::Choosing && m_stage != Stage::Ready)
+   if (m_stage != Stage::Choosing)
    {
       return;
    }
+   draw_candidates();
+   apply_choice();
+   pick_lists(static_cast<uint8_t>(m_list + 1), true);
+}
+
+void Combination::draw_candidates()
+{
    // the candidates not chosen yet, shuffled in place (a partial Fisher-Yates), until the limit
    uint8_t rest[kMaxCandidates] = {};
    uint8_t n = 0;
@@ -1575,7 +1709,7 @@ void Combination::choose_random()
          rest[n++] = k;
       }
    }
-   for (uint8_t j = 0; j < n && m_chosen_count < move_limit(); ++j)
+   for (uint8_t j = 0; j < n && m_chosen_count < choice_limit(); ++j)
    {
       const auto pickk = static_cast<uint8_t>(j + rng::below(m_rng, static_cast<uint32_t>(n - j)));
       const uint8_t taken = rest[pickk];
@@ -1583,8 +1717,102 @@ void Combination::choose_random()
       rest[j] = taken;
       m_order[m_chosen_count++] = taken;
    }
-   apply_moves();
-   m_stage = Stage::Ready;
+}
+
+void Combination::gather_list(const ListData& list)
+{
+   const growth::Context ctx = growth::make_context(growth::Trigger::Script);
+   Ingredient given[kMaxInputs] = {};
+   ingredients(given);
+   ValueInputs in{};
+   fill(in, given, m_count, ctx);
+   in.result_species = static_cast<uint16_t>(m_result.species + 1);
+   in.result_level = m_result.level;
+
+   const bool places = list.entries == ListEntries::Places;
+   const int elements = monster::count(list.role);
+   const auto top = static_cast<int32_t>(list.amounts != monster::kNoRole ? monster::max_value(list.amounts)
+                                         : places                         ? monster::max_value(list.role)
+                                                                          : 1);
+   // the least amount that is offered: a place may inherit a 0, a listed value with none is not inherited
+   const int32_t least = places ? 0 : 1;
+   for (uint8_t r = 0; r < m_inputs.count; ++r)
+   {
+      if (list.from != kAnyInput && list.from != r)
+      {
+         continue;
+      }
+      for (int e = 0; e < elements && m_candidate_count < kMaxCandidates; ++e)
+      {
+         const uint32_t value = places ? static_cast<uint32_t>(e) : monster::get(m_inputs.members[r], list.role, e);
+         bool skip = !places && value == 0;   // an empty element
+         for (uint8_t k = 0; k < m_candidate_count; ++k)
+         {
+            skip = skip || m_candidates[k] == value;
+         }
+         if (skip)
+         {
+            continue;
+         }
+         in.entry = entry_of(list, m_inputs, m_result_party.members[kResult], value);
+         const int32_t amount = list.amount != kNoExpr ? rules::combine_value(list.amount, in) : in.entry.best;
+         if (amount >= least)
+         {
+            m_amounts[m_candidate_count] = static_cast<uint16_t>(amount < top ? amount : top);
+            m_candidates[m_candidate_count++] = static_cast<uint16_t>(value);
+         }
+      }
+   }
+}
+
+void Combination::apply_list(const ListData& list)
+{
+   monster::Record& result = m_result_party.members[kResult];
+   const int elements = monster::count(list.role);
+   const bool fill_own = (list.flags & kListFill) != 0;
+   if (list.entries == ListEntries::Places)
+   {
+      for (int e = 0; e < elements && !fill_own; ++e)
+      {
+         monster::set(result, list.role, e, 0);
+      }
+      for (uint8_t k = 0; k < m_chosen_count; ++k)
+      {
+         monster::set(result, list.role, m_candidates[m_order[k]], m_amounts[m_order[k]]);
+      }
+   }
+   else
+   {
+      // the chosen values first, then the result's own ones that fit and are not among them
+      uint32_t values[kMaxListElements] = {};
+      uint32_t amounts[kMaxListElements] = {};
+      int n = 0;
+      for (uint8_t k = 0; k < m_chosen_count && n < elements; ++k)
+      {
+         values[n] = m_candidates[m_order[k]];
+         amounts[n++] = m_amounts[m_order[k]];
+      }
+      for (int e = 0; e < elements && n < elements && fill_own; ++e)
+      {
+         const uint32_t own = monster::get(result, list.role, e);
+         bool skip = own == 0;
+         for (int k = 0; k < n; ++k)
+         {
+            skip = skip || values[k] == own;
+         }
+         if (!skip)
+         {
+            values[n] = own;
+            amounts[n++] = monster::get(result, list.amounts, e);
+         }
+      }
+      for (int e = 0; e < elements; ++e)
+      {
+         monster::set(result, list.role, e, values[e]);
+         monster::set(result, list.amounts, e, amounts[e]);   // nothing without such a role
+      }
+   }
+   battle::fill_resources(result);   // its stats may follow the list
 }
 
 void Combination::gather_moves()

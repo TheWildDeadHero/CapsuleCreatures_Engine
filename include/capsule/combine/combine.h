@@ -30,6 +30,11 @@
 /// is offered once. preview() lists them (Option) without a draw: a rule with a chance is marked, a random pick is its
 /// group. The Combination makes the draws first, so its options are what the player really can have.
 ///
+/// Lists: besides its moves a result may inherit from any list a record holds (MethodData::list_count, ListData): a
+/// custom role's values with an amount beside each, or a per-stat role's places. After the logic and the moves each
+/// list gathers its entries from the inputs, its formula says how much of an entry carries over, and its chooser picks
+/// up to its limit; the player picks list after list (list(), candidate(), candidate_amount()).
+///
 /// B2: a method delivering eggs places its result as an egg (capsule/combine/eggs.h make_egg()); a nursery method
 /// runs only over the nursery's records (inputs From::Nursery: capsule/combine/nursery.h, which keeps the result
 /// instead of placing it), an immediate one only over party and storage records (else Status::NotImmediate).
@@ -66,6 +71,10 @@ enum class Status : uint8_t
 
 /// No slot or rule (Preview::slot / rule).
 inline constexpr uint8_t kNone = 0xFF;
+/// What a Combination chooses from first: the moves (its method's lists follow, from kFirstList).
+inline constexpr uint8_t kMoveList = 0;
+/// See kMoveList.
+inline constexpr uint8_t kFirstList = 1;
 /// No group (a pick that is not random).
 inline constexpr uint16_t kNoGroup = 0xFFFF;
 
@@ -184,7 +193,7 @@ int32_t fee_of(uint8_t method, const monster::Record* const* inputs, uint8_t cou
 enum class Stage : uint8_t
 {
    Refused,    ///< It does not combine (result().status says why); nothing changed.
-   Choosing,   ///< The result is built; the player picks its moves (choose(), done_choosing()).
+   Choosing,   ///< The result is built; the player picks its moves, or from the list list() (choose(), done_choosing()).
    Ready,      ///< The result is built; place() delivers it.
    Placed,     ///< Delivered (and the consumed inputs removed).
    Offered,    ///< Several results: the player picks one (choose_result()), which builds it.
@@ -252,14 +261,23 @@ public:
    /// @return it, or nullptr for an item or a slot without an input
    const monster::Record* input(uint8_t slot) const;
 
-   /// The moves the sources gathered (Choosing: the menu's entries).
+   /// What is chosen from (Choosing).
+   /// @return the method's list, or nullptr for the moves
+   const ListData* list() const;
+
+   /// The moves the sources gathered, or the list's entries (Choosing: the menu's entries).
    /// @return how many
    uint8_t candidate_count() const { return m_candidate_count; }
 
-   /// One candidate move.
+   /// One candidate.
    /// @param k  0 to candidate_count() - 1
-   /// @return its move, or monster::kNoMove
+   /// @return its move (monster::kNoMove past the end), or the list's value or place (from 0)
    uint16_t candidate(uint8_t k) const;
+
+   /// How much of a list's entry would carry over.
+   /// @param k  0 to candidate_count() - 1
+   /// @return the amount (0 for a move)
+   uint16_t candidate_amount(uint8_t k) const;
 
    /// Whether a candidate is chosen already.
    /// @param k  candidate
@@ -270,15 +288,21 @@ public:
    /// @return the limit
    uint8_t move_limit() const;
 
-   /// The player takes a candidate (Choosing); at the limit it is Ready.
+   /// How many the chooser takes of what is chosen from now (move_limit(), or the list's).
+   /// @return the limit
+   uint8_t choice_limit() const;
+
+   /// The player takes a candidate (Choosing); at the limit the next list opens, after the last one it is Ready.
    /// @param k  candidate
    /// @return false when it is not Choosing, k is out of range or already chosen
    bool choose(uint8_t k);
 
-   /// The player is done picking (Choosing -> Ready; the moves picked so far, the result's own fill the rest).
+   /// The player is done picking from this list (what is picked so far, the result's own fill the rest): the next one
+   /// the player chooses from opens (still Choosing), or it is Ready.
    void done_choosing();
 
-   /// Picks the rest at random (the fallback of a game without a menu; Choosing -> Ready).
+   /// Picks the rest at random, the lists after this one too (the fallback of a game without a menu; Choosing ->
+   /// Ready).
    void choose_random();
 
    /// Delivers the result, writes the changed inputs back and removes the consumed ones (Ready -> Placed); queues the
@@ -300,6 +324,29 @@ private:
    /// @param status  why
    /// @param slot    Unfit: the slot
    void refuse(Status status, uint8_t slot = kNone);
+   /// Goes through the moves and the lists: gathers and picks each, until the player has to choose (Choosing) or all
+   /// are done (Ready).
+   /// @param first   the first one (kMoveList, then the method's lists)
+   /// @param random  whether the player's choices are drawn too
+   void pick_lists(uint8_t first, bool random);
+   /// Gathers and picks the moves.
+   /// @param random  whether the player's choice is drawn too
+   /// @return false when the player has to choose
+   bool pick_moves(bool random);
+   /// Gathers and picks from the list m_list.
+   /// @param random  whether the player's choice is drawn too
+   /// @return false when the player has to choose
+   bool pick_list(bool random);
+   /// Draws candidates not chosen yet until the limit.
+   void draw_candidates();
+   /// Writes what was chosen from the moves or the list into the result.
+   void apply_choice();
+   /// Gathers the entries of a list and what carries over of each.
+   /// @param list  the list
+   void gather_list(const ListData& list);
+   /// Writes the chosen entries of a list into the result.
+   /// @param list  the list
+   void apply_list(const ListData& list);
    /// Gathers the moves of the method's sources.
    void gather_moves();
    /// Gathers one source's moves from its one input (C9: `from: ROLE`): that input's moves in slot order that the
@@ -359,14 +406,16 @@ private:
    monster::Party m_inputs;                      ///< The input records' copies, slot order (the items left out).
    InputRef m_refs[kMaxInputs];                  ///< Where the inputs are.
    uint16_t m_quantities[kMaxInputs];            ///< How many each item slot takes (0: a record).
-   uint16_t m_candidates[kMaxCandidates];        ///< The gathered moves.
+   uint16_t m_candidates[kMaxCandidates];        ///< The gathered moves, or a list's entries.
+   uint16_t m_amounts[kMaxCandidates];           ///< How much of each entry carries over.
    uint8_t m_order[kMaxCandidates];              ///< The chosen candidates, in pick order.
    Preview m_result;                             ///< What it gives.
    Option m_options[kMaxOptions];                ///< The results it offers.
    InputRef m_placed;                            ///< Where the result went.
    uint8_t m_method;                             ///< The method.
    uint8_t m_count;                              ///< Inputs, the items included.
-   uint8_t m_candidate_count;                    ///< Gathered moves.
+   uint8_t m_list;                               ///< What is chosen from: kMoveList, then the method's lists from 1.
+   uint8_t m_candidate_count;                    ///< Gathered moves or entries.
    uint8_t m_chosen_count;                       ///< Chosen ones.
    Stage m_stage;                                ///< Where it stands.
 };
