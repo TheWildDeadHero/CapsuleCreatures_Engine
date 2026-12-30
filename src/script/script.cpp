@@ -2547,12 +2547,14 @@ Outcome op_combine(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
    bool items = false;
    bool chosen = false;   // one of its results is named
    uint8_t option = 0;
+   uint8_t boxes = 0;     // a bit per input that is a storage slot
    if (kind != CombineOp::Open)
    {
       const uint8_t given = *p++;
+      boxes = (given & kCombineBoxes) != 0 ? *p++ : uint8_t{0};
       items = (given & kCombineItems) != 0;
       chosen = (given & kCombineAt) != 0;
-      for (uint8_t k = 0; k < (given & ~(kCombineItems | kCombineAt)); ++k)
+      for (uint8_t k = 0; k < (given & ~(kCombineItems | kCombineAt | kCombineBoxes)); ++k)
       {
          const int32_t input = operand(p);
          if (count < kMaxCombineMembers)
@@ -2567,12 +2569,17 @@ Outcome op_combine(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
    const uint16_t v = load_le16(p);
    p += kU16Bytes;
    advance(f, p, base);
+   const combine::Given given_inputs{inputs, count, boxes, chosen, option};
    if (kind == CombineOp::Open || kind == CombineOp::Run)
    {
       c.result_var = v;
       if (kind == CombineOp::Open)
       {
          combine::open(method);
+      }
+      else if (boxes != 0)
+      {
+         combine::run_given(method, given_inputs);
       }
       else if (chosen)
       {
@@ -2588,6 +2595,11 @@ Outcome op_combine(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
       }
       c.wait = Wait::Combine;
       return Outcome::Waiting;
+   }
+   if (boxes != 0)
+   {
+      set_var(VarId{v}, combine::query_given(kind, method, given_inputs));
+      return Outcome::Continue;
    }
    if (chosen)
    {
@@ -2609,7 +2621,10 @@ Outcome op_nursery(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
 {
    Frame& f = c.stack[c.depth - 1];
    // The nursery and the nickname prompt through the nursery port (Pick / Name wait; the rest answer at once)
-   const auto kind = static_cast<NurseryOp>(*p++);
+   const uint8_t what = *p++;
+   const bool named = (what & kNurseryNamed) != 0;
+   const auto kind = static_cast<NurseryOp>(what & ~kNurseryNamed);
+   const uint8_t where = named ? *p++ : uint8_t{0};
    const bool has_arg = kind == NurseryOp::Deposit || kind == NurseryOp::Withdraw || kind == NurseryOp::Levels ||
                         kind == NurseryOp::Fee || kind == NurseryOp::Name;
    const int32_t arg = has_arg ? operand(p) : 0;
@@ -2641,7 +2656,7 @@ Outcome op_nursery(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
       // a negative money value takes no fee (no money variable)
       const int32_t have = money != kNoVar ? var(VarId{money}) : -1;
       int32_t paid = 0;
-      const int32_t r = nursery::withdraw(arg, have, paid);
+      const int32_t r = named ? nursery::withdraw_in(where, arg, have, paid) : nursery::withdraw(arg, have, paid);
       if (money != kNoVar && paid > 0)
       {
          set_var(VarId{money}, have - paid);
@@ -2649,7 +2664,7 @@ Outcome op_nursery(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
       set_var(VarId{v}, r);
       return Outcome::Continue;
    }
-   set_var(VarId{v}, nursery::query(kind, arg));
+   set_var(VarId{v}, named ? nursery::query_in(where, kind, arg) : nursery::query(kind, arg));
    return Outcome::Continue;
 }
 

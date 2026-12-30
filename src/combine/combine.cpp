@@ -1279,6 +1279,16 @@ int32_t fee_of(uint8_t method, const monster::Record* const* inputs, uint8_t cou
    return known_fee(method, all, count, species, level);
 }
 
+int32_t stay_value(uint16_t expr, const monster::Record& rec, const Stay& stay)
+{
+   const growth::Context ctx = growth::make_context(growth::Trigger::Script);
+   const Ingredient held{&rec, 0, 0};
+   ValueInputs in{};
+   fill(in, &held, 1, ctx);
+   in.stay = stay;
+   return value_of(expr, in);
+}
+
 // -- Combination ----------------------------------------------------------------------------------------------
 
 Combination::Combination(battle::State& s, monster::Party& party, storage::Storage* boxes, uint8_t method,
@@ -1458,7 +1468,7 @@ bool Combination::pick_list(bool random)
 
 bool Combination::take_inputs(const InputRef* inputs, uint8_t count, bool& nursery)
 {
-   // one record given twice is refused (an item may fill several slots); B2: nursery records only for the nursery's
+   // one record given twice is refused (an item may fill several slots); B2: nursery records only for a nursery's
    // method, which takes nothing else
    nursery = count > 0 && inputs[0].from == From::Nursery;
    for (uint8_t k = 0; k < count; ++k)
@@ -1496,7 +1506,7 @@ bool Combination::take_inputs(const InputRef* inputs, uint8_t count, bool& nurse
       else
       {
          held = ref.from == From::Party ? (ref.index < m_party.count ? &m_party.members[ref.index] : nullptr)
-              : ref.index <= kNone ? nursery::record(static_cast<uint8_t>(ref.index)) : nullptr;
+              : nursery::record(nursery::ref_slot(ref.index), nursery::ref_nursery(ref.index));
          if (held == nullptr)
          {
             return false;
@@ -2109,7 +2119,10 @@ void Combination::settle_inputs(uint8_t at, InputRef& placed)
       }
       else if (ref.from == From::Storage)
       {
-         storage::release(*m_boxes, ref.index);
+         if (placed.from != From::Storage || placed.index != ref.index)
+         {
+            storage::release(*m_boxes, ref.index);   // (else the result took its slot)
+         }
       }
       else if (ref.from == From::Party && ref.index != at)
       {
@@ -2165,14 +2178,20 @@ Status Combination::place()
                                                                         : monster::kMaxPartySize;
    const bool in_party = at != kNone || m_party.count < room;
    InputRef placed{From::Party, 0, at != kNone ? uint16_t{at} : static_cast<uint16_t>(m_party.count)};
+   bool reused = false;   // full boxes: a consumed input out of them gives its slot
    if (!in_party)
    {
       placed = InputRef{From::Storage, 0, m_boxes != nullptr ? storage::deposit(*m_boxes, result) : storage::kNoSlot};
+      for (uint8_t k = 0; k < m_count && placed.index == storage::kNoSlot; ++k)
+      {
+         reused = m_refs[k].from == From::Storage && afterwards(k) == Afterwards::Consumed;
+         placed.index = reused ? m_refs[k].index : placed.index;
+      }
    }
    // nothing changes unless the result and the held items both have a place
    if (placed.index == storage::kNoSlot || !pass_held_items(result))
    {
-      if (!in_party && placed.index != storage::kNoSlot)
+      if (!in_party && placed.index != storage::kNoSlot && !reused)
       {
          storage::release(*m_boxes, placed.index);
       }

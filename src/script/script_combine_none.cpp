@@ -88,4 +88,18 @@ CAPSULE_WEAK int32_t query_option(CombineOp kind, uint8_t method, const uint16_t
    return 0;
 }
 
+CAPSULE_WEAK void run_given(uint8_t method, const Given& given)
+{
+   (void)method;
+   (void)given;
+}
+
+CAPSULE_WEAK int32_t query_given(CombineOp kind, uint8_t method, const Given& given)
+{
+   (void)kind;
+   (void)method;
+   (void)given;
+   return 0;
+}
+
 } // namespace capsule::script::combine

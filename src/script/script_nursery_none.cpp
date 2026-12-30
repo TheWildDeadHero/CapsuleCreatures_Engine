@@ -44,4 +44,21 @@ CAPSULE_WEAK int32_t withdraw(int32_t slot, int32_t money, int32_t& paid)
    return 0;
 }
 
+CAPSULE_WEAK int32_t query_in(uint8_t nursery, NurseryOp kind, int32_t arg)
+{
+   (void)nursery;
+   (void)kind;
+   (void)arg;
+   return 0;
+}
+
+CAPSULE_WEAK int32_t withdraw_in(uint8_t nursery, int32_t slot, int32_t money, int32_t& paid)
+{
+   (void)nursery;
+   (void)slot;
+   (void)money;
+   paid = 0;
+   return 0;
+}
+
 } // namespace capsule::script::nursery

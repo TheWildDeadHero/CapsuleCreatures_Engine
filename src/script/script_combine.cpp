@@ -58,6 +58,8 @@ constexpr auto kSpace = text::encode(" ");
 constexpr auto kCombineText = text::encode("Combine");
 /// The option that ends the picks of moves or from a list.
 constexpr auto kDoneText = text::encode("Done");
+/// Between a boxed record's name and its box's.
+constexpr auto kInBox = text::encode(", ");
 /// The question's result while a random pick is not drawn yet (C9).
 constexpr auto kUnknownText = text::encode("?");
 
@@ -88,7 +90,9 @@ struct Port
    text::Code line[kLineCodes];                                      ///< The question / the text shown.
    cb::Option options[cb::kMaxOptions];                              ///< The results to choose from.
    uint8_t entries[kMaxEntries];                                     ///< Menu entry -> party slot / candidate.
-   uint16_t picked[cb::kMaxInputs];                                  ///< The inputs picked (party slots, item ids).
+   uint16_t picked[cb::kMaxInputs];                                  ///< The inputs picked (party / box slots, items).
+   uint8_t boxes_picked;                                             ///< A bit per picked input out of the boxes.
+   monster::Record copies[cb::kMaxInputs];                           ///< The boxed inputs a preview reads.
    uint8_t entry_count;                                              ///< Menu entries (an item menu: unused).
    int item_entries;                                                 ///< An item menu's items (0: another menu).
    uint8_t count;                                                    ///< Inputs picked.
@@ -212,17 +216,76 @@ const text::Code* result_name(const cb::Preview& p)
    return name_or_unknown(g.wanted != 0 ? g.options[g.wanted - 1].species : p.species);
 }
 
+/// Whether an input is one out of the boxes.
+/// @param boxes  a bit per input
+/// @param k      the input
+/// @return true when it is
+bool boxed(uint8_t boxes, uint8_t k)
+{
+   return (boxes >> k & 1u) != 0;
+}
+
+/// Whether the method takes records out of the boxes.
+/// @param method  method index
+/// @return true when it does (and there are boxes)
+bool takes_boxed(uint8_t method)
+{
+   const cb::MethodData* m = cb::method_at(method);
+   return g.boxes != nullptr && m != nullptr && (m->flags & cb::kFromBoxes) != 0;
+}
+
+/// The boxed records the player may still pick, in slot order.
+/// @param index  which one
+/// @param total  receives how many there are, or nullptr
+/// @return its storage slot (storage::kNoSlot past the last)
+uint16_t boxed_slot(int index, int* total)
+{
+   uint16_t found = storage::kNoSlot;
+   int seen = 0;
+   for (int slot = 0; takes_boxed(g.method) && slot < storage::slot_count(); ++slot)
+   {
+      bool free = storage::used(*g.boxes, slot);
+      for (uint8_t k = 0; k < g.count && free; ++k)
+      {
+         free = !boxed(g.boxes_picked, k) || g.picked[k] != slot;
+      }
+      if (free && seen++ == index)
+      {
+         found = static_cast<uint16_t>(slot);
+      }
+   }
+   if (total != nullptr)
+   {
+      *total = seen;
+   }
+   return found;
+}
+
 /// Copies a name into a menu option.
 /// @param name  the name, or nullptr
-/// @param out   menu::kOptionCodes codes
-void option(const text::Code* name, text::Code* out)
+/// @param out   room codes
+/// @param room  how many codes it has
+void option(const text::Code* name, text::Code* out, int room = menu::kOptionCodes)
 {
    int k = 0;
-   for (; name != nullptr && name[k] != text::kCodeEnd && k < menu::kOptionCodes - 1; ++k)
+   for (; name != nullptr && name[k] != text::kCodeEnd && k < room - 1; ++k)
    {
       out[k] = name[k];
    }
    out[k] = text::kCodeEnd;
+}
+
+/// Appends text to a menu option.
+/// @param more  the text, or nullptr
+/// @param out   the option (what does not fit is left out)
+void option_append(const text::Code* more, text::Code* out)
+{
+   int at = 0;
+   while (out[at] != text::kCodeEnd)
+   {
+      ++at;
+   }
+   option(more, out + at, menu::kOptionCodes - at);
 }
 
 /// Whether an input slot of a method takes an item.
@@ -317,6 +380,16 @@ void append_number(int& at, uint32_t value)
 /// @param out    its option text
 void fill_pick(int index, text::Code* out)
 {
+   if (index >= g.entry_count)
+   {
+      // a boxed record: "NAME, BOX"
+      const uint16_t slot = boxed_slot(index - g.entry_count, nullptr);
+      monster::Record rec{};
+      option(storage::read(*g.boxes, slot, rec) ? species_name(rec) : nullptr, out);
+      option_append(kInBox.codes, out);
+      option_append(storage::box_name(storage::box_of(slot)), out);
+      return;
+   }
    const uint8_t e = g.entries[index];
    option(e == kCombineEntry ? kCombineText.codes : species_name(g.party->members[e]), out);
 }
@@ -522,7 +595,10 @@ void build_combination()
    cb::InputRef refs[cb::kMaxInputs] = {};
    for (uint8_t k = 0; k < g.count; ++k)
    {
-      refs[k] = cb::InputRef{item_slot(g.method, k) ? cb::From::Bag : cb::From::Party, 0, g.picked[k]};
+      refs[k] = cb::InputRef{item_slot(g.method, k)      ? cb::From::Bag
+                             : boxed(g.boxes_picked, k) ? cb::From::Storage
+                                                        : cb::From::Party,
+                             0, g.picked[k]};
    }
    ::new (static_cast<void*>(g.combo)) cb::Combination(*g.lent, *g.party, g.boxes, g.method, refs, g.count, *g.rng,
                                                        g.bag);
@@ -537,17 +613,26 @@ void build_combination()
 
 /// The inputs as a preview takes them.
 /// @param method    method index
-/// @param picked    party slots and item ids, in input order
+/// @param picked    party slots, storage slots and item ids, in input order
 /// @param count     how many (at most kMaxInputs)
+/// @param boxes     a bit per input that is a storage slot (copied into g.copies)
 /// @param[out] out  the ingredients (kMaxInputs)
-/// @return false for a party slot without a member
-bool gather(uint8_t method, const uint16_t* picked, uint8_t count, cb::Ingredient* out)
+/// @return false for a party slot without a member or an empty storage slot
+bool gather(uint8_t method, const uint16_t* picked, uint8_t count, uint8_t boxes, cb::Ingredient* out)
 {
    for (uint8_t k = 0; k < count; ++k)
    {
       if (item_slot(method, k))
       {
          out[k] = cb::ingredient_of(g.bag, picked[k]);
+      }
+      else if (boxed(boxes, k))
+      {
+         if (!takes_boxed(method) || !storage::read(*g.boxes, picked[k], g.copies[k]))
+         {
+            return false;
+         }
+         out[k] = cb::Ingredient{&g.copies[k], 0, 0};
       }
       else if (picked[k] < g.party->count)
       {
@@ -586,7 +671,7 @@ void start_combination()
 {
    cb::Ingredient given[cb::kMaxInputs] = {};
    uint16_t quantities[cb::kMaxInputs] = {};
-   const bool there = gather(g.method, g.picked, g.count, given);
+   const bool there = gather(g.method, g.picked, g.count, g.boxes_picked, given);
    const cb::Preview p = cb::preview(g.method, given, there ? g.count : uint8_t{0}, quantities, g.options);
    if (g.named && p.status == cb::Status::Ok && (g.wanted == 0 || g.wanted > p.options))
    {
@@ -617,7 +702,7 @@ void start_combination()
          append_number(at, quantities[k]);
          append(at, kSpace.codes);
       }
-      append(at, item_slot(g.method, k) ? item_name(g.picked[k]) : species_name(g.party->members[g.picked[k]]));
+      append(at, item_slot(g.method, k) ? item_name(g.picked[k]) : species_name(*given[k].record));
    }
    append(at, kArrow.codes);
    append(at, result_name(p));
@@ -643,7 +728,8 @@ bool open_items(bool optional)
    return true;
 }
 
-/// Opens the input menu: the members not picked yet, and Combine once the method has enough.
+/// Opens the input menu: the members not picked yet, Combine once the method has enough, then the boxed records of a
+/// method that takes them.
 void open_pick()
 {
    const cb::MethodData* m = cb::method_at(g.method);
@@ -672,7 +758,7 @@ void open_pick()
       bool taken = false;
       for (uint8_t k = 0; k < g.count; ++k)
       {
-         taken = taken || (!item_slot(g.method, k) && g.picked[k] == s);
+         taken = taken || (!item_slot(g.method, k) && !boxed(g.boxes_picked, k) && g.picked[k] == s);
       }
       if (!taken)
       {
@@ -683,12 +769,14 @@ void open_pick()
    {
       g.entries[g.entry_count++] = kCombineEntry;
    }
-   if (g.entry_count == 0)
+   int in_boxes = 0;
+   boxed_slot(0, &in_boxes);
+   if (g.entry_count + in_boxes == 0)
    {
       finish(kCombineBack);
       return;
    }
-   menu::open(g.menu, g.entry_count, fill_pick);
+   menu::open(g.menu, g.entry_count + in_boxes, fill_pick);
    g.step = Step::Pick;
 }
 
@@ -747,6 +835,7 @@ void begin(uint8_t method, bool ask)
    g.method = method;
    g.ask = ask;
    g.count = 0;
+   g.boxes_picked = 0;
    g.wanted = 0;
    g.named = false;
    g.result = kCombineBack;
@@ -769,6 +858,72 @@ void run_picked(uint8_t method, const uint16_t* inputs, uint8_t count)
    }
    g.count = count;
    start_combination();
+}
+
+/// A query about given inputs (query_inputs(), query_given()).
+/// @param kind    Preview, Status, Fee or Options
+/// @param method  method index
+/// @param inputs  the inputs
+/// @param count   how many
+/// @param boxes   a bit per input that is a storage slot
+/// @return the answer
+int32_t query_of(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t boxes)
+{
+   if (g.party == nullptr || inputs == nullptr || count > cb::kMaxInputs)
+   {
+      return 0;
+   }
+   cb::Ingredient given[cb::kMaxInputs] = {};
+   if (!gather(method, inputs, count, boxes, given))
+   {
+      return kind == CombineOp::Status ? static_cast<int32_t>(cb::Status::BadInput) : 0;
+   }
+   const cb::Preview p = cb::preview(method, given, count);
+   switch (kind)
+   {
+   case CombineOp::Options:
+      return p.options;
+   case CombineOp::Status:
+      return static_cast<int32_t>(p.status);
+   case CombineOp::Fee:
+      return p.status == cb::Status::Ok ? p.fee : 0;
+   default:
+      if (p.status != cb::Status::Ok)
+      {
+         return 0;
+      }
+      return p.species != cb::kNoSpecies ? int32_t{p.species} + 1 : kCombineRandom;
+   }
+}
+
+/// A query about one of the results (query_option(), query_given()).
+/// @param kind    Option or Fee
+/// @param method  method index
+/// @param inputs  the inputs
+/// @param count   how many
+/// @param boxes   a bit per input that is a storage slot
+/// @param option  the result, from 1
+/// @return the answer
+int32_t query_option_of(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t boxes,
+                        uint8_t option)
+{
+   cb::Ingredient given[cb::kMaxInputs] = {};
+   if (g.party == nullptr || inputs == nullptr || count > cb::kMaxInputs || !gather(method, inputs, count, boxes, given))
+   {
+      return 0;
+   }
+   cb::Option options[cb::kMaxOptions] = {};
+   const cb::Preview p = cb::preview(method, given, count, nullptr, options);
+   if (option == 0 || option > p.options)
+   {
+      return 0;
+   }
+   const cb::Option& o = options[option - 1];
+   if (kind == CombineOp::Fee)
+   {
+      return o.fee;
+   }
+   return o.species != cb::kNoSpecies ? int32_t{o.species} + 1 : kCombineRandom;
 }
 
 } // namespace
@@ -824,6 +979,19 @@ void run_option(uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t o
    run_picked(method, inputs, count);
 }
 
+void run_given(uint8_t method, const Given& given)
+{
+   begin(method, false);
+   if (given.boxes != 0 && !takes_boxed(method))
+   {
+      return;
+   }
+   g.boxes_picked = given.boxes;
+   g.named = given.chosen;
+   g.wanted = given.chosen ? given.option : uint8_t{0};
+   run_picked(method, given.inputs, given.count);
+}
+
 int16_t poll()
 {
    switch (g.step)
@@ -860,6 +1028,14 @@ int16_t poll()
       {
          finish(kCombineBack);
          break;
+      }
+      if (a >= g.entry_count)
+      {
+         const uint16_t slot = boxed_slot(static_cast<int>(a - g.entry_count), nullptr);
+         g.boxes_picked = static_cast<uint8_t>(g.boxes_picked | 1u << g.count);
+         g.picked[g.count++] = slot;
+         go_on_picking(false);
+         return g.step == Step::Finished ? g.result : kCombineRunning;
       }
       const uint8_t e = g.entries[a];
       if (e != kCombineEntry)
@@ -981,52 +1157,18 @@ int32_t query(CombineOp kind, uint8_t method, const uint8_t* slots, uint8_t coun
 
 int32_t query_inputs(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count)
 {
-   if (g.party == nullptr || inputs == nullptr || count > cb::kMaxInputs)
-   {
-      return 0;
-   }
-   cb::Ingredient given[cb::kMaxInputs] = {};
-   if (!gather(method, inputs, count, given))
-   {
-      return kind == CombineOp::Status ? static_cast<int32_t>(cb::Status::BadInput) : 0;
-   }
-   const cb::Preview p = cb::preview(method, given, count);
-   switch (kind)
-   {
-   case CombineOp::Options:
-      return p.options;
-   case CombineOp::Status:
-      return static_cast<int32_t>(p.status);
-   case CombineOp::Fee:
-      return p.status == cb::Status::Ok ? p.fee : 0;
-   default:
-      if (p.status != cb::Status::Ok)
-      {
-         return 0;
-      }
-      return p.species != cb::kNoSpecies ? int32_t{p.species} + 1 : kCombineRandom;
-   }
+   return query_of(kind, method, inputs, count, 0);
 }
 
 int32_t query_option(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option)
 {
-   cb::Ingredient given[cb::kMaxInputs] = {};
-   if (g.party == nullptr || inputs == nullptr || count > cb::kMaxInputs || !gather(method, inputs, count, given))
-   {
-      return 0;
-   }
-   cb::Option options[cb::kMaxOptions] = {};
-   const cb::Preview p = cb::preview(method, given, count, nullptr, options);
-   if (option == 0 || option > p.options)
-   {
-      return 0;
-   }
-   const cb::Option& o = options[option - 1];
-   if (kind == CombineOp::Fee)
-   {
-      return o.fee;
-   }
-   return o.species != cb::kNoSpecies ? int32_t{o.species} + 1 : kCombineRandom;
+   return query_option_of(kind, method, inputs, count, 0, option);
+}
+
+int32_t query_given(CombineOp kind, uint8_t method, const Given& given)
+{
+   return given.chosen ? query_option_of(kind, method, given.inputs, given.count, given.boxes, given.option)
+                       : query_of(kind, method, given.inputs, given.count, given.boxes);
 }
 
 } // namespace capsule::script::combine

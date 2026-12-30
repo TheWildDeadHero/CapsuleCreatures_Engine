@@ -14,7 +14,9 @@ Sections (most bytes; each section carries its own shape, so a save survives man
     (tools/save_shape.py); absent without script storage;
   - Nursery (B2): 9 (record hash, record bytes, slots, used bits, result waiting), then per slot 5 (its level when
     left, its gained experience) and its record (written: the used ones), then the waiting result's record;
-    absent without a nursery;
+    absent without a nursery. A structure with several nurseries writes version 2: 7 (record hash, record bytes, the
+    nurseries), 7 per nursery (its key, slots, used bits, result waiting), then nursery by nursery the same slots and
+    result;
   - Clock (M6a K1): 18 (the economy seconds, the latest RTC time seen, the last Wait, the Wait offset, the flags;
     M6a K4, version 2: the last time events day);
     absent unless the world declares a clock (--world);
@@ -89,6 +91,12 @@ SCRIPT_HEAD_BYTES = 1
 ## Nursery (B2): the record hash (4), record bytes (2), slots, used bits, result waiting (capsule::save::
 ## kNurseryHeadBytes).
 NURSERY_HEAD_BYTES = 9
+## Several nurseries: the record hash (4), record bytes (2), their count (kNurseriesHeadBytes).
+NURSERIES_HEAD_BYTES = 7
+## Several nurseries: per nursery its key (4), slots, used bits, result waiting (kNurseryEntryBytes).
+NURSERY_ENTRY_BYTES = 7
+## The Nursery section's version with several nurseries (kNurseryVersionSeveral).
+NURSERY_VERSION_SEVERAL = 2
 ## Nursery: per used slot its level (1) and gained experience (4) before its record (kNurserySlotBytes).
 NURSERY_SLOT_BYTES = 5
 ## Script: bytes before each sub-bank's storage (kSubBankHeadBytes: index 1, hash 4, bytes 2).
@@ -273,16 +281,17 @@ def world_plot_places(world: str | Path | None) -> int:
 
 
 def nursery_bytes(compiled: Mapping[str, Any]) -> int:
-   """!The Nursery section's most bytes (B2): its head, every slot's level, experience and record, the result's
+   """!The Nursery section's most bytes (B2): its head, every nursery's slots (level, experience, record) and result's
    record; 0 without a nursery.
    @param compiled  bc.compile_battle() result
    @return bytes
    """
-   n = compiled["combine"].get("nursery")
-   if n is None:
+   nurseries = compiled["combine"].get("nurseries") or []
+   if not nurseries:
       return 0
    size = compiled["layout"]["bytes"]
-   return NURSERY_HEAD_BYTES + n["slots"] * (NURSERY_SLOT_BYTES + size) + size
+   head = NURSERY_HEAD_BYTES if len(nurseries) == 1 else NURSERIES_HEAD_BYTES + len(nurseries) * NURSERY_ENTRY_BYTES
+   return head + sum(n["slots"] * (NURSERY_SLOT_BYTES + size) + size for n in nurseries)
 
 
 def boxes_bytes(compiled: Mapping[str, Any]) -> int:
@@ -498,32 +507,55 @@ def boxes_payload(compiled: Mapping[str, Any], boxes: Mapping[int, bytes], curre
 
 
 def nursery_payload(compiled: Mapping[str, Any], slots: Mapping[int, tuple[int, int, bytes]],
-                    result: bytes | None = None) -> bytes:
+                    result: bytes | None = None,
+                    others: Mapping[int, tuple[Mapping[int, tuple[int, int, bytes]], bytes | None]] | None = None
+                    ) -> bytes:
    """!The Nursery section's bytes (B2): the head, each held slot's level, gained experience and record in slot
-   order, then the waiting result's record.
+   order, then the waiting result's record; with several nurseries every one's head first.
    @param compiled  bc.compile_battle() result
-   @param slots     {nursery slot: (level when left, experience gained, record bytes)}
-   @param result    the waiting result's record bytes, or None
+   @param slots     the first nursery's {nursery slot: (level when left, experience gained, record bytes)}
+   @param result    its waiting result's record bytes, or None
+   @param others    {nursery index: (slots, result)} of the nurseries after the first, or None: empty
    @return the bytes (empty without a nursery)
-   @throws bc.ManifestError for a slot past the nursery's
+   @throws bc.ManifestError for a nursery or a slot past the structure's
    """
-   n = compiled["combine"].get("nursery")
-   if n is None:
+   nurseries = compiled["combine"].get("nurseries") or []
+   if not nurseries:
       return b""
    lay = compiled["layout"]
    size = lay["bytes"]
-   used = 0
+   held = {**(others or {}), 0: (slots, result)}
+   for k in held:
+      if not 0 <= k < len(nurseries):
+         raise bc.ManifestError(f"nursery {k}: the structure has {len(nurseries)}")
+   heads = b""
    body = b""
-   for slot in sorted(slots):
-      if not 0 <= slot < n["slots"]:
-         raise bc.ManifestError(f"nursery slot {slot}: the nursery has {n['slots']} slots")
-      level, gained, rec = slots[slot]
-      used |= 1 << slot
-      body += bytes([level]) + u32(gained) + bytes(rec[:size]) + bytes(size - min(size, len(rec)))
-   if result is not None:
-      body += bytes(result[:size]) + bytes(size - min(size, len(result)))
-   head = u32(lay["record_hash"]) + u16(size) + bytes([n["slots"], used, 1 if result is not None else 0])
-   return head + body
+   for k, n in enumerate(nurseries):
+      own, waiting = held.get(k, ({}, None))
+      used = 0
+      for slot in sorted(own):
+         if not 0 <= slot < n["slots"]:
+            raise bc.ManifestError(f"nursery slot {slot}: the nursery has {n['slots']} slots")
+         level, gained, rec = own[slot]
+         used |= 1 << slot
+         body += bytes([level]) + u32(gained) + bytes(rec[:size]) + bytes(size - min(size, len(rec)))
+      if waiting is not None:
+         body += bytes(waiting[:size]) + bytes(size - min(size, len(waiting)))
+      key = u32(n["key"]) if len(nurseries) > 1 else b""
+      heads += key + bytes([n["slots"], used, 0 if waiting is None else 1])
+   count = bytes([len(nurseries)]) if len(nurseries) > 1 else b""
+   return u32(lay["record_hash"]) + u16(size) + count + heads + body
+
+
+def section_version(compiled: Mapping[str, Any], name: str) -> int:
+   """!The version a build writes of a section (capsule::save version_of()).
+   @param compiled  bc.compile_battle() result
+   @param name      a SECTIONS name
+   @return its version
+   """
+   if name == "nursery" and len(compiled["combine"].get("nurseries") or []) > 1:
+      return NURSERY_VERSION_SEVERAL
+   return SECTION_VERSIONS[name]
 
 
 def script_payload(banks: Sequence[Mapping[str, Any]], data: Mapping[str, bytes] | None = None) -> bytes:
@@ -627,7 +659,8 @@ def assemble(payloads: Mapping[str, bytes], sequence: int = 1, versions: Mapping
 def image(compiled: Mapping[str, Any], bag: Mapping[int, Sequence[tuple[int, int]]], sequence: int = 1,
           banks: Sequence[Mapping[str, Any]] = (), boxes: Mapping[int, bytes] | None = None, current_box: int = 0,
           party: Sequence[bytes] = (), values: Mapping[str, int] | None = None,
-          nursery: Mapping[int, tuple[int, int, bytes]] | None = None, nursery_result: bytes | None = None) -> bytes:
+          nursery: Mapping[int, tuple[int, int, bytes]] | None = None, nursery_result: bytes | None = None,
+          nurseries: Mapping[int, tuple[Mapping[int, tuple[int, int, bytes]], bytes | None]] | None = None) -> bytes:
    """!One copy of the engine save image (capsule::save::write()) holding a bag, a party, the storage boxes and zero
    script banks: what a test save (the studio's Bag and Boxes pages) exports.
    @param compiled     bc.compile_battle() result
@@ -639,15 +672,16 @@ def image(compiled: Mapping[str, Any], bag: Mapping[int, Sequence[tuple[int, int
    @param party        the party's records
    @param values       {script variable name: value} written into the script banks (F3: step effect counters;
                        script_values()), or None: all zero
-   @param nursery      {nursery slot: (level, gained, record bytes)} (B2), or None: an empty nursery
-   @param nursery_result  the nursery's waiting result (B2: an egg's record), or None
+   @param nursery      the first nursery's {nursery slot: (level, gained, record bytes)} (B2), or None: empty
+   @param nursery_result  its waiting result (B2: an egg's record), or None
+   @param nurseries    the others' contents (nursery_payload() others), or None: empty
    @return the bytes
    """
    data = script_values(banks, values) if values else None
    return assemble({"bag": bag_payload(compiled, bag), "party": party_payload(compiled, party),
                     "boxes": boxes_payload(compiled, boxes or {}, current_box), "script": script_payload(banks, data),
-                    "nursery": nursery_payload(compiled, nursery or {}, nursery_result)},
-                   sequence)
+                    "nursery": nursery_payload(compiled, nursery or {}, nursery_result, nurseries)},
+                   sequence, {"nursery": section_version(compiled, "nursery")})
 
 
 def report(result: Mapping[str, Any], battle: str) -> str:

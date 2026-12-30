@@ -398,7 +398,11 @@ inline constexpr int kMaxCombineMembers = 8;
 inline constexpr uint8_t kCombineItems = 0x80;
 /// On its member count: one of its results is named (`at N`): one more operand after the members.
 inline constexpr uint8_t kCombineAt = 0x40;
+/// On its member count: some inputs are storage slots: a mask of them (one byte, input 0 the low bit) follows it.
+inline constexpr uint8_t kCombineBoxes = 0x20;
 
+/// On a Nursery op's kind: it names a nursery, whose index (one byte) follows it (without it: the first one).
+inline constexpr uint8_t kNurseryNamed = 0x80;
 /// Withdraw's value when the money variable holds less than the fee (nothing changes).
 inline constexpr int32_t kNurseryPoor = 2;
 

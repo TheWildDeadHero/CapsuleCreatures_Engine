@@ -548,7 +548,7 @@
    "name": "Combine",
    "kind": "generic",
    "doc": "Run or ask a combination method (B1).",
-   "bytes": "kind8 (CombineOp), method8, [all but Open: count8, count operands (party slots; kCombineAt in count8: then the place of one result)], var16",
+   "bytes": "kind8 (CombineOp), method8, [all but Open: count8, [kCombineBoxes in count8: mask8 of the inputs that are storage slots], count operands (party slots; kCombineAt in count8: then the place of one result)], var16",
    "does": "B1: a combination method (capsule/script/combine_port.h): Open picks the inputs through the menu, previews, asks and combines, Run combines the given members (both wait; var = 0 backed out, 1 combined, 2 refused); Preview: var = the result species + 1 (0: none, kCombineRandom: a random pick), Status: the combine::Status, Fee: the fee, Options: how many results it may give, Option: the one named",
    "module": "combine",
    "handler": "op_combine"
@@ -558,8 +558,8 @@
    "name": "Nursery",
    "kind": "generic",
    "doc": "The nursery: deposit, withdraw, queries, the result, the nickname prompt (B2).",
-   "bytes": "kind8 (NurseryOp), [Deposit / Withdraw / Levels / Fee / Name: operand], [Withdraw: var16 money (or kNoVar)], var16",
-   "does": "B2: the nursery (capsule/script/nursery_port.h): Pick opens the party menu (waits; var = member + 1, 0 backed out), Deposit (var = 1 when it went), Withdraw with the fee taken from the money variable (var = 1 done, 0 refused, kNurseryPoor too poor), Count, Levels (gained), Fee, Ready (var = 1 when a result waits), Odds, Take (var = 1 when it joined the party), Name (the nickname prompt; waits; var = 1 named)",
+   "bytes": "kind8 (NurseryOp), [kNurseryNamed in kind8: nursery8], [Deposit / Withdraw / Levels / Fee / Name: operand], [Withdraw: var16 money (or kNoVar)], var16",
+   "does": "B2: a nursery (capsule/script/nursery_port.h; the first one, or the one named): Pick opens the party menu (waits; var = member + 1, 0 backed out), Deposit (var = 1 when it went), Withdraw with the fee taken from the money variable (var = 1 done, 0 refused, kNurseryPoor too poor), Count, Levels (gained), Fee, Ready (var = 1 when a result waits), Odds, Take (var = 1 when it joined the party), Name (the nickname prompt; waits; var = 1 named)",
    "module": "combine",
    "handler": "op_nursery"
   },

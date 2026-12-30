@@ -1,0 +1,33 @@
+// Several nurseries and inputs out of the boxes: every statement that names one (tests/test_battle_nurseries.py,
+// tests/nurseries_tests.cpp).
+var n : u8 0..99;
+var money : u16 0..9999;
+var member : u8 0..9;
+
+// an egg hatched (the structure's eggs.hatch_script): its party slot is in egg_member
+script orb_hatch {
+    msgbox "The orb cracks open!";
+    close_msg;
+}
+
+// every nursery statement with a name, and the first nursery's without one
+script keeper {
+    nursery pick -> var(member);
+    nursery deposit var(member) in farm -> var(n);
+    nursery count in farm -> var(n);
+    nursery levels 0 in farm -> var(n);
+    nursery fee 0 in pond -> var(n);
+    nursery withdraw 0 in farm pay var(money) -> var(n);
+    nursery withdraw 1 in meadow -> var(n);
+    nursery ready in pond -> var(n);
+    nursery odds in farm -> var(n);
+    nursery take in pond -> var(n);
+    nursery count -> var(n);
+}
+
+// a party member with a boxed record, and two boxed ones
+script altar {
+    combine open fusion -> var(n);
+    combine status fusion (0, box 3) -> var(n);
+    combine run fusion (box var(member), box 1) -> var(n);
+}
