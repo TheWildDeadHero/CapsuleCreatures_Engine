@@ -26,7 +26,12 @@ is the manifest's. A method is {"name", "label", "kind", "inputs", "odds", "fee"
   - tables: {NAME: {"key": a species field (with value names or numbers) or "type" (the species' first type),
     "inputs": [i, j] (the two inputs keyed; default [0, 1]), "symmetric" (default true: a, b matches b, a),
     "cells": [[a, b, value], ...]}}: value is a group (a value of the key);
-  - results: rules tried in order, the first that matches wins; each may have "when": EXPR and "chance":
+  - result_chooser: which result the method gives when several of its rules match: "first" (default: the first rule
+    that matches wins, the ones after it are not tried), or every match is offered (a species once, by the first rule
+    that gives it; at most MAX_OPTIONS) and "player" (a menu through the script port; a weighted draw without one),
+    "random" (a draw by the weights) or "best" (the highest weight, the first of equal ones) picks one; a rule's
+    "weight": N or EXPR (default 1; 0 or less: not offered) also reads result.* (0 for a random pick);
+  - results: rules tried in order; each may have "when": EXPR and "chance":
     {"value": EXPR, "out_of": N (default 100)}: a rule that matches comes true value times in out_of (0 or less
     never, out_of or more always), else the next rules are tried; a preview goes on past it and says that a chance
     may change the result:
@@ -34,8 +39,9 @@ is the manifest's. A method is {"name", "label", "kind", "inputs", "odds", "fee"
       (a multiset); a matcher is a species name, {"FIELD": VALUE}, {"type": TYPE} (the first type), {"item": ITEM}
       (an item slot's input), "any" (every input) or {"when": EXPR} (a condition over that input's record, below);
       {"table": NAME, "pick": EXPR or {"where": EXPR, "order": FIELD or "index", "choose": "first" | "last" |
-      "random", "else": "none" | "first" | "last"}}: the table's cell for the inputs is a group; the species of
-      the group (key value equal to the cell) for which where holds, the first / last by order or a random one;
+      "random" | "every", "else": "none" | "first" | "last"}}: the table's cell for the inputs is a group; the species
+      of the group (key value equal to the cell) for which where holds, the first / last by order, a random one or
+      (a method that offers its results) every one by order;
       none: else's choice among the whole group, or the rule does not match;
       {"expression": EXPR}: the species EXPR gives (sp.NAME words; 0: no match);
     none matched: the combination is refused (messages.refused);
@@ -74,7 +80,7 @@ transformation's context values by name (time_of_day, a game's moon phase, ...);
 1), type.NAME, FIELD.VALUE (a field's value name), the context values' names, the ruleset constants. A pick's where
 also reads cand.species / cand.base / cand.type / cand.has_type.NAME / cand.FIELD (the candidate species); the level
 expression also result.species / result.base / result.type / result.has_type.NAME / result.FIELD (the result
-species), a fee those and result.level.
+species), a fee and a rule's weight those and result.level.
 
 A condition over one input's record (a slot's requires, a matcher's when) is the growth `when` language
 (tools/battlec/growth.py WhenScope: the record's roles, stat.STAT, species.FIELD, the context values) with the words
@@ -138,7 +144,21 @@ MOVE_SOURCES = ["known", "combine_moves", "shared_level_up", "teachable_known"]
 ## Result rule kinds in capsule::combine::RuleKind order.
 RULE_KINDS = ["recipe", "table", "expression"]
 ## A pick's choices in capsule::combine::PickChoose order.
-PICK_CHOICES = ["first", "last", "random"]
+PICK_CHOICES = ["first", "last", "random", "every"]
+## The pick's choice that gives every member (only for a method that offers its results).
+EVERY = "every"
+## A method's key: which result it gives when several rules match.
+RESULT_CHOOSER_KEY = "result_chooser"
+## Its choices in capsule::combine::ResultChooser order (the default first).
+RESULT_CHOOSERS = ["first", "player", "random", "best"]
+## The choice that asks the player.
+PLAYER = "player"
+## A rule's key: the weight of its results.
+WEIGHT_KEY = "weight"
+## The highest weight of a result (16 bits; the engine clamps).
+MAX_WEIGHT = NONE16
+## Most results one combination offers (capsule::combine::kMaxOptions).
+MAX_OPTIONS = 16
 ## A pick's fallbacks in capsule::combine::PickElse order.
 PICK_ELSE = ["none", "first", "last"]
 ## A pick's order by the species index.
@@ -237,12 +257,13 @@ STATUSES = ["ok", "wrong_count", "unfit", "incompatible", "refused", "not_immedi
 
 register_keys({
    "combine_method": {"name", "label", "kind", "inputs", "odds", "fee", "tables", "results", "level", "moves",
-                      "afterwards", HELD_KEY, "delivery", "allow_eggs", "messages", "cycle_steps"},
+                      "afterwards", HELD_KEY, "delivery", "allow_eggs", "messages", "cycle_steps",
+                      RESULT_CHOOSER_KEY},
    "combine_inputs": {"count", "slots"},
    "combine_slot": {"role", "requires", ITEM_KEY, QUANTITY_KEY, "afterwards"},
    "combine_value": {"value"},
    "combine_table": {"key", "inputs", "symmetric", "cells"},
-   "combine_rule": {"recipe", "result", "table", "pick", "expression", WHEN_KEY, CHANCE_KEY},
+   "combine_rule": {"recipe", "result", "table", "pick", "expression", WHEN_KEY, CHANCE_KEY, WEIGHT_KEY},
    "combine_chance": {"value", "out_of"},
    "combine_pick": {"where", "order", "choose", "else"},
    "combine_moves": {"sources", "limit", "chooser", "fill", "push"},
@@ -260,7 +281,7 @@ def method_records(src: Json, max_inputs: int, where: str) -> list[dict[str, Any
    @param max_inputs  the platform's max_combine_inputs
    @param where       location (the structure manifest)
    @return [{"name", "label", "kind", "min", "max", "roles", "slots" (the slot dicts), "records" (per slot its place
-           among the method's records, None for an item slot)}]
+           among the method's records, None for an item slot), "offers" (whether the player picks its result)}]
    """
    if src is None:
       return []
@@ -306,7 +327,8 @@ def method_records(src: Json, max_inputs: int, where: str) -> list[dict[str, Any
          check_slot_kind(sl, kind, sw)
          roles.append(role)
       out.append({"name": name, "label": label, "kind": kind, "min": lo, "max": hi, "roles": roles,
-                  "slots": slots, "records": record_places(slots), "source": m})
+                  "slots": slots, "records": record_places(slots),
+                  "offers": m.get(RESULT_CHOOSER_KEY) == PLAYER, "source": m})
    return out
 
 
@@ -403,6 +425,7 @@ def expression_texts(src: Json) -> list[str]:
       for rule in items(part(m, "results")):
          add(part(rule, WHEN_KEY))
          add(part(part(rule, CHANCE_KEY), "value"))
+         add(part(rule, WEIGHT_KEY))
          for mt in items(part(rule, "recipe")):
             add(part(mt, WHEN_KEY))
          pick = part(rule, "pick")
@@ -995,6 +1018,22 @@ def compile_chance(src: Json, scope: CombineScope, exprs: list[dict[str, Any]], 
    return compile_expr(src.get("value"), scope, "base", exprs, owner, f"{where}.value"), out_of
 
 
+def compile_weight(src: Json, scope: CombineScope, exprs: list[dict[str, Any]], owner: str, where: str) -> int:
+   """!A result rule's weight.
+   @param src    a whole number or an expression (which reads the result too), or None (1)
+   @param scope  the method's scope
+   @param exprs  the expression list
+   @param owner  the C++ comment
+   @param where  location
+   @return its expression's id, or NO_EXPR
+   """
+   if src is None:
+      return NO_EXPR
+   if not isinstance(src, str):
+      src = str(integer(src, 1, MAX_WEIGHT, where))
+   return compile_expr(src, scope, "fee", exprs, owner, where)
+
+
 def compile_moves(src: Json, move_slots: int, where: str, roles: Sequence[str] = (),
                   records: Sequence[int | None] = ()) -> dict[str, Any]:
    """!A method's move sources.
@@ -1174,6 +1213,10 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
       results = m.get("results", [])
       if not isinstance(results, list) or not results or len(results) > MAX_RULES:
          raise ManifestError(f"{w}.results: 1 to {MAX_RULES} result rules")
+      chooser = m.get(RESULT_CHOOSER_KEY, RESULT_CHOOSERS[0])
+      if chooser not in RESULT_CHOOSERS:
+         raise ManifestError(f"{w}.{RESULT_CHOOSER_KEY}: one of {', '.join(RESULT_CHOOSERS)}")
+      offers = chooser != RESULT_CHOOSERS[0]
       rules_out = []
       for j, r in enumerate(results):
          rw = f"{w}.results[{j}]"
@@ -1189,6 +1232,10 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
             rule["when"] = compile_expr(r["when"], scope, "base", exprs, f"{owner} when", f"{rw}.when")
          rule["chance"], rule["out_of"] = compile_chance(r.get(CHANCE_KEY), scope, exprs, f"{owner} chance",
                                                          f"{rw}.{CHANCE_KEY}")
+         if WEIGHT_KEY in r and not offers:
+            raise ManifestError(f"{rw}.{WEIGHT_KEY}: only a method whose {RESULT_CHOOSER_KEY} is not "
+                                f"{RESULT_CHOOSERS[0]!r} weighs its results")
+         rule[WEIGHT_KEY] = compile_weight(r.get(WEIGHT_KEY), scope, exprs, f"{owner} weight", f"{rw}.{WEIGHT_KEY}")
          if kind == "recipe":
             lst = r["recipe"]
             if not isinstance(lst, list) or not rec["min"] <= len(lst) <= rec["max"]:
@@ -1208,6 +1255,9 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
             rule["table"] = list(tables).index(r["table"])
             rule["table_name"] = r["table"]
             rule["pick"] = compile_pick(r.get("pick"), scope, fields, exprs, f"{owner} pick", f"{rw}.pick")
+            if rule["pick"]["choose"] == EVERY and not offers:
+               raise ManifestError(f"{rw}.pick.choose: {EVERY!r} needs a method whose {RESULT_CHOOSER_KEY} is not "
+                                   f"{RESULT_CHOOSERS[0]!r}")
          else:
             rule["expr"] = compile_expr(r["expression"], scope, "base", exprs, f"{owner} expression",
                                         f"{rw}.expression")
@@ -1234,6 +1284,7 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
                       "slots": slots, "takes": takes, HELD_KEY: held,
                       "requires": [sl.get("requires") for sl in rec["slots"]], "odds": odds, "fee": fee,
                       "level": level, "tables": tables, "rules": rules_out, "afterwards": after,
+                      RESULT_CHOOSER_KEY: chooser,
                       "delivery": delivery, "allow_eggs": eggs, "moves": moves, "flags": flags,
                       "cycle_steps": cycle if delivery == "egg" else 0,
                       "messages": message_ids(m.get("messages"), messages, f"{w}.messages"),
@@ -1342,7 +1393,7 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
    if not tables:
       L.append("    {0, 0, KeyKind::Field, 0, 0, 1, 1, {0, 0, 0}},")
    L.append("};")
-   # RuleData {when, expr, first, result, chance, out of, kind, count, order, choose, else, reserved}
+   # RuleData {when, expr, first, result, chance, out of, kind, count, order, choose, else, reserved, weight}
    L.append("const RuleData kRules[] = {")
    first_matcher = 0
    first_table = 0
@@ -1363,12 +1414,12 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
          L.append(f"    {{0x{r['when']:04X}, 0x{expr:04X}, {first}, 0x{r['result']:04X}, "
                   f"0x{r['chance']:04X}, {r['out_of']}, static_cast<RuleKind>({RULE_KINDS.index(r['kind'])}), "
                   f"{count}, 0x{order:02X}, "
-                  f"static_cast<PickChoose>({choose}), static_cast<PickElse>({other}), {{0, 0, 0}}}},   "
+                  f"static_cast<PickChoose>({choose}), static_cast<PickElse>({other}), 0, 0x{r[WEIGHT_KEY]:04X}}},   "
                   f"// {m['name']} {r['kind']}")
       first_table += len(m["tables"])
    if not any(m["rules"] for m in methods):
       L.append("    {0xFFFF, 0xFFFF, 0, 0xFFFF, 0xFFFF, 1, RuleKind::Recipe, 0, 0xFF, PickChoose::First, "
-               "PickElse::None, {0, 0, 0}},")
+               "PickElse::None, 0, 0xFFFF},")
    L.append("};")
    # the labels
    for k, m in enumerate(methods):
@@ -1389,13 +1440,15 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
                f"static_cast<Afterwards>({AFTERWARDS.index(m['afterwards'])}), "
                f"static_cast<Chooser>({CHOOSERS.index(mv['chooser'])}), {m['min']}, {m['max']}, {mv['limit']}, "
                f"{len(mv['sources'])}, {m['flags']}, static_cast<HeldItems>({HELD_ITEMS.index(m[HELD_KEY])}), "
+               f"static_cast<ResultChooser>({RESULT_CHOOSERS.index(m[RESULT_CHOOSER_KEY])}), "
                f"{{{', '.join(srcs)}}}, {{{msgs}}}, {m['cycle_steps']}}},   "
                f"// {m['name']}")
       first_slot += len(m["slots"])
       first_rule += len(m["rules"])
    if not methods:
       L.append("    {nullptr, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0, MethodKind::Immediate, Delivery::Immediate, "
-               "Afterwards::Kept, Chooser::Ordered, 2, 2, 1, 0, 0, HeldItems::Lost, {}, {}, 0},")
+               "Afterwards::Kept, Chooser::Ordered, 2, 2, 1, 0, 0, HeldItems::Lost, ResultChooser::First, {}, {}, "
+               "0},")
    L.append("};")
    # combine moves: offsets per species (count + 1), then the moves
    moves = cb["combine_moves"]
@@ -1620,7 +1673,8 @@ def preview(c: Mapping[str, Any], name: str, records: Sequence[Mapping[str, Any]
             context: Mapping[str, Any] | None = None, game: Mapping[str, int] | None = None) -> dict[str, Any]:
    """!What a combination would give, without its random parts (combine::preview()): the count, each slot's
    requirement, the odds, then the result rules in order; a random pick gives its group (and the highest fee
-   over its candidates); a rule with a chance that is not sure is passed over, but its fee counts.
+   over its candidates); a rule with a chance that is not sure is passed over, but its fee counts. A method that
+   offers its results lists every match; which one comes is known only when one stands or the best is asked for.
    @param c        compile_battle() result
    @param name     the method's name
    @param records  the inputs (record dicts in slot order: "species" name, "level", roles; an item slot's:
@@ -1630,12 +1684,13 @@ def preview(c: Mapping[str, Any], name: str, records: Sequence[Mapping[str, Any]
    @return {"status" (STATUSES name), "slot" (the failing slot or None), "quantities" (per input how many its item
            slot takes, 0 for a record), "rule" (index or None), "species" (name or
            None), "group" (a random pick's group value or None), "level", "odds", "fee", "chance" (whether a rule
-           with a chance may change the result), "chances" (those rules' indices)}
+           with a chance may change the result), "chances" (those rules' indices), "options" (the results it may
+           give, in order: option_of())}
    """
    from .growth import holds, species_index
    idx, m = method_of(c, name)
    out: dict[str, Any] = {"status": "ok", "slot": None, "quantities": [], "rule": None, "species": None,
-                          "group": None, "level": 0, "odds": 0, "fee": 0, "chance": False, "chances": []}
+                          "group": None, "level": 0, "odds": 0, "fee": 0, "chance": False, "chances": [], "options": []}
    # A nursery method and an egg delivery preview as any other (the nursery runs them; the result is an egg)
    if not m["min"] <= len(records) <= m["max"]:
       return {**out, "status": "wrong_count"}
@@ -1667,6 +1722,8 @@ def preview(c: Mapping[str, Any], name: str, records: Sequence[Mapping[str, Any]
       return {**out, "status": "incompatible"}
    kinds = [species_index(c, r) if not item else None for r, item in zip(records, items)]
    names = [sp["name"] for sp in c["species"]]
+   options: list[dict[str, Any]] = out["options"]
+   offers = m[RESULT_CHOOSER_KEY] != RESULT_CHOOSERS[0]
    uncertain_fee = 0   # the highest fee of the matching rules whose chance is not sure
    for j, r in enumerate(m["rules"]):
       if r["when"] != NO_EXPR and value_of(c, r["when"], values) == 0:
@@ -1678,8 +1735,15 @@ def preview(c: Mapping[str, Any], name: str, records: Sequence[Mapping[str, Any]
       got = rule_result(c, m, r, values, kinds, pool, read, items)
       if got is None:
          continue
+      sure = chance >= r["out_of"]
+      if offers:
+         out["chances"] += [] if sure else [j]
+         for one in [("species", si) for si in pool] if got[0] == EVERY else [got]:
+            add_option(options, option_of(c, m, idx, j, values, one, pool, sure))
+         continue
       level, fee = price(c, m, idx, values, got, pool)
-      if chance < r["out_of"]:
+      add_option(options, option_of(c, m, idx, j, values, got, pool, sure))
+      if not sure:
          out["chance"] = True
          out["chances"].append(j)
          uncertain_fee = max(uncertain_fee, fee)
@@ -1692,6 +1756,8 @@ def preview(c: Mapping[str, Any], name: str, records: Sequence[Mapping[str, Any]
          out["species"] = names[got[1]]
       break
    else:
+      if offers:
+         return settle(c, m, values, out)
       if not out["chance"]:
          return {**out, "status": "refused"}
       # Only rules with a chance match: the draw gives one of them, or a refusal
@@ -1810,7 +1876,8 @@ def rule_result(c: Mapping[str, Any], m: Mapping[str, Any], r: Mapping[str, Any]
    @param pool_out  receives a random pick's candidates (species indices), or None
    @param records   record_values() per input (a recipe's conditions read them)
    @param items     item id per input (0: a record)
-   @return ("species", index), ("random", group) for a random pick, or None (no match)
+   @return ("species", index), ("random", group) for a random pick, ("every", group) for one that gives every
+           candidate (pool_out: by its order), or None (no match)
    """
    if r["kind"] == "recipe":
       return ("species", r["result"]) if recipe_matches(c, r["matchers"], kinds, records, items) else None
@@ -1845,7 +1912,84 @@ def rule_result(c: Mapping[str, Any], m: Mapping[str, Any], r: Mapping[str, Any]
       if len(pool) > 1 and pool_out is not None:
          pool_out[:] = pool
       return ("random", cell) if len(pool) > 1 else ("species", pool[0])
+   if choose == EVERY:
+      if pool_out is not None:
+         pool_out[:] = pool
+      return (EVERY, cell)
    return ("species", pool[0] if choose == "first" else pool[-1])
+
+
+def option_of(c: Mapping[str, Any], m: Mapping[str, Any], idx: int, rule: int, values: Mapping[str, int],
+              got: tuple[str, int], pool: Sequence[int], sure: bool) -> dict[str, Any]:
+   """!One result a combination may give (combine::Option).
+   @param c       compile_battle() result
+   @param m       compiled method
+   @param idx     its index
+   @param rule    the rule's index
+   @param values  input_values()
+   @param got     rule_result(), one species of an "every" pick at a time
+   @param pool    a random pick's candidates (species indices)
+   @param sure    whether it comes without a chance
+   @return {"rule", "species" (name or None), "group" (a random pick's or None), "level", "fee", "weight", "chance"}
+   """
+   drawn = got[0] == "random"
+   level, fee = price(c, m, idx, values, got, pool)
+   expr = m["rules"][rule][WEIGHT_KEY]
+   weight = 1
+   if expr != NO_EXPR:
+      # A random pick is weighed before its draw: the result reads 0
+      rv = {k: 0 for k in input_scope_names(c, RESULT)} if drawn else result_values(c, got[1])
+      rv[f"{RESULT}.level"] = 0 if drawn else level
+      weight = max(0, min(MAX_WEIGHT, value_of(c, expr, {**values, **rv})))
+   return {"rule": rule, "species": None if drawn else c["species"][got[1]]["name"],
+           "group": got[1] if drawn else None, "level": level, "fee": fee, WEIGHT_KEY: weight, "chance": not sure}
+
+
+def add_option(options: list[dict[str, Any]], option: dict[str, Any]) -> None:
+   """!Adds a result to the ones offered: a species once, by the first rule that gives it (a sure rule takes the place
+   of one with a chance), none with a weight of 0, at most MAX_OPTIONS.
+   @param options  the results
+   @param option   option_of()
+   @return None
+   """
+   if option[WEIGHT_KEY] == 0:
+      return
+   for k, other in enumerate(options):
+      if option["species"] is not None and other["species"] == option["species"]:
+         if other["chance"] and not option["chance"]:
+            options[k] = option
+         return
+   if len(options) < MAX_OPTIONS:
+      options.append(option)
+
+
+def settle(c: Mapping[str, Any], m: Mapping[str, Any], values: Mapping[str, int],
+           out: dict[str, Any]) -> dict[str, Any]:
+   """!What a method that offers its results gives, as far as it is known without a draw or a choice.
+   @param c       compile_battle() result
+   @param m       compiled method
+   @param values  input_values()
+   @param out     the preview with its options
+   @return the preview
+   """
+   options = out["options"]
+   if not options:
+      return {**out, "status": "refused"}
+   known = 0 if len(options) == 1 and not options[0]["chance"] else None
+   if m[RESULT_CHOOSER_KEY] == "best":
+      sure = [k for k, o in enumerate(options) if not o["chance"]]
+      known = max(sure, key=lambda k: (options[k][WEIGHT_KEY], -k), default=None)
+   may = options
+   if known is None:
+      out["level"] = result_level(c, m, values, None)
+   else:
+      best = options[known]
+      out.update({k: best[k] for k in ("rule", "species", "group", "level", "fee")})
+      # A heavier one with a chance may come instead
+      may = [o for k, o in enumerate(options) if o["chance"] and (o[WEIGHT_KEY], -k) > (best[WEIGHT_KEY], -known)]
+   out["chance"] = any(o["chance"] for o in may)
+   out["fee"] = max([out["fee"], *(o["fee"] for o in may)])
+   return out
 
 
 def move_candidates(c: Mapping[str, Any], name: str, result: str, records: Sequence[Mapping[str, Any]]) -> list[str]:

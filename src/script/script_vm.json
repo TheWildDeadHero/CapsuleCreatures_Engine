@@ -548,8 +548,8 @@
    "name": "Combine",
    "kind": "generic",
    "doc": "Run or ask a combination method (B1).",
-   "bytes": "kind8 (CombineOp), method8, [Run / Preview / Status / Fee: count8, count operands (party slots)], var16",
-   "does": "B1: a combination method (capsule/script/combine_port.h): Open picks the inputs through the menu, previews, asks and combines, Run combines the given members (both wait; var = 0 backed out, 1 combined, 2 refused); Preview: var = the result species + 1 (0: none, kCombineRandom: a random pick), Status: the combine::Status, Fee: the fee",
+   "bytes": "kind8 (CombineOp), method8, [all but Open: count8, count operands (party slots; kCombineAt in count8: then the place of one result)], var16",
+   "does": "B1: a combination method (capsule/script/combine_port.h): Open picks the inputs through the menu, previews, asks and combines, Run combines the given members (both wait; var = 0 backed out, 1 combined, 2 refused); Preview: var = the result species + 1 (0: none, kCombineRandom: a random pick), Status: the combine::Status, Fee: the fee, Options: how many results it may give, Option: the one named",
    "module": "combine",
    "handler": "op_combine"
   },
@@ -1656,8 +1656,18 @@
     },
     {
      "name": "Fee",
-     "doc": "var = its fee (0 when it does not combine or the result is a random pick).",
+     "doc": "var = its fee (0 when it does not combine; of a result named with `at`: that one's).",
      "word": "fee"
+    },
+    {
+     "name": "Options",
+     "doc": "var = how many results it may give (capsule::combine::Preview::options).",
+     "word": "options"
+    },
+    {
+     "name": "Option",
+     "doc": "var = one of them (`at N`): its species + 1 (0 past the last; kCombineRandom: a random pick).",
+     "word": "option"
     }
    ],
    "count": {

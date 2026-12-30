@@ -45,7 +45,9 @@ inline constexpr int kMaxMethods = 16;
 inline constexpr int kMaxMoveSources = 4;
 /// Most moves the sources gather for the chooser (combine.py MAX_CANDIDATES).
 inline constexpr int kMaxCandidates = 16;
-/// No expression (a rule without `when` or `chance`, a method without odds or fee, a pick without where).
+/// Most results one combination offers (combine.py MAX_OPTIONS); the ones after them are left out.
+inline constexpr int kMaxOptions = 16;
+/// No expression (a rule without `when`, `chance` or `weight`, a method without odds or fee, a pick without where).
 inline constexpr uint16_t kNoExpr = 0xFFFF;
 /// No growth rule (a slot without a requirement).
 inline constexpr uint16_t kNoRequirement = 0xFFFF;
@@ -139,6 +141,15 @@ enum class Chooser : uint8_t
    Player,    ///< A menu through the script port (random without one).
 };
 
+/// Which result a method gives when several of its rules match (combine.py RESULT_CHOOSERS).
+enum class ResultChooser : uint8_t
+{
+   First,    ///< The first rule that matches; the ones after it are not tried.
+   Player,   ///< Every match is offered: a menu through the script port (a weighted draw without one).
+   Random,   ///< A draw among every match by the rules' weights.
+   Best,     ///< The match with the highest weight (the first of equal ones).
+};
+
 /// Where candidate moves come from (combine.py MOVE_SOURCES).
 enum class MoveSource : uint8_t
 {
@@ -162,6 +173,7 @@ enum class PickChoose : uint8_t
    First,    ///< The lowest by the pick's order.
    Last,     ///< The highest.
    Random,   ///< A random one.
+   Every,    ///< All of them, by the pick's order (a method that offers its results).
 };
 
 /// What a pick does when where holds for no member (combine.py PICK_ELSE).
@@ -263,7 +275,8 @@ struct RuleData
    uint8_t order;        ///< Table: the species field the pick orders by, or kNoField (the species index).
    PickChoose choose;    ///< Table: the pick's choice.
    PickElse otherwise;   ///< Table: the pick's fallback.
-   uint8_t reserved[kPadAfterOneByte];  ///< 0.
+   uint8_t reserved;     ///< 0.
+   uint16_t weight;      ///< Its results' weight (rules::combine_value() id, with the result), or kNoExpr (1).
 };
 CAPSULE_POD(RuleData, 20);
 
@@ -287,7 +300,7 @@ struct MethodData
    uint16_t odds;                                  ///< Its odds expression (through rules::combine_odds()), or kNoExpr.
    uint16_t fee;                                   ///< Its fee expression (through rules::combine_fee()), or kNoExpr.
    uint16_t level;                                 ///< The result's level expression.
-   uint8_t rule_count;                             ///< Its rules (first that matches wins).
+   uint8_t rule_count;                             ///< Its rules, in the order they are tried.
    MethodKind kind;                                ///< Where it runs.
    Delivery delivery;                              ///< How the result arrives.
    Afterwards afterwards;                          ///< What happens to the inputs of slots that do not say.
@@ -298,6 +311,7 @@ struct MethodData
    uint8_t source_count;                           ///< Its move sources.
    uint8_t flags;                                  ///< kFillMoves, kAllowEggs, kPushMoves.
    HeldItems held_items;                           ///< Where the items consumed records hold go.
+   ResultChooser result_chooser;                   ///< Which result it gives when several rules match.
    MoveSourceData sources[kMaxMoveSources];        ///< The move sources, in order.
    uint8_t messages[static_cast<int>(Moment::NUM_MOMENTS)];   ///< Message id per moment, or kNoMessage.
    uint16_t cycle_steps;                           ///< B2, egg delivery: steps of one egg cycle (else 0).
@@ -379,8 +393,9 @@ struct ValueInputs
    uint16_t items[kMaxInputs];                ///< The item slots' item ids (0: a record, or no input).
    const int32_t* contexts;                   ///< The context values (growth::Context::values).
    uint16_t candidate;                        ///< A pick's candidate species, or kNoSpecies.
-   uint16_t result_species;                   ///< The result species + 1 (the level and fee; 0 before one is known).
-   uint8_t result_level;                      ///< The result's level (a fee).
+   uint16_t result_species;                   ///< The result species + 1 (the level, the fee and a weight; 0 before
+                                              ///< one is known).
+   uint8_t result_level;                      ///< The result's level (a fee, a weight).
    uint8_t count;                             ///< Records given (what `count` and the aggregates are over).
    uint8_t given;                             ///< Inputs given, the items included.
 };

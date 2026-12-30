@@ -389,6 +389,7 @@
   {
    "name": "pair",
    "label": "Pair",
+   "result_chooser": "player",
    "kind": "immediate",
    "inputs": {
     "count": 2,

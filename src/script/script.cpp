@@ -2545,11 +2545,14 @@ Outcome op_combine(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
    uint16_t inputs[kMaxCombineMembers] = {};   // the same with item ids
    uint8_t count = 0;
    bool items = false;
+   bool chosen = false;   // one of its results is named
+   uint8_t option = 0;
    if (kind != CombineOp::Open)
    {
       const uint8_t given = *p++;
       items = (given & kCombineItems) != 0;
-      for (uint8_t k = 0; k < (given & ~kCombineItems); ++k)
+      chosen = (given & kCombineAt) != 0;
+      for (uint8_t k = 0; k < (given & ~(kCombineItems | kCombineAt)); ++k)
       {
          const int32_t input = operand(p);
          if (count < kMaxCombineMembers)
@@ -2559,6 +2562,7 @@ Outcome op_combine(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
             inputs[count++] = static_cast<uint16_t>(clamp_to<int32_t>(input, 0, UINT16_MAX));
          }
       }
+      option = chosen ? static_cast<uint8_t>(clamp_to<int32_t>(operand(p), 0, UINT8_MAX)) : uint8_t{0};
    }
    const uint16_t v = load_le16(p);
    p += kU16Bytes;
@@ -2570,6 +2574,10 @@ Outcome op_combine(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
       {
          combine::open(method);
       }
+      else if (chosen)
+      {
+         combine::run_option(method, inputs, count, option);
+      }
       else if (items)
       {
          combine::run_inputs(method, inputs, count);
@@ -2580,6 +2588,11 @@ Outcome op_combine(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
       }
       c.wait = Wait::Combine;
       return Outcome::Waiting;
+   }
+   if (chosen)
+   {
+      set_var(VarId{v}, combine::query_option(kind, method, inputs, count, option));
+      return Outcome::Continue;
    }
    set_var(VarId{v}, items ? combine::query_inputs(kind, method, inputs, count)
                            : combine::query(kind, method, slots, count));

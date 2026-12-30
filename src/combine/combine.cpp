@@ -30,6 +30,8 @@ constexpr uint8_t kResult = 0;
 constexpr int kPickPasses = 2;
 /// The fewest records and the lowest level the odds and fee pipelines are given (a method over items alone has none).
 constexpr int32_t kPipelineLeast = 1;
+/// The highest weight of a result (Option::weight).
+constexpr int32_t kMaxWeight = UINT16_MAX;
 /// The most an item slot takes, and the most of an item an ingredient counts.
 constexpr int32_t kMaxQuantity = UINT16_MAX;
 
@@ -47,7 +49,8 @@ struct Picked
    bool matched;       ///< The rule matched.
    bool random;        ///< A random pick without a stream: group says which group.
    uint16_t species;   ///< The species (matched, not random).
-   uint16_t group;     ///< The group of a random pick.
+   uint16_t group;     ///< The group of a random pick, or of one that gives every member.
+   bool every;         ///< It gives every member of the group its where holds for.
 };
 
 /// A record's species.
@@ -245,7 +248,7 @@ bool before(const RuleData& r, uint16_t a, uint16_t b)
 /// @return what it gave
 Picked pick(const RuleData& r, const TableData& t, uint16_t group, ValueInputs& in, rng::Stream* rng)
 {
-   const Picked none{false, false, kNoSpecies, kNoGroup};
+   const Picked none{false, false, kNoSpecies, kNoGroup, false};
    const uint16_t n = battle::kData.species_count;
    // two passes at most: the members where holds for, then (none of them) the fallback over the whole group
    for (int pass = 0; pass < kPickPasses; ++pass)
@@ -282,13 +285,17 @@ Picked pick(const RuleData& r, const TableData& t, uint16_t group, ValueInputs& 
       {
          continue;
       }
+      if (choose == PickChoose::Every)
+      {
+         return Picked{true, false, kNoSpecies, group, true};
+      }
       if (choose != PickChoose::Random || hits == 1)
       {
-         return Picked{true, false, best, kNoGroup};
+         return Picked{true, false, best, kNoGroup, false};
       }
       if (rng == nullptr)
       {
-         return Picked{true, true, kNoSpecies, group};
+         return Picked{true, true, kNoSpecies, group, false};
       }
       // the k-th member (index order) of the ones where holds for
       uint16_t k = static_cast<uint16_t>(rng::below(*rng, hits));
@@ -303,7 +310,7 @@ Picked pick(const RuleData& r, const TableData& t, uint16_t group, ValueInputs& 
          in.candidate = kNoSpecies;
          if (ok && k-- == 0)
          {
-            return Picked{true, false, sp, kNoGroup};
+            return Picked{true, false, sp, kNoGroup, false};
          }
       }
    }
@@ -318,7 +325,7 @@ Picked pick(const RuleData& r, const TableData& t, uint16_t group, ValueInputs& 
 /// @return what it gave
 Picked rule_result(const RuleData& r, ValueInputs& in, const growth::Context& ctx, rng::Stream* rng)
 {
-   const Picked none{false, false, kNoSpecies, kNoGroup};
+   const Picked none{false, false, kNoSpecies, kNoGroup, false};
    switch (r.kind)
    {
    case RuleKind::Recipe:
@@ -326,7 +333,7 @@ Picked rule_result(const RuleData& r, ValueInputs& in, const growth::Context& ct
       {
          return none;
       }
-      return Picked{true, false, r.result, kNoGroup};
+      return Picked{true, false, r.result, kNoGroup, false};
    case RuleKind::Expression:
    {
       const int32_t v = rules::combine_value(r.expr, in);
@@ -334,7 +341,7 @@ Picked rule_result(const RuleData& r, ValueInputs& in, const growth::Context& ct
       {
          return none;
       }
-      return Picked{true, false, static_cast<uint16_t>(v - 1), kNoGroup};
+      return Picked{true, false, static_cast<uint16_t>(v - 1), kNoGroup, false};
    }
    default:
       break;
@@ -545,6 +552,230 @@ uint8_t take_quantities(const MethodData& m, const Ingredient* inputs, const Val
    return kNone;
 }
 
+/// Adds a result to the ones offered. A species is offered once, by the first rule that gives it; a rule that is sure
+/// takes the place of one with a chance.
+/// @param options  the results (kMaxOptions)
+/// @param count    how many there are (moved)
+/// @param option   the result
+void add_option(Option* options, uint8_t& count, const Option& option)
+{
+   for (uint8_t k = 0; k < count && option.species != kNoSpecies; ++k)
+   {
+      if (options[k].species == option.species)
+      {
+         options[k] = options[k].chance && !option.chance ? option : options[k];
+         return;
+      }
+   }
+   if (count < kMaxOptions)
+   {
+      options[count++] = option;
+   }
+}
+
+/// What a rule gave as an option.
+/// @param got     what it gave
+/// @param rule    the rule's place among the method's
+/// @param weight  its weight
+/// @param p       its level and fee
+/// @param chance  whether it may not come
+/// @return the option
+Option option_of(const Picked& got, uint8_t rule, uint16_t weight, const Priced& p, bool chance)
+{
+   return Option{got.random ? kNoSpecies : got.species, got.random ? got.group : kNoGroup, weight, rule, p.level,
+                 chance, p.fee};
+}
+
+/// A result's weight.
+/// @param r    the rule
+/// @param got  what it gave (a random pick: the result reads 0)
+/// @param p    its level and fee
+/// @param in   the inputs (the result is set while it runs, and cleared after)
+/// @return the weight (0: it is not offered)
+uint16_t weight_of(const RuleData& r, const Picked& got, const Priced& p, ValueInputs& in)
+{
+   if (r.weight == kNoExpr)
+   {
+      return 1;
+   }
+   in.result_species = got.random ? uint16_t{0} : static_cast<uint16_t>(got.species + 1);
+   in.result_level = got.random ? uint8_t{0} : p.level;
+   const int32_t weight = rules::combine_value(r.weight, in);
+   in.result_species = 0;
+   in.result_level = 0;
+   return static_cast<uint16_t>(clamp_to<int32_t>(weight, 0, kMaxWeight));
+}
+
+/// The next member a pick that gives every one gives.
+/// @param r      the rule
+/// @param group  its group
+/// @param in     the inputs (the candidate is set while where runs)
+/// @param last   the member before it, or kNoSpecies
+/// @return the species, or kNoSpecies after the last one
+uint16_t next_member(const RuleData& r, uint16_t group, ValueInputs& in, uint16_t last)
+{
+   const TableData& t = kCombine.tables[r.first];
+   uint16_t next = kNoSpecies;
+   for (uint16_t sp = 0; sp < battle::kData.species_count; ++sp)
+   {
+      if (key_of(t, sp) != group || (last != kNoSpecies && !before(r, last, sp)) ||
+          (next != kNoSpecies && !before(r, sp, next)))
+      {
+         continue;
+      }
+      in.candidate = sp;
+      next = r.expr == kNoExpr || rules::combine_value(r.expr, in) != 0 ? sp : next;
+   }
+   in.candidate = kNoSpecies;
+   return next;
+}
+
+/// Offers what a matching rule gives.
+/// @param method   method index
+/// @param m        the method
+/// @param rule     the rule's place among the method's
+/// @param seen     what it gives without a draw
+/// @param in       the inputs
+/// @param ctx      the context
+/// @param rng      the stream (a random pick with a weight draws from it), or nullptr (a preview)
+/// @param chance   whether it may not come
+/// @param options  the results (kMaxOptions)
+/// @param count    how many there are (moved)
+void offer(uint8_t method, const MethodData& m, uint8_t rule, const Picked& seen, ValueInputs& in,
+           const growth::Context& ctx, rng::Stream* rng, bool chance, Option* options, uint8_t& count)
+{
+   const RuleData& r = kCombine.rules[m.first_rule + rule];
+   if (!seen.every)
+   {
+      Priced p = price(method, m, r, seen, in);
+      const uint16_t weight = weight_of(r, seen, p, in);
+      if (weight == 0)
+      {
+         return;
+      }
+      Picked got = seen;
+      if (seen.random && rng != nullptr)
+      {
+         got = rule_result(r, in, ctx, rng);
+         p = price(method, m, r, got, in);
+      }
+      add_option(options, count, option_of(got, rule, weight, p, chance));
+      return;
+   }
+   for (uint16_t sp = next_member(r, seen.group, in, kNoSpecies); sp != kNoSpecies;
+        sp = next_member(r, seen.group, in, sp))
+   {
+      const Picked got{true, false, sp, kNoGroup, false};
+      const Priced p = price(method, m, r, got, in);
+      const uint16_t weight = weight_of(r, got, p, in);
+      if (weight > 0)
+      {
+         add_option(options, count, option_of(got, rule, weight, p, chance));
+      }
+   }
+}
+
+/// Makes an option the result.
+/// @param out     the preview
+/// @param option  the option
+void take_option(Preview& out, const Option& option)
+{
+   out.rule = option.rule;
+   out.level = option.level;
+   out.species = option.species;
+   out.group = option.group;
+   out.fee = option.fee;
+}
+
+/// The option with the highest weight.
+/// @param options  the results
+/// @param count    how many
+/// @return the first of the highest that are sure, or kNone when none is
+uint8_t heaviest(const Option* options, uint8_t count)
+{
+   uint8_t best = kNone;
+   for (uint8_t k = 0; k < count; ++k)
+   {
+      if (!options[k].chance && (best == kNone || options[k].weight > options[best].weight))
+      {
+         best = k;
+      }
+   }
+   return best;
+}
+
+/// A weighted draw among options.
+/// @param options  the results (none with a weight of 0)
+/// @param count    how many (at least 1)
+/// @param rng      the stream (one draw when there are several)
+/// @return its place
+uint8_t draw_option(const Option* options, uint8_t count, rng::Stream& rng)
+{
+   if (count <= 1)
+   {
+      return 0;
+   }
+   uint32_t total = 0;
+   for (uint8_t k = 0; k < count; ++k)
+   {
+      total += options[k].weight;
+   }
+   uint32_t at = rng::below(rng, total);
+   uint8_t k = 0;
+   while (at >= options[k].weight)
+   {
+      at -= options[k].weight;
+      ++k;
+   }
+   return k;
+}
+
+/// Works out what a method that offers its results gives, as far as it is known.
+/// @param m        the method
+/// @param in       the inputs
+/// @param options  the results (out.options of them)
+/// @param rng      the stream (a weighted draw), or nullptr (a preview)
+/// @param out      the preview (its odds and options set)
+void settle(const MethodData& m, ValueInputs& in, const Option* options, rng::Stream* rng, Preview& out)
+{
+   if (out.options == 0)
+   {
+      out.status = Status::Refused;
+      return;
+   }
+   out.status = Status::Ok;
+   uint8_t known = out.options == 1 && !options[0].chance ? uint8_t{0} : kNone;
+   if (m.result_chooser == ResultChooser::Best)
+   {
+      known = heaviest(options, out.options);
+   }
+   else if (m.result_chooser == ResultChooser::Random && rng != nullptr)
+   {
+      known = draw_option(options, out.options, *rng);
+   }
+   if (known != kNone)
+   {
+      take_option(out, options[known]);
+   }
+   else
+   {
+      const int32_t top = battle::kData.rules.level_max;
+      out.level = static_cast<uint8_t>(clamp_to<int32_t>(rules::combine_value(m.level, in), 1, top));
+   }
+   // what may come instead: every option while none is known, else a heavier one that has a chance
+   for (uint8_t k = 0; k < out.options; ++k)
+   {
+      const Option& o = options[k];
+      const bool heavier = known != kNone && o.chance &&
+                           (o.weight > options[known].weight || (o.weight == options[known].weight && k < known));
+      if (known == kNone || heavier)
+      {
+         out.chance = out.chance || o.chance;
+         out.fee = o.fee > out.fee ? o.fee : out.fee;
+      }
+   }
+}
+
 /// Runs a method's checks and result rules. A rule with a chance draws only once it matches, so a refusal the
 /// preview already shows makes no draw.
 /// @param method  method index
@@ -553,11 +784,12 @@ uint8_t take_quantities(const MethodData& m, const Ingredient* inputs, const Val
 /// @param rng     the stream (random picks draw from it), or nullptr (a preview)
 /// @param mode    which kinds it takes (B2)
 /// @param[out] quantities  how many each item slot takes (kMaxInputs)
+/// @param[out] options     the results it may give (kMaxOptions; Preview::options of them)
 /// @return what it gives
 Preview evaluate(uint8_t method, const Ingredient* inputs, uint8_t count, rng::Stream* rng, Mode mode,
-                 uint16_t* quantities)
+                 uint16_t* quantities, Option* options)
 {
-   Preview out{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false};
+   Preview out{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false, 0};
    const MethodData* m = method_at(method);
    if (m == nullptr)
    {
@@ -621,6 +853,7 @@ Preview evaluate(uint8_t method, const Ingredient* inputs, uint8_t count, rng::S
       out.status = Status::Incompatible;
       return out;
    }
+   const bool offers = m->result_chooser != ResultChooser::First;   // every match, not only the first
    int32_t uncertain_fee = 0;   // a preview: the highest fee of the matching rules whose chance is not drawn yet
    for (uint8_t j = 0; j < m->rule_count; ++j)
    {
@@ -633,6 +866,16 @@ Preview evaluate(uint8_t method, const Ingredient* inputs, uint8_t count, rng::S
       const Chance chance = chance_of(r, in, value);
       if (chance == Chance::Never)
       {
+         continue;
+      }
+      if (offers)
+      {
+         const Picked seen = rule_result(r, in, ctx, nullptr);
+         const bool open = chance == Chance::Uncertain && rng == nullptr;   // a preview: it may not come
+         if (seen.matched && (chance == Chance::Always || open || rng::chance(*rng, value, r.out_of)))
+         {
+            offer(method, *m, j, seen, in, ctx, rng, open, options, out.options);
+         }
          continue;
       }
       if (chance == Chance::Uncertain)
@@ -648,6 +891,7 @@ Preview evaluate(uint8_t method, const Ingredient* inputs, uint8_t count, rng::S
             const Priced p = price(method, *m, r, could, in);
             uncertain_fee = p.fee > uncertain_fee ? p.fee : uncertain_fee;
             out.chance = true;
+            add_option(options, out.options, option_of(could, j, 1, p, true));
             continue;
          }
          if (!rng::chance(*rng, value, r.out_of))
@@ -661,12 +905,15 @@ Preview evaluate(uint8_t method, const Ingredient* inputs, uint8_t count, rng::S
          continue;
       }
       out.status = Status::Ok;
-      out.rule = j;
-      out.species = got.random ? kNoSpecies : got.species;
-      out.group = got.random ? got.group : kNoGroup;
-      const Priced p = price(method, *m, r, got, in);
-      out.level = p.level;
-      out.fee = p.fee > uncertain_fee ? p.fee : uncertain_fee;
+      const Option result = option_of(got, j, 1, price(method, *m, r, got, in), false);
+      add_option(options, out.options, result);
+      take_option(out, result);
+      out.fee = out.fee > uncertain_fee ? out.fee : uncertain_fee;
+      return out;
+   }
+   if (offers)
+   {
+      settle(*m, in, options, rng, out);
       return out;
    }
    if (out.chance)
@@ -959,10 +1206,12 @@ Ingredient ingredient_of(const inventory::Bag* bag, uint16_t item)
    return Ingredient{nullptr, item, static_cast<uint16_t>(held < kMaxQuantity ? held : kMaxQuantity)};
 }
 
-Preview preview(uint8_t method, const Ingredient* inputs, uint8_t count, uint16_t* quantities)
+Preview preview(uint8_t method, const Ingredient* inputs, uint8_t count, uint16_t* quantities, Option* options)
 {
-   uint16_t own[kMaxInputs] = {};
-   return evaluate(method, inputs, count, nullptr, Mode::Preview, quantities != nullptr ? quantities : own);
+   uint16_t own_quantities[kMaxInputs] = {};
+   Option own_options[kMaxOptions] = {};
+   return evaluate(method, inputs, count, nullptr, Mode::Preview, quantities != nullptr ? quantities : own_quantities,
+                   options != nullptr ? options : own_options);
 }
 
 Preview preview(uint8_t method, const monster::Record* const* inputs, uint8_t count)
@@ -989,7 +1238,7 @@ Combination::Combination(battle::State& s, monster::Party& party, storage::Stora
                          const InputRef* inputs, uint8_t count, rng::Stream& rng, inventory::Bag* bag)
    : m_state(s), m_party(party), m_boxes(boxes), m_rng(rng), m_result_party{}, m_bag(bag), m_inputs{}, m_refs{},
      m_quantities{}, m_candidates{}, m_order{},
-     m_result{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false},
+     m_result{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false, 0}, m_options{},
      m_placed{From::Party, 0, 0}, m_method(method), m_count(0), m_candidate_count(0), m_chosen_count(0),
      m_stage(Stage::Refused)
 {
@@ -999,20 +1248,77 @@ Combination::Combination(battle::State& s, monster::Party& party, storage::Stora
    {
       return;
    }
-   // the records by their copies, the items by what the bag holds
    Ingredient given[kMaxInputs] = {};
-   uint8_t records = 0;
-   for (uint8_t k = 0; k < count; ++k)
-   {
-      given[k] = m_refs[k].from == From::Bag ? ingredient_of(m_bag, m_refs[k].index)
-                                             : Ingredient{&m_inputs.members[records++], 0, 0};
-   }
-   m_result = evaluate(method, given, count, &m_rng, from_nursery ? Mode::Nursery : Mode::Combine, m_quantities);
+   ingredients(given);
+   m_result = evaluate(method, given, count, &m_rng, from_nursery ? Mode::Nursery : Mode::Combine, m_quantities,
+                       m_options);
    if (m_result.status != Status::Ok)
    {
       refuse(m_result.status, m_result.slot);
       return;
    }
+   if (m_result.species == kNoSpecies)
+   {
+      m_stage = Stage::Offered;   // the draws are made, so only the player's choice is open (choose_result())
+      return;
+   }
+   build();
+}
+
+void Combination::ingredients(Ingredient* given) const
+{
+   uint8_t records = 0;
+   for (uint8_t k = 0; k < m_count; ++k)
+   {
+      given[k] = m_refs[k].from == From::Bag ? ingredient_of(m_bag, m_refs[k].index)
+                                             : Ingredient{&m_inputs.members[records++], 0, 0};
+   }
+}
+
+const Option& Combination::result_at(uint8_t k) const
+{
+   const auto last = static_cast<uint8_t>(m_result.options > 0 ? m_result.options - 1 : 0);
+   return m_options[k < last ? k : last];
+}
+
+uint8_t Combination::find_result(const Option& seen) const
+{
+   for (uint8_t k = 0; k < m_result.options; ++k)
+   {
+      const Option& o = m_options[k];
+      if (seen.species != kNoSpecies ? o.species == seen.species : o.rule == seen.rule)
+      {
+         return k;
+      }
+   }
+   return kNone;
+}
+
+bool Combination::choose_result(uint8_t k)
+{
+   if (m_stage != Stage::Offered || k >= m_result.options)
+   {
+      return false;
+   }
+   take_option(m_result, m_options[k]);
+   m_stage = Stage::Refused;   // until it is built
+   build();
+   return true;
+}
+
+void Combination::choose_result_random()
+{
+   if (m_stage == Stage::Offered)
+   {
+      choose_result(draw_option(m_options, m_result.options, m_rng));
+   }
+}
+
+void Combination::build()
+{
+   const MethodData* m = method_at(m_method);
+   Ingredient given[kMaxInputs] = {};
+   ingredients(given);
    // the result record at its level, then the game's `on combine` logic over it and the inputs
    monster::Record& result = m_result_party.members[kResult];
    if (!battle::make_monster(result, m_result.species, m_result.level, m_rng))
@@ -1022,7 +1328,7 @@ Combination::Combination(battle::State& s, monster::Party& party, storage::Stora
    }
    m_result_party.count = 1;
    // the fee is the inputs' as they were given: the logic may change their copies
-   const int32_t fee = known_fee(method, given, count, m_result.species, m_result.level);
+   const int32_t fee = known_fee(m_method, given, m_count, m_result.species, m_result.level);
    const Status logic = run_logic();
    if (logic != Status::Ok)
    {
