@@ -18,7 +18,7 @@ from .conditions import STATUS_TEXTS, WEATHER_TEXTS
 from .content import MAX_PARTY_ITEMS, passive_rolled_mask, passive_slot_bits
 from .context import context_ids
 from .delayed import emit_delayed_hits
-from .combine import combine_ids, emit_combine
+from .combine import combine_ids, emit_combine, reads_fields as combine_reads_fields
 from .nursery import nursery_ids
 from .field import emit_field, field_ids
 from .growth import emit_growth, growth_ids, reads_fields as growth_reads_fields
@@ -398,6 +398,7 @@ def emit(src_name: str, c: Mapping[str, Any]) -> str:
    reads_fields = logic_reads_species_fields(c) or (c.get("recruit") or {}).get("rate_name") is not None
    # G4: growth reads them too (species.NAME in its rules, the training yields)
    reads_fields = reads_fields or ("transform" in c and growth_reads_fields(c["transform"]))
+   reads_fields = reads_fields or combine_reads_fields(c["combine"])
    L += [""] + emit_species_fields(c["species"], c.get("species_fields", []), gen, reads_fields)
    L += emit_derive(gen, c["layout"], c.get("species_fields", []))
    L += rc.emit_pipelines(c["pipelines"])

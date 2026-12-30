@@ -121,31 +121,37 @@ bool fits(uint16_t rule, const monster::Record& rec, const growth::Context& ctx)
    return rules::growth_when(rule, w);
 }
 
-/// Whether one matcher takes a species.
-/// @param mt       the matcher
-/// @param species  species index
+/// Whether one matcher takes an input.
+/// @param mt   the matcher
+/// @param in   the inputs
+/// @param k    which input
+/// @param ctx  the context (a condition reads it)
 /// @return true when it does
-bool takes(const MatcherData& mt, uint16_t species)
+bool takes(const MatcherData& mt, const ValueInputs& in, int k, const growth::Context& ctx)
 {
+   const uint16_t species = in.species[k];
    switch (mt.kind)
    {
    case MatcherKind::Species:
       return species == mt.value;
    case MatcherKind::Type:
       return battle::kData.species[species].types[0] == mt.value;
+   case MatcherKind::Any:
+      return true;
+   case MatcherKind::When:
+      return fits(mt.value, *in.recs[k], ctx);
    default:
       return rules::species_field_of(static_cast<int32_t>(species), mt.field) == mt.value;
    }
 }
 
 /// Places inputs k onward on the recipe's free matchers (a multiset: any order; at most kMaxInputs deep).
-/// @param first  the recipe's first matcher
-/// @param n      its matchers (= the inputs)
-/// @param in     the inputs
-/// @param k      the next input
-/// @param used   bit per matcher taken
+/// @param fitting  per matcher: a bit per input it takes
+/// @param n        the matchers (= the inputs)
+/// @param k        the next input
+/// @param used     bit per matcher taken
 /// @return true when every input took one
-bool place_inputs(const MatcherData* first, int n, const ValueInputs& in, int k, uint32_t used)
+bool place_inputs(const uint32_t* fitting, int n, int k, uint32_t used)
 {
    if (k == n)
    {
@@ -153,13 +159,39 @@ bool place_inputs(const MatcherData* first, int n, const ValueInputs& in, int k,
    }
    for (int j = 0; j < n; ++j)
    {
-      if (((used >> j) & 1u) == 0 && takes(first[j], in.species[k]) &&
-          place_inputs(first, n, in, k + 1, used | 1u << j))
+      if (((used >> j) & 1u) == 0 && ((fitting[j] >> k) & 1u) != 0 && place_inputs(fitting, n, k + 1, used | 1u << j))
       {
          return true;
       }
    }
    return false;
+}
+
+/// Whether the inputs fit a recipe: one matcher each, in any order.
+/// @param r    the recipe rule
+/// @param in   the inputs
+/// @param ctx  the context
+/// @return true when they do
+bool recipe_matches(const RuleData& r, const ValueInputs& in, const growth::Context& ctx)
+{
+   if (r.count != in.count)
+   {
+      return false;
+   }
+   // Each matcher against each input once (a condition reads the whole record), then the arrangement
+   uint32_t fitting[kMaxInputs] = {};
+   for (int j = 0; j < r.count; ++j)
+   {
+      for (int k = 0; k < in.count; ++k)
+      {
+         fitting[j] |= takes(kCombine.matchers[r.first + j], in, k, ctx) ? 1u << k : 0u;
+      }
+      if (fitting[j] == 0)
+      {
+         return false;   // no input for this matcher
+      }
+   }
+   return place_inputs(fitting, r.count, 0, 0);
 }
 
 /// A pick's order key of a species.
@@ -261,15 +293,16 @@ Picked pick(const RuleData& r, const TableData& t, uint16_t group, ValueInputs& 
 /// What one result rule gives.
 /// @param r    the rule
 /// @param in   the inputs
+/// @param ctx  the context
 /// @param rng  the stream, or nullptr (a preview)
 /// @return what it gave
-Picked rule_result(const RuleData& r, ValueInputs& in, rng::Stream* rng)
+Picked rule_result(const RuleData& r, ValueInputs& in, const growth::Context& ctx, rng::Stream* rng)
 {
    const Picked none{false, false, kNoSpecies, kNoGroup};
    switch (r.kind)
    {
    case RuleKind::Recipe:
-      if (r.count != in.count || !place_inputs(&kCombine.matchers[r.first], r.count, in, 0, 0))
+      if (!recipe_matches(r, in, ctx))
       {
          return none;
       }
@@ -385,7 +418,65 @@ int32_t highest_fee(uint8_t method, const MethodData& m, const RuleData& r, uint
    return best;
 }
 
-/// Runs a method's checks and result rules.
+/// A matched result's level and fee (a random pick's fee: the highest over its candidates).
+struct Priced
+{
+   uint8_t level;   ///< The result's level.
+   int32_t fee;     ///< Its fee.
+};
+
+/// Works out a matched result's level and fee.
+/// @param method  method index
+/// @param m       the method
+/// @param r       the rule that matched
+/// @param got     what it gave
+/// @param in      the inputs (the result is set while it runs, and cleared after)
+/// @return the level and the fee
+Priced price(uint8_t method, const MethodData& m, const RuleData& r, const Picked& got, ValueInputs& in)
+{
+   const int32_t top = battle::kData.rules.level_max;
+   Priced out{0, 0};
+   // the level expression reads the result (0 while a random pick's species is not drawn)
+   in.result_species = got.random ? uint16_t{0} : static_cast<uint16_t>(got.species + 1);
+   out.level = static_cast<uint8_t>(clamp_to<int32_t>(rules::combine_value(m.level, in), 1, top));
+   // C9: a random pick (a preview) shows the highest fee over its candidates
+   out.fee = got.random ? highest_fee(method, m, r, got.group, in) : fee_for(method, m, in, got.species, out.level);
+   in.result_species = 0;
+   in.result_level = 0;
+   return out;
+}
+
+/// How a result rule's chance stands.
+enum class Chance : uint8_t
+{
+   Never,       ///< It is 0 or less: the rule is passed over.
+   Always,      ///< No chance, or one that always comes true (no draw).
+   Uncertain,   ///< Only a draw tells.
+};
+
+/// A result rule's chance for some inputs.
+/// @param r           the rule
+/// @param in          the inputs
+/// @param[out] value  how many times in RuleData::out_of (Uncertain)
+/// @return how it stands
+Chance chance_of(const RuleData& r, const ValueInputs& in, uint32_t& value)
+{
+   value = 0;
+   if (r.chance == kNoExpr)
+   {
+      return Chance::Always;
+   }
+   const int32_t v = rules::combine_value(r.chance, in);
+   if (v <= 0)
+   {
+      return Chance::Never;
+   }
+   value = static_cast<uint32_t>(v);
+   return value >= r.out_of ? Chance::Always : Chance::Uncertain;
+}
+
+/// Runs a method's checks and result rules. A rule with a chance draws only once it matches, so a refusal the
+/// preview already shows makes no draw.
 /// @param method  method index
 /// @param recs    the inputs
 /// @param count   how many
@@ -394,7 +485,7 @@ int32_t highest_fee(uint8_t method, const MethodData& m, const RuleData& r, uint
 /// @return what it gives
 Preview evaluate(uint8_t method, const monster::Record* const* recs, uint8_t count, rng::Stream* rng, Mode mode)
 {
-   Preview out{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0};
+   Preview out{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false};
    const MethodData* m = method_at(method);
    if (m == nullptr)
    {
@@ -447,6 +538,7 @@ Preview evaluate(uint8_t method, const monster::Record* const* recs, uint8_t cou
       out.status = Status::Incompatible;
       return out;
    }
+   int32_t uncertain_fee = 0;   // a preview: the highest fee of the matching rules whose chance is not drawn yet
    for (uint8_t j = 0; j < m->rule_count; ++j)
    {
       const RuleData& r = kCombine.rules[m->first_rule + j];
@@ -454,7 +546,33 @@ Preview evaluate(uint8_t method, const monster::Record* const* recs, uint8_t cou
       {
          continue;
       }
-      const Picked got = rule_result(r, in, rng);
+      uint32_t value = 0;
+      const Chance chance = chance_of(r, in, value);
+      if (chance == Chance::Never)
+      {
+         continue;
+      }
+      if (chance == Chance::Uncertain)
+      {
+         const Picked could = rule_result(r, in, ctx, nullptr);
+         if (!could.matched)
+         {
+            continue;
+         }
+         if (rng == nullptr)
+         {
+            // a preview goes on to what comes without luck, and says that a chance may change it
+            const Priced p = price(method, *m, r, could, in);
+            uncertain_fee = p.fee > uncertain_fee ? p.fee : uncertain_fee;
+            out.chance = true;
+            continue;
+         }
+         if (!rng::chance(*rng, value, r.out_of))
+         {
+            continue;
+         }
+      }
+      const Picked got = rule_result(r, in, ctx, rng);
       if (!got.matched)
       {
          continue;
@@ -463,13 +581,18 @@ Preview evaluate(uint8_t method, const monster::Record* const* recs, uint8_t cou
       out.rule = j;
       out.species = got.random ? kNoSpecies : got.species;
       out.group = got.random ? got.group : kNoGroup;
+      const Priced p = price(method, *m, r, got, in);
+      out.level = p.level;
+      out.fee = p.fee > uncertain_fee ? p.fee : uncertain_fee;
+      return out;
+   }
+   if (out.chance)
+   {
+      // only rules with a chance match: the draw gives one of them, or a refusal
       const int32_t top = battle::kData.rules.level_max;
-      // the level expression reads the result (0 while a random pick's species is not drawn)
-      in.result_species = got.random ? uint16_t{0} : static_cast<uint16_t>(got.species + 1);
+      out.status = Status::Ok;
       out.level = static_cast<uint8_t>(clamp_to<int32_t>(rules::combine_value(m->level, in), 1, top));
-      // C9: a random pick (a preview) shows the highest fee over its candidates
-      out.fee = got.random ? highest_fee(method, *m, r, got.group, in)
-                           : fee_for(method, *m, in, out.species, out.level);
+      out.fee = uncertain_fee;
       return out;
    }
    out.status = Status::Refused;
@@ -494,6 +617,35 @@ bool known(const monster::Party& inputs, uint16_t move, bool every)
       found += has ? 1 : 0;
    }
    return every ? found == inputs.count && found > 0 : found > 0;
+}
+
+/// Whether a species has a type (any of its types).
+/// @param species  species index (kNoSpecies: none)
+/// @param type     the type's index
+/// @return 1 or 0
+int32_t species_has_type(uint16_t species, int32_t type)
+{
+   if (species >= battle::kData.species_count)
+   {
+      return 0;
+   }
+   for (const uint8_t t : battle::kData.species[species].types)
+   {
+      if (t != battle::kNone8 && t == type)
+      {
+         return 1;
+      }
+   }
+   return 0;
+}
+
+/// Whether a slot holds an input with a known species.
+/// @param in    the inputs
+/// @param slot  input slot
+/// @return true when it does
+bool has_input(const ValueInputs& in, int slot)
+{
+   return slot >= 0 && slot < in.count && in.recs[slot] != nullptr && in.species[slot] != kNoSpecies;
 }
 
 } // namespace
@@ -536,6 +688,50 @@ int32_t input_field(const ValueInputs& in, int slot, int field)
       return 0;
    }
    return rules::species_field_of(in.species[slot], field);
+}
+
+int32_t input_stat(const ValueInputs& in, int slot, int stat)
+{
+   if (!has_input(in, slot) || stat < 0 || stat >= battle::kMaxStats)
+   {
+      return 0;
+   }
+   uint16_t stats[battle::kMaxStats] = {};
+   battle::record_stats(*in.recs[slot], stats);
+   return stats[stat];
+}
+
+int32_t input_knows(const ValueInputs& in, int slot, int32_t move)
+{
+   if (!has_input(in, slot))
+   {
+      return 0;
+   }
+   return rules::member_knows(growth::WhenInputs{in.recs[slot], nullptr, nullptr, in.species[slot]}, move);
+}
+
+int32_t input_passive(const ValueInputs& in, int slot)
+{
+   if (!has_input(in, slot))
+   {
+      return 0;
+   }
+   return rules::member_passive(growth::WhenInputs{in.recs[slot], nullptr, nullptr, in.species[slot]});
+}
+
+int32_t input_has_type(const ValueInputs& in, int slot, int type)
+{
+   return has_input(in, slot) ? species_has_type(in.species[slot], type) : 0;
+}
+
+int32_t candidate_has_type(const ValueInputs& in, int type)
+{
+   return species_has_type(in.candidate, type);
+}
+
+int32_t result_has_type(const ValueInputs& in, int type)
+{
+   return in.result_species > 0 ? species_has_type(static_cast<uint16_t>(in.result_species - 1), type) : 0;
 }
 
 int32_t aggregate(const ValueInputs& in, Aggregate a)
@@ -629,7 +825,7 @@ int32_t fee_of(uint8_t method, const monster::Record* const* inputs, uint8_t cou
 Combination::Combination(battle::State& s, monster::Party& party, storage::Storage* boxes, uint8_t method,
                          const InputRef* inputs, uint8_t count, rng::Stream& rng)
    : m_state(s), m_party(party), m_boxes(boxes), m_rng(rng), m_result_party{}, m_inputs{}, m_refs{},
-     m_candidates{}, m_order{}, m_result{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0},
+     m_candidates{}, m_order{}, m_result{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false},
      m_placed{From::Party, 0, 0}, m_method(method), m_count(0), m_candidate_count(0), m_chosen_count(0),
      m_stage(Stage::Refused)
 {
@@ -1156,3 +1352,22 @@ Status Combination::place()
 }
 
 } // namespace capsule::combine
+
+namespace capsule::rules
+{
+
+int32_t member_part(const growth::WhenInputs& in, combine::Part part)
+{
+   combine::ValueInputs one{};
+   one.recs[0] = in.rec;
+   one.species[0] = in.species;
+   one.count = 1;
+   return combine::input_part(one, 0, part);
+}
+
+int32_t member_has_type(const growth::WhenInputs& in, int32_t type)
+{
+   return combine::species_has_type(in.species, type);
+}
+
+} // namespace capsule::rules

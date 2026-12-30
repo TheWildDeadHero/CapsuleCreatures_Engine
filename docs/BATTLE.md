@@ -992,3 +992,63 @@ the member back. `growth::find()` only looks.
 **Sandbox**: `capsule_sandbox_party`'s Growth page (a level up with its
 transformation, the after-battle form by the time of day, Glow Charm's form
 toggle, Drill Notes' training) and Bloom Charm on the Bag page.
+
+## Combination: breeding, fusion and synthesis (D-28)
+
+A combination method (`structure.json` `combine_methods`) takes several
+records and gives one: its inputs are checked slot by slot, ordered result
+rules pick a species, the `on combine` effect logic builds the record and the
+engine delivers it. The engine has no idea of breeding or fusion; every rule
+and name is manifest data. `tools/battlec/combine.py` documents every key.
+
+```json
+{"name": "blend", "inputs": {"count": 2, "slots": [{"role": "first", "requires": "level >= 5 && !flag.blend_off"},
+                                                   {"role": "second"}]},
+ "odds": {"value": "if(first.passive == second.passive, 100, 50)"},
+ "results": [{"recipe": ["any", {"when": "knows.tap && has_type.water"}], "result": "Sproutle",
+              "chance": {"value": "first.level", "out_of": 64}},
+             {"expression": "first.base", "when": "first.stat.speed > second.stat.speed"}]}
+```
+
+### Conditions
+
+Every place that asks something reads the same things. Expressions over the
+whole method (`odds`, `fee`, `level`, a rule's `when`, `chance` and
+`expression`, a pick's `where`) write the slot's role first; conditions over
+one record (a slot's `requires`, a recipe's `{"when": ...}`) leave it out.
+
+| What | Over the method | Over one record |
+| --- | --- | --- |
+| Species, base stage, first type | `first.species`, `first.base`, `first.type` | `species`, `base`, `type` |
+| Any of its types | `first.has_type.water` | `has_type.water` |
+| A species field | `first.kin` | `species.kin` |
+| A record role (level, gender, a game's own) | `first.level` | `level` |
+| A per-stat role | `first.stat_genes.speed` | `stat_genes.speed` |
+| An element of a list role | `first.marks.2` | `marks.2` |
+| A permanent stat | `first.stat.speed` | `stat.speed` |
+| A known move | `first.knows.tap` | `knows.tap` |
+| The passive | `first.passive == passive.calm` | `passive == passive.calm` |
+| Context values (time of day, the game's own) | `time_of_day == night` | the same |
+| Script flags and variables | `flag.NAME`, `var.NAME` | the same |
+
+A pick's `where` also reads the candidate (`cand.has_type.water`), the level
+and the fee the result (`result.has_type.water`). `flag` and `var` cannot name
+a slot. A flag or variable the scripts do not declare is an error of the
+script compiler. Only the functions a game's data uses are generated.
+
+### Recipes
+
+A recipe matches when each input can be given its own matcher, in any order:
+a species name, `{"FIELD": VALUE}`, `{"type": TYPE}` (the first type), `"any"`
+or `{"when": CONDITION}`.
+
+### Chance
+
+`"chance": {"value": EXPR, "out_of": N}` (100 by default) on a result rule: a
+rule that matches comes true that many times, else the rules after it are
+tried; 0 or less never, `out_of` or more always. The roll is made when the
+records are combined, never by a preview: `combine::preview()` goes on past
+the rule and sets `Preview::chance`, so a menu can say that the result may
+differ. When only a chance could give a result the preview is Ok without a
+species. Chances belong to result rules alone: odds, fees and requirements
+stay the same however often they are previewed.

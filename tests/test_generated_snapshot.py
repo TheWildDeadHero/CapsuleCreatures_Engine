@@ -684,6 +684,9 @@ STEP_TEST_SETS = [("steps", "steps/battle.json")]
 ## The combination's leftover: the combination fixture (cmake/parts/combine_tests.cmake combine_tests / nursery_tests),
 ## apart from BATTLE_TEST_SETS so the earlier packages' recorded changes do not name it.
 COMBINE_TEST_SETS = [("combine", "combine/battle.json")]
+## The combination's conditions fixture (cmake/parts/combine_tests.cmake combine_condition_tests), apart from the
+## others so their recorded changes do not name it.
+CONDITION_TEST_SETS = [("combine_conditions", "combine_conditions/battle.json")]
 ## D-51: the recruit context fixture (cmake/parts/recruit_tests.cmake recruit_context_tests), apart from the others so
 ## their recorded changes do not name it.
 CAPTURE_TEST_SETS = [("recruit_context", "recruit_context/battle.json")]
@@ -1538,6 +1541,18 @@ RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RE
                                            "test_script.cpp": RESEARCH_SCRIPTS,
                                            "test_script_ids.h": RESEARCH_SCRIPTS}.items()})
 
+## Why every battle output changed for the combination's conditions (a result rule's chance).
+COMBINE_CHANCE = ("Each combine RuleData gains its chance expression and what it is out of (0xFFFF, 1 without a "
+                  "chance; 20 bytes); no other line changes")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {
+                            **{f"{folder}/test_battle.cpp": COMBINE_CHANCE
+                               for folder, _m in BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS +
+                               CAPTURE_TEST_SETS},
+                            **{f"{app}/battle.cpp": COMBINE_CHANCE
+                               for app in ("sandbox_map", "sandbox_party", "starter_battle", "test_battle")},
+                            "starter/test_battle.cpp": COMBINE_CHANCE}.items()})
+
 
 def sequence_symbol(name: str) -> str:
    """Symbol CMakeLists.txt gives a test sequence: kSeq + the CamelCased file name.
@@ -1572,7 +1587,8 @@ def engine_runs() -> list[Run]:
        ["test_map_scripts.cpp", "test_map_script_ids.h"]),
    ]
    # the other battle data sets of the battle tests (cmake/parts/battle_tests.cmake)
-   for folder, manifest in BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS + CAPTURE_TEST_SETS:
+   for folder, manifest in (BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS + CAPTURE_TEST_SETS +
+                            CONDITION_TEST_SETS):
       runs.append(("battle_compiler.py", [str(t / manifest), "{out}/" + folder + "/test_battle.cpp",
                                           "--ids", "{out}/" + folder + "/battle_ids.h",
                                           "--depfile", "{out}/" + folder + "/test_battle.d"] + PLATFORM_ARGS,
@@ -1601,6 +1617,11 @@ def engine_runs() -> list[Run]:
       ("script_compiler.py", [str(t / "combine" / "scripts.json"), "{out}/combine_script.cpp",
                               "--ids", "{out}/combine_script_ids.h", "--depfile", "{out}/combine_script.d"],
        ["combine_script.cpp", "combine_script_ids.h"]),
+      # The combination conditions fixture's scripts (the flag and the variable its methods read)
+      ("script_compiler.py", [str(t / "combine_conditions" / "scripts.json"), "{out}/combine_conditions_script.cpp",
+                              "--ids", "{out}/combine_conditions_script_ids.h",
+                              "--depfile", "{out}/combine_conditions_script.d"],
+       ["combine_conditions_script.cpp", "combine_conditions_script_ids.h"]),
       ("asset_compiler.py", [str(t / "scripts" / "assets.json"), "{out}/test_script_assets.cpp"],
        ["test_script_assets.cpp"]),
       # D-45: the bestiary fixture (cmake/parts/bestiary.cmake)

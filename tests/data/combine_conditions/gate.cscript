@@ -1,0 +1,9 @@
+// The flag and the variable the fixture's combination methods read (structure.json combine_methods).
+flag gate_open;
+var tally : u8 0..99;
+
+// Opens the gate and counts.
+script open_gate {
+    set flag(gate_open);
+    var(tally) = 5;
+}

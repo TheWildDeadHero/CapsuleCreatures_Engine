@@ -5,6 +5,16 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Combination conditions** ([Battle](docs/BATTLE.md#combination-breeding-fusion-and-synthesis-d-28)): every
+  expression of a combination method reads the same things about its inputs: `ROLE.stat.STAT`, per-stat roles
+  (`ROLE.stat_genes.STAT`), elements of list roles (`ROLE.marks.2`), `ROLE.knows.MOVE`, `ROLE.passive`,
+  `ROLE.has_type.TYPE` (also `cand.` / `result.`), `flag.NAME` and `var.NAME`; a slot's `requires` reads the same
+  without the role. Recipe matchers may be `"any"` or `{"when": CONDITION}`. A result rule may have a
+  `"chance": {"value", "out_of"}`, rolled only when the records are combined; `combine::Preview::chance` says that one
+  may change the result. Existing data gives the same results and draws. A slot may no longer be named `flag` or
+  `var`. `combine::RuleData` grows to 20 bytes. ctest `combine_condition_tests`, `battle_combine_condition_tests`.
+- **Fixed**: in a game where only combination rules read species fields, the generated species field table was left
+  out and every field read as 0.
 - **Bestiary research** ([Bestiary](docs/DATA_FORMATS.md#bestiary-d-45)): the `research` function kind names tasks,
   each a save counter of the entry that an event raises (`recruited`, `defeated`, `transformed`, `form_changed`,
   `move_used` with an optional move, `seen`; optionally for some entries only), with steps that give points; the

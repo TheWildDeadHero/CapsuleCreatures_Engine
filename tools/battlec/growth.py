@@ -33,7 +33,8 @@ Species (battle.json species[]):
 `when` is the ruleset expression language (tools/ruleset_compiler.py) over:
 the record's single-element roles (stored or unstored, through
 battle::record_value(); 32-bit roles as NAME_hi / NAME_lo), per-stat roles
-as ROLE.STAT (stat_training.attack), the permanent stats as stat.NAME, the
+as ROLE.STAT (stat_training.attack), the elements of a custom role that holds
+a list as ROLE.N (marks.0), the permanent stats as stat.NAME, the
 species' fields as species.NAME, `trigger` (TRIGGERS: level_up, item_use,
 trade, after_battle, script, also words of the language), `item` (item_use:
 the item used; trade: the held item; else 0; items by their lower-case
@@ -200,12 +201,14 @@ class WhenScope:
       ## Input name -> (lo, hi).
       self.ranges: dict[str, tuple[int, int]] = {}
       ## Input name -> accessor: ("role", id, element, shift, mask), ("stat", k), ("field", k), ("trigger",),
-      ## ("item",) or ("context", k); F2's field actions add ("knows", move), ("passive",) and ("game", ref).
+      ## ("item",) or ("context", k); F2's field actions add ("knows", move), ("passive",) and ("game", ref); the
+      ## combination's requirements also ("part", name) and ("has_type", type) (combine.requirement_scope()).
       self.access: dict[str, tuple[Any, ...]] = {}
       ## Word name -> value.
       self.constants: dict[str, int] = dict(constants)
-      ## Role name -> [(input name, part)]: part None (the whole value), "hi" / "lo" (a half) or a stat name.
-      self.roles: dict[str, list[tuple[str, str | None]]] = {}
+      ## Role name -> [(input name, part)]: part None (the whole value), "hi" / "lo" (a half), a stat name or an
+      ## element number (int).
+      self.roles: dict[str, list[tuple[str, str | int | None]]] = {}
       stat_names = [st["name"] for st in stats]
       names = [n for n in ROLE_NAMES if n not in layout["custom_ids"]] + list(layout["custom_ids"]) + \
          [u["name"] for u in layout.get("unstored", [])]
@@ -230,6 +233,12 @@ class WhenScope:
             for k, st in enumerate(stat_names):
                self._add(f"{name}.{st}", (0, top), ("role", rid, k, 0, 0))
                self.roles[name].append((f"{name}.{st}", st))
+         elif name in layout["custom_ids"] and width <= MAX_WHOLE_BITS:
+            # a custom role holding a list: each element by its number
+            self.roles[name] = []
+            for k in range(count):
+               self._add(f"{name}.{k}", (0, top), ("role", rid, k, 0, 0))
+               self.roles[name].append((f"{name}.{k}", k))
       for k, st in enumerate(stat_names):
          self._add(STAT_PREFIX + st, (0, U16_MAX), ("stat", k))
       for k, f in enumerate(species_fields):
@@ -298,6 +307,11 @@ class WhenScope:
          elif a[0] == "game":
             # F2: game state (a script flag or variable) through the script bank's reference a[1]
             out[n] = f"rules::field_state({a[1]})"
+         elif a[0] == "part":
+            # A combination's requirement: the input's species, base stage or first type
+            out[n] = f"rules::member_part(in, combine::Part::{a[1].capitalize()})"
+         elif a[0] == "has_type":
+            out[n] = f"rules::member_has_type(in, {a[1]})"
          else:
             out[n] = f"in.ctx->values[{a[1]}]"
       return out
@@ -731,9 +745,10 @@ def emit_growth(c: Mapping[str, Any]) -> list[str]:
    else:
       L.append("    switch (rule) {")
       for k, r in enumerate(g["rules"]):
-         names = scope.cpp_names([u for u in r["used"]])
+         own = r.get("scope", scope)   # a combination's requirement brings its own (wider) scope
+         names = own.cpp_names([u for u in r["used"]])
          L.append(f"    case {k}:   // {r['owner']}: {r['expr']}")
-         L.append(f"        return {rc.to_cpp(r['tree'], scope.constants, names)} != 0;")
+         L.append(f"        return {rc.to_cpp(r['tree'], own.constants, names)} != 0;")
       L += ["    default:", "        (void)in;", "        return false;", "    }", "}", ""]
    tg = g["training"]
    L += ["/// The training gain of one stat for one defeated foe (structure training.gain; G4).",
@@ -940,6 +955,8 @@ def when_values(c: Mapping[str, Any], record: Mapping[str, Any], trigger: str, i
             values[nm] = (int(v) >> HALF_BITS) & HALF_MASK
          elif part == "lo":
             values[nm] = int(v) & HALF_MASK
+         elif isinstance(part, int):
+            values[nm] = int(v[part]) if isinstance(v, (list, tuple)) and part < len(v) else 0
          else:
             values[nm] = int(v.get(part, 0)) if isinstance(v, dict) else 0
    for nm, st in zip([STAT_PREFIX + s["name"] for s in c["stats"]], record_stats(c, record)):
@@ -965,7 +982,7 @@ def holds(c: Mapping[str, Any], rule: int, values: Mapping[str, int]) -> bool:
    @return true when its expression is not 0
    """
    r = c["transform"]["rules"][rule]
-   return rc.evaluate(r["tree"], values, c["transform"]["scope"].constants) != 0
+   return rc.evaluate(r["tree"], values, r.get("scope", c["transform"]["scope"]).constants) != 0
 
 
 def find_change(c: Mapping[str, Any], record: Mapping[str, Any], trigger: str, item: str | None = None,

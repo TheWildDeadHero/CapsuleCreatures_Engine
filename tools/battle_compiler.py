@@ -423,7 +423,9 @@ from battlec.combine import (COMBINE_KEY, KINDS as COMBINE_KINDS, IMMEDIATE as C
                              DEFAULT_LEVEL as COMBINE_DEFAULT_LEVEL, FROM_KEY as COMBINE_FROM_KEY,
                              PUSH_KEY as COMBINE_PUSH_KEY, compile_combine, method_records,
                              slot_roles as combine_slot_roles, qualified_roles as combine_qualified_roles,
-                             preview as combine_preview,
+                             ANY_MATCHER as COMBINE_ANY_MATCHER, DEFAULT_OUT_OF as COMBINE_DEFAULT_OUT_OF,
+                             MAX_OUT_OF as COMBINE_MAX_OUT_OF, has_type_word as combine_has_type_word,
+                             preview as combine_preview, expression_texts as combine_expression_texts,
                              move_candidates as combine_move_candidates, method_of as combine_method_of,
                              input_values as combine_input_values)  # noqa: E402, F401
 # B2 (D-28 sections 2 and 3): eggs and the nursery
@@ -711,11 +713,12 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
    field["hook_lead_rule"] = compile_hook_lead(b.get(LEAD_KEY), transform["scope"], transform["rules"], swhere)
    # F2: the field actions (one more growth rule each, over a member and the game state)
    field["actions"] = compile_field_actions(b.get(FIELD_ACTIONS_KEY), transform["scope"], transform["rules"],
-                                            names["moves"], names["passives"], swhere)
-   # B1: the combination methods (each slot's requirement one more growth rule, after the field actions': it reads
-   # their words too)
+                                            names["moves"], names["passives"], swhere,
+                                            combine_expression_texts(b.get(COMBINE_KEY)))
+   # B1: the combination methods (each slot's requirement and recipe condition one more growth rule, after the field
+   # actions')
    combine = compile_combine(b, layout, species, species_fields, names, transform, rules, limits, message_names,
-                             enc, swhere, where)
+                             enc, swhere, where, field["actions"]["refs"])
    # B2: eggs (with the systems' refusal flags) and the nursery that runs the nursery method
    combine["eggs"] = compile_eggs(b, layout, species, species_fields, step_effects, combine, enc, swhere)
    # C9: the egg role transfers under the eggs' transfer name; a build without eggs still says what it does with one

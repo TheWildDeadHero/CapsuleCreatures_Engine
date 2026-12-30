@@ -11,18 +11,21 @@ is the manifest's. A method is {"name", "label", "kind", "inputs", "odds", "fee"
     the result appears over steps: the nursery, structure `nursery` runs it; a script or menu cannot combine with it);
   - inputs: {"count": N or [min, max] (2 to the platform's max_combine_inputs), "slots": [{"role": NAME,
     "requires": EXPR}] (one per input, max of them; the role names the slot for the other rules: `NAME.level`,
-    and for the logic: `input.NAME`); requires is a growth `when` expression over that input's record (its roles,
-    stats, species fields, the field action words; tools/battlec/growth.py WhenScope), compiled as one more growth
-    rule with the script trigger};
+    and for the logic: `input.NAME`); requires is a condition over that input's record (below), compiled as one more
+    growth rule with the script trigger};
   - odds (optional): {"value": EXPR}: the method's value through the ruleset pipeline combine_odds (0: the inputs
     are incompatible; an immediate method allows anything above 0; a nursery method's chance per check in the nursery);
   - fee (optional): {"value": EXPR} through the pipeline combine_fee (a script reads it and charges);
   - tables: {NAME: {"key": a species field (with value names or numbers) or "type" (the species' first type),
     "inputs": [i, j] (the two inputs keyed; default [0, 1]), "symmetric" (default true: a, b matches b, a),
     "cells": [[a, b, value], ...]}}: value is a group (a value of the key);
-  - results: rules tried in order, the first that matches wins; each may have "when": EXPR:
+  - results: rules tried in order, the first that matches wins; each may have "when": EXPR and "chance":
+    {"value": EXPR, "out_of": N (default 100)}: a rule that matches comes true value times in out_of (0 or less
+    never, out_of or more always), else the next rules are tried; a preview goes on past it and says that a chance
+    may change the result:
       {"recipe": [matcher, ...], "result": SPECIES}: exactly as many inputs as matchers, matched in any order
-      (a multiset); a matcher is a species name, {"FIELD": VALUE} or {"type": TYPE};
+      (a multiset); a matcher is a species name, {"FIELD": VALUE}, {"type": TYPE} (the first type), "any" (every
+      input) or {"when": EXPR} (a condition over that input's record, below);
       {"table": NAME, "pick": EXPR or {"where": EXPR, "order": FIELD or "index", "choose": "first" | "last" |
       "random", "else": "none" | "first" | "last"}}: the table's cell for the inputs is a group; the species of
       the group (key value equal to the cell) for which where holds, the first / last by order or a random one;
@@ -49,12 +52,20 @@ is the manifest's. A method is {"name", "label", "kind", "inputs", "odds", "fee"
 
 Expressions (EXPR) are the ruleset language over: per input slot ROLE: ROLE.species (species index + 1; 0 for a
 slot left empty), ROLE.base (its base stage: the transformation rules walked backwards, + 1), ROLE.type (its first
-type), ROLE.FIELD (a species field), ROLE.R (a single-value record role R: ROLE.level, ROLE.gender, ...; 32-bit
-roles as R_hi / R_lo); count, level_sum, level_avg, level_min, level_max, same_species; the transformation's
-context values by name (time_of_day, a game's moon phase, ...); words sp.NAME (a species, index + 1), type.NAME,
-FIELD.VALUE (a field's value name), the context values' names, the ruleset constants. A pick's where also reads
-cand.species / cand.base / cand.type / cand.FIELD (the candidate species); the level expression also
-result.species / result.base / result.type / result.FIELD (the result species), a fee those and result.level.
+type), ROLE.has_type.NAME (1 when any of its types is NAME), ROLE.FIELD (a species field), ROLE.R (a single-value
+record role R: ROLE.level, ROLE.gender, ...; 32-bit roles as R_hi / R_lo), ROLE.R.STAT (a per-stat role:
+ROLE.stat_genes.power), ROLE.R.N (element N of a custom role holding a list), ROLE.stat.STAT (its permanent stat),
+ROLE.knows.MOVE (1 when it knows the move), ROLE.passive (its passive, + 1; words passive.NAME); flag.NAME /
+var.NAME (the scripts' flags and variables); count, level_sum, level_avg, level_min, level_max, same_species; the
+transformation's context values by name (time_of_day, a game's moon phase, ...); words sp.NAME (a species, index +
+1), type.NAME, FIELD.VALUE (a field's value name), the context values' names, the ruleset constants. A pick's where
+also reads cand.species / cand.base / cand.type / cand.has_type.NAME / cand.FIELD (the candidate species); the level
+expression also result.species / result.base / result.type / result.has_type.NAME / result.FIELD (the result
+species), a fee those and result.level.
+
+A condition over one input's record (a slot's requires, a matcher's when) is the growth `when` language
+(tools/battlec/growth.py WhenScope: the record's roles, stat.STAT, species.FIELD, the context values) with the words
+above without the slot's name: species, base, type, has_type.NAME, knows.MOVE, passive, flag.NAME, var.NAME.
 
 Emitted as capsule::combine::kCombine (include/capsule/combine/data.h) with rules::combine_value() in the
 generated battle.cpp; battle_ids.h COMBINE_METHOD_<NAME>. preview(), move_candidates() and combine_record() are the
@@ -62,15 +73,17 @@ Python mirrors (the studio's previews and the tests).
 """
 from __future__ import annotations
 
+import copy
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import ruleset_compiler as rc
 
 from .common import NONE8, NONE16, PAIR, Json, ManifestError, check_keys, ident, integer, register_keys
-from .field import LEAD_TRIGGER
-from .growth import WhenScope, compile_rule
+from .field import (FLAG_RANGE, GAME_REF_KINDS, LEAD_TRIGGER, PASSIVE_INPUT, VAR_RANGE, move_word,
+                    passive_word)
+from .growth import MAX_RULES as MAX_GROWTH_RULES, WhenScope, compile_rule
 from .nursery import DEFAULT_CYCLE_STEPS, MAX_CYCLE_STEPS, egg_initializer, nursery_initializer
 
 ## Key of the methods in structure.json.
@@ -98,7 +111,17 @@ ORDER_INDEX = "index"
 ## A table key (and a matcher) of the species' first type.
 TYPE_KEY = "type"
 ## Matcher kinds in capsule::combine::MatcherKind order.
-MATCHER_KINDS = ["species", "field", "type"]
+MATCHER_KINDS = ["species", "field", "type", "any", "when"]
+## The matcher every input fits.
+ANY_MATCHER = "any"
+## The key of a matcher (and of a rule) holding a condition.
+WHEN_KEY = "when"
+## The key of a rule's chance.
+CHANCE_KEY = "chance"
+## What a chance is out of when its rule does not say.
+DEFAULT_OUT_OF = 100
+## The most a chance is out of (16 bits).
+MAX_OUT_OF = NONE16
 ## Key kinds of a table in capsule::combine::KeyKind order.
 KEY_KINDS = ["field", "type"]
 ## The moments a method's messages name (capsule::combine::Moment order).
@@ -119,6 +142,10 @@ RESULT_PARTS = ["species", "level"]
 SPECIES_WORD = "sp."
 ## Prefix of a type word (its index).
 TYPE_WORD = "type."
+## Prefix of "it has this type" (any of its types).
+HAS_TYPE_PREFIX = "has_type."
+## A dotted name in an expression's text (the names a scope adds only when they are read).
+DOTTED_NAME = re.compile(r"[A-Za-z_]\w*(?:\.\w+)+")
 ## Default of the result's level.
 DEFAULT_LEVEL = "1"
 ## Most methods (capsule::combine::kMaxMethods; ruleset_compiler MAX_COMBINE_METHODS).
@@ -144,7 +171,7 @@ MAX_LABEL_CHARS = 16
 ## A method's (and a slot role's) name.
 NAME = re.compile(r"[a-z][a-z0-9_]*\Z")
 ## Names a slot role may not take (the aggregates and prefixes of the expressions).
-RESERVED_ROLES = set(AGGREGATES) | {COUNT_INPUT, CANDIDATE, RESULT, "sp", "type"}
+RESERVED_ROLES = set(AGGREGATES) | {COUNT_INPUT, CANDIDATE, RESULT, "sp", "type"} | set(GAME_REF_KINDS)
 ## MethodData::flags: the result's own moves fill the slots the sources leave.
 FLAG_FILL = 1
 ## MethodData::flags: eggs may be inputs (seam).
@@ -178,7 +205,8 @@ register_keys({
    "combine_slot": {"role", "requires"},
    "combine_value": {"value"},
    "combine_table": {"key", "inputs", "symmetric", "cells"},
-   "combine_rule": {"recipe", "result", "table", "pick", "expression", "when"},
+   "combine_rule": {"recipe", "result", "table", "pick", "expression", WHEN_KEY, CHANCE_KEY},
+   "combine_chance": {"value", "out_of"},
    "combine_pick": {"where", "order", "choose", "else"},
    "combine_moves": {"sources", "limit", "chooser", "fill", "push"},
    "combine_source": {"kind", "limit", "on", "all", "from"},
@@ -243,6 +271,44 @@ def method_records(src: Json, max_inputs: int, where: str) -> list[dict[str, Any
    return out
 
 
+def expression_texts(src: Json) -> list[str]:
+   """!Every expression the methods hold, in a fixed order (the flags and variables they read are numbered by it:
+   field.game_refs(), for the battle data and the script bank alike). A malformed part is passed over: compiling
+   the methods refuses it.
+   @param src  structure.json combine_methods (None: none)
+   @return the expressions
+   """
+   out: list[str] = []
+
+   def add(value: Json) -> None:
+      """!Adds an expression."""
+      if isinstance(value, str):
+         out.append(value)
+
+   def part(value: Json, key: str) -> Json:
+      """!A dict's entry (None for anything else)."""
+      return value.get(key) if isinstance(value, dict) else None
+
+   def items(value: Json) -> list[Any]:
+      """!A list's entries (none for anything else)."""
+      return value if isinstance(value, list) else []
+   for m in items(src):
+      for slot in items(part(part(m, "inputs"), "slots")):
+         add(part(slot, "requires"))
+      add(part(part(m, "odds"), "value"))
+      add(part(part(m, "fee"), "value"))
+      add(part(m, "level"))
+      for rule in items(part(m, "results")):
+         add(part(rule, WHEN_KEY))
+         add(part(part(rule, CHANCE_KEY), "value"))
+         for mt in items(part(rule, "recipe")):
+            add(part(mt, WHEN_KEY))
+         pick = part(rule, "pick")
+         add(pick if isinstance(pick, str) else part(pick, "where"))
+         add(part(rule, "expression"))
+   return out
+
+
 def slot_roles(methods: Sequence[Mapping[str, Any]]) -> dict[str, int | None]:
    """!The slot roles effect logic may name as `input.ROLE`: each role's input index (None when two methods give one
    name different indices: the logic names it by index then).
@@ -270,13 +336,74 @@ def qualified_roles(methods: Sequence[Mapping[str, Any]]) -> dict[str, int]:
 
 # -- the expression scope ---------------------------------------------------------------------------------------
 
+def requirement_scope(when: WhenScope, species: Sequence[Mapping[str, Any]],
+                      species_fields: Sequence[Mapping[str, Any]], types: Sequence[str], moves: Sequence[str],
+                      passives: Sequence[str], refs: Sequence[tuple[str, str]]) -> WhenScope:
+   """!What a condition over one input's record reads (a slot's requires, a matcher's when): the growth rules' scope
+   with the moves, the passive, the game state, the species' index, base stage and types, and their words. A name the
+   growth rules' scope holds already keeps its meaning.
+   @param when            the growth rules' WhenScope (not changed)
+   @param species         compiled species (key order)
+   @param species_fields  compiled species fields
+   @param types           the types' names
+   @param moves           the moves' names
+   @param passives        the passives' names
+   @param refs            field.game_refs() result
+   @return a scope of its own
+   """
+   out = copy.copy(when)
+   out.ranges, out.access, out.constants = dict(when.ranges), dict(when.access), dict(when.constants)
+
+   def add(name: str, rng: tuple[int, int], access: tuple[Any, ...]) -> None:
+      """!Adds an input whose name is free."""
+      if name not in out.ranges and name not in out.constants:
+         out.ranges[name] = rng
+         out.access[name] = access
+   for k, m in enumerate(moves):
+      add(move_word(m), FLAG_RANGE, ("knows", k))
+   add(PASSIVE_INPUT, (0, len(passives)), ("passive",))
+   for k, (kind, name) in enumerate(refs):
+      add(f"{kind}.{name}", FLAG_RANGE if kind == GAME_REF_KINDS[0] else VAR_RANGE, ("game", k))
+   n = len(species)
+   for p, rng in zip(INPUT_PARTS, [(1, n), (1, n), (0, max(len(types) - 1, 0))]):
+      add(p, rng, ("part", p))
+   for k, t in enumerate(types):
+      add(has_type_word(t), FLAG_RANGE, ("has_type", k))
+   words = {passive_word(p): k + 1 for k, p in enumerate(passives)}
+   words |= {SPECIES_WORD + ident(sp["name"]).lower(): k + 1 for k, sp in enumerate(species)}
+   words |= {TYPE_WORD + ident(t).lower(): k for k, t in enumerate(types)}
+   words |= {f"{f['name']}.{v}": k for f in species_fields for k, v in enumerate(f.get("values") or [])}
+   for word, value in words.items():
+      if word not in out.ranges:
+         out.constants.setdefault(word, value)
+   return out
+
+
+def has_type_word(name: str) -> str:
+   """!A type's "it has this type" input.
+   @param name  the type's name
+   @return "has_type." and its lower-case identifier
+   """
+   return HAS_TYPE_PREFIX + ident(name).lower()
+
+
+def slot_names(record: WhenScope) -> dict[str, tuple[int, int]]:
+   """!What an expression reads of one input besides its species: its roles, stats, moves, passive and types.
+   @param record  requirement_scope() result
+   @return the name without the slot's (level, stat_genes.power, knows.tap, ...) -> its range
+   """
+   return {nm: rng for nm, rng in record.ranges.items()
+           if record.access[nm][0] in ("role", "stat", "knows", "passive", "has_type")}
+
+
 class CombineScope:
    """!What one method's expressions read: the inputs by slot role, the aggregates, the context values and the words
    (the base scope; pick() and fee() add the candidate and the result)."""
 
    def __init__(self, roles: Sequence[str], lo: int, hi: int, when: WhenScope, species: Sequence[Mapping[str, Any]],
                 species_fields: Sequence[Mapping[str, Any]], types: Sequence[str],
-                contexts: Sequence[Mapping[str, Any]], level_max: int, where: str) -> None:
+                contexts: Sequence[Mapping[str, Any]], level_max: int, where: str,
+                record: WhenScope | None = None) -> None:
       """!Builds the base scope.
       @param roles           the slot roles (input order)
       @param lo              fewest inputs
@@ -288,11 +415,21 @@ class CombineScope:
       @param contexts        the transformation's context values
       @param level_max       highest level
       @param where           location
+      @param record          requirement_scope() result (what the expressions read of one input's record), or None:
+                             the growth rules' scope
       """
+      ## The slot roles (input order).
+      self.roles = list(roles)
+      ## What one input's record holds.
+      self.record = record if record is not None else when
+      ## The types' "it has this type" words -> type index.
+      self.type_words = {has_type_word(t): k for k, t in enumerate(types)}
       ## Input name -> (lo, hi).
       self.ranges: dict[str, tuple[int, int]] = {}
       ## Input name -> accessor: ("role", slot, rid, elem, shift, mask), ("part", slot, part), ("field", slot, k),
-      ## ("count",), ("agg", k), ("context", k), ("cand", part or "field", k), ("result", part).
+      ## ("count",), ("agg", k), ("context", k), ("cand", part or "field", k), ("result", part), ("stat", slot, k),
+      ## ("knows", slot, move), ("passive", slot), ("has_type", slot, type), ("cand_type", type),
+      ## ("result_type", type), ("game", ref).
       self.access: dict[str, tuple[Any, ...]] = {}
       ## Words.
       self.constants: dict[str, int] = dict(when.constants)
@@ -303,7 +440,7 @@ class CombineScope:
          for rname, parts in when.roles.items():
             for nm, part in parts:
                if part is not None and part not in ("hi", "lo"):
-                  continue   # per-stat roles have a dot of their own: the logic reads them
+                  continue   # one element of several: read_name() adds the ones an expression reads
                _kind, *found = when.access[nm]   # the role's id, element, shift and mask
                self._add(f"{role}.{nm}", when.ranges[nm], ("role", k, *found))
          for p, rng in zip(INPUT_PARTS, [(0, n), (0, n), (0, max(len(types) - 1, 0))]):
@@ -325,6 +462,9 @@ class CombineScope:
       for f in species_fields:
          for i, v in enumerate(f.get("values") or []):
             self._word(f"{f['name']}.{v}", i)
+      for word, value in self.record.constants.items():
+         if word not in self.ranges:
+            self.constants.setdefault(word, value)   # the passives' words
       ## The candidate's inputs (a pick's where).
       self.cand: dict[str, tuple[tuple[int, int], tuple[Any, ...]]] = {}
       for p, rng in zip(INPUT_PARTS, [(1, n), (1, n), (0, max(len(types) - 1, 0))]):
@@ -365,10 +505,36 @@ class CombineScope:
          raise ManifestError(f"{self.where}: the word {word!r} names two values; rename one")
       self.constants[word] = value
 
-   def view(self, kind: str) -> tuple[dict[str, tuple[int, int]], dict[str, tuple[Any, ...]]]:
+   def read_name(self, name: str, kind: str) -> tuple[tuple[int, int], tuple[Any, ...]] | None:
+      """!An input that only the expressions reading it hold (every slot has one per move, type, stat and element:
+      too many to add them all): ROLE.stat.STAT, ROLE.R.STAT, ROLE.R.N, ROLE.knows.MOVE, ROLE.passive,
+      ROLE.has_type.NAME, cand. / result.has_type.NAME, flag.NAME, var.NAME.
+      @param name  a dotted name
+      @param kind  view()'s kind
+      @return (range, accessor), or None when it is none of them
+      """
+      head, tail = name.split(".", 1)
+      if head in self.roles:
+         if tail not in self.record.access:
+            return None
+         what, *found = self.record.access[tail]
+         if what in ("role", "stat", "knows", "passive", "has_type"):
+            return self.record.ranges[tail], (what, self.roles.index(head), *found)
+         return None
+      if head in GAME_REF_KINDS and self.record.access.get(name, ("",))[0] == "game":
+         return self.record.ranges[name], self.record.access[name]
+      if tail in self.type_words:
+         if head == CANDIDATE and kind == "pick":
+            return FLAG_RANGE, ("cand_type", self.type_words[tail])
+         if head == RESULT and kind in ("level", "fee"):
+            return FLAG_RANGE, ("result_type", self.type_words[tail])
+      return None
+
+   def view(self, kind: str, text: str = "") -> tuple[dict[str, tuple[int, int]], dict[str, tuple[Any, ...]]]:
       """!The inputs of one kind of expression.
       @param kind  "base", "pick" (with the candidate), "level" (with the result) or "fee" (with the result and its
                    level)
+      @param text  the expression (read_name() adds the names only it reads)
       @return (ranges, accessors)
       """
       ranges, access = dict(self.ranges), dict(self.access)
@@ -377,6 +543,10 @@ class CombineScope:
       for nm, (rng, acc) in extra.items():
          ranges[nm] = rng
          access[nm] = acc
+      for name in DOTTED_NAME.findall(text):
+         found = None if name in ranges or name in self.constants else self.read_name(name, kind)
+         if found is not None:
+            ranges[name], access[name] = found
       return ranges, access
 
 
@@ -396,6 +566,15 @@ def cpp_access(acc: tuple[Any, ...]) -> str:
    if k == "field":
       _k, slot, field = acc
       return f"combine::input_field(in, {slot}, {field})"
+   if k in ("stat", "knows", "has_type"):
+      _k, slot, index = acc
+      return f"combine::input_{k}(in, {slot}, {index})"
+   if k == "passive":
+      return f"combine::input_passive(in, {acc[1]})"
+   if k in ("cand_type", "result_type"):
+      return f"combine::{'candidate' if k == 'cand_type' else 'result'}_has_type(in, {acc[1]})"
+   if k == "game":
+      return f"rules::field_state({acc[1]})"
    if k == "count":
       return "static_cast<int32_t>(in.count)"
    if k in ("agg", "context"):
@@ -429,9 +608,9 @@ def compile_expr(text: Json, scope: CombineScope, kind: str, exprs: list[dict[st
    @return its id
    @throws ManifestError when it does not parse or can leave int32
    """
-   ranges, access = scope.view(kind)
    if not isinstance(text, str) or not text.strip():
       raise ManifestError(f"{where}: an expression (the ruleset language)")
+   ranges, access = scope.view(kind, text)
    try:
       tree = rc.parse(text, list(ranges), scope.constants, where)
       rng = rc.interval(tree, ranges, scope.constants, where, [])
@@ -543,22 +722,30 @@ def compile_tables(src: Json, roles: Sequence[str], fields: Mapping[str, Mapping
 
 
 def matcher(v: Json, species_index: Mapping[str, int], fields: Mapping[str, Mapping[str, Any]],
-            types: Sequence[str], where: str) -> tuple[int, int, int]:
+            types: Sequence[str], where: str, condition: Callable[[Json, str], int]) -> tuple[int, int, int]:
    """!A recipe matcher.
-   @param v              a species name, {FIELD: VALUE} or {"type": TYPE}
+   @param v              a species name, "any", {FIELD: VALUE}, {"type": TYPE} or {"when": EXPR}
    @param species_index  species name -> index
    @param fields         species fields by name
    @param types          the types' names
    @param where          location
+   @param condition      compiles a condition over the input's record (expression, location) to its growth rule
    @return (MATCHER_KINDS index, field index or NONE8, value)
    """
+   if v == ANY_MATCHER and ANY_MATCHER not in species_index:
+      return (MATCHER_KINDS.index(ANY_MATCHER), NONE8, 0)
    if isinstance(v, str):
       if v not in species_index:
          raise ManifestError(f"{where}: {v!r} is not a species")
       return (0, NONE8, species_index[v])
    if not isinstance(v, dict) or len(v) != 1:
-      raise ManifestError(f"{where}: a species name, {{FIELD: VALUE}} or {{\"type\": TYPE}}")
+      raise ManifestError(f"{where}: a species name, {ANY_MATCHER!r}, {{FIELD: VALUE}}, {{\"type\": TYPE}} or "
+                          f"{{\"{WHEN_KEY}\": EXPR}}")
    key, value = next(iter(v.items()))
+   if key == WHEN_KEY and key not in fields:
+      if not isinstance(value, str) or not value.strip():
+         raise ManifestError(f"{where}.{WHEN_KEY}: an expression over the input's record")
+      return (MATCHER_KINDS.index(WHEN_KEY), NONE8, condition(value, f"{where}.{WHEN_KEY}"))
    if key == TYPE_KEY:
       return (MATCHER_KINDS.index("type"), NONE8, group_value(value, key, fields, types, where))
    if key not in fields:
@@ -595,6 +782,23 @@ def compile_pick(src: Json, scope: CombineScope, fields: Mapping[str, Mapping[st
       raise ManifestError(f"{where}.else: one of {', '.join(PICK_ELSE)}")
    return {"where": wid, "order": NONE8 if order == ORDER_INDEX else list(fields).index(order),
            "order_name": order, "choose": choose, "else": other}
+
+
+def compile_chance(src: Json, scope: CombineScope, exprs: list[dict[str, Any]], owner: str,
+                   where: str) -> tuple[int, int]:
+   """!A result rule's chance.
+   @param src    {"value": EXPR, "out_of": N}, or None (always)
+   @param scope  the method's scope
+   @param exprs  the expression list
+   @param owner  the C++ comment
+   @param where  location
+   @return (its expression's id or NO_EXPR, what it is out of)
+   """
+   if src is None:
+      return NO_EXPR, 1
+   check_keys(src, "combine_chance", where)
+   out_of = integer(src.get("out_of", DEFAULT_OUT_OF), 1, MAX_OUT_OF, f"{where}.out_of")
+   return compile_expr(src.get("value"), scope, "base", exprs, owner, f"{where}.value"), out_of
 
 
 def compile_moves(src: Json, move_slots: int, where: str, roles: Sequence[str] = ()) -> dict[str, Any]:
@@ -694,13 +898,15 @@ def base_stages(transform: Mapping[str, Any], count: int) -> list[int]:
 def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Sequence[Mapping[str, Any]],
                     species_fields: Sequence[Mapping[str, Any]], names: Mapping[str, Any],
                     transform: Mapping[str, Any], rules: Mapping[str, Any], limits: Mapping[str, int],
-                    messages: Sequence[str | None], enc: Any, swhere: str, where: str) -> dict[str, Any]:
-   """!The structure's combination methods with their rules (the slots' requirements appended to the growth rules).
+                    messages: Sequence[str | None], enc: Any, swhere: str, where: str,
+                    refs: Sequence[tuple[str, str]] = ()) -> dict[str, Any]:
+   """!The structure's combination methods with their rules (the slots' requirements and the recipes' conditions
+   appended to the growth rules).
    @param b               the merged battle manifest
    @param layout          compiled layout
    @param species         compiled species (key order)
    @param species_fields  compiled species fields
-   @param names           the battle's names (types, moves)
+   @param names           the battle's names (types, moves, passives)
    @param transform       compile_growth_rules() result (its scope and rule list; the field actions' words added)
    @param rules           compiled rules (level_max)
    @param limits          the platform's limits (max_combine_inputs)
@@ -708,36 +914,47 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
    @param enc             this compile's text encoders (the labels)
    @param swhere          location of the structure manifest
    @param where           location of battle.json
-   @return {"methods", "exprs", "combine_moves" (per species), "base" (per species), "slot_roles"}
+   @param refs            the flags and variables the expressions read (field.game_refs(), the bank's order)
+   @return {"methods", "exprs", "combine_moves" (per species), "base" (per species), "slot_roles", "scope" (what a
+           condition over one input reads, or None without methods)}
    """
    records = method_records(b.get(COMBINE_KEY), limits["max_combine_inputs"], swhere)
    entries = b.get("species", [])
    cmoves = combine_moves_of(entries, species, names["moves"], where)
    if not records:
-      return {"methods": [], "exprs": [], "combine_moves": cmoves, "base": [], "slot_roles": {}}
+      return {"methods": [], "exprs": [], "combine_moves": cmoves, "base": [], "slot_roles": {}, "scope": None}
    when = transform["scope"]
    contexts = transform["transformation"]["contexts"]
    fields = {f["name"]: f for f in species_fields}
    sindex = {sp["name"]: i for i, sp in enumerate(species)}
    types = names["types"]
    level_max = rules["level_max"]
+   record = requirement_scope(when, species, species_fields, types, names["moves"], names["passives"], refs)
    exprs: list[dict[str, Any]] = []
+
+   def add_condition(text: str, owner: str, at: str) -> int:
+      """!A condition over one input's record, as one more growth rule."""
+      rule = compile_rule(text, [LEAD_TRIGGER], record, at)
+      rule["owner"] = owner
+      rule["scope"] = record
+      transform["rules"].append(rule)
+      if len(transform["rules"]) > MAX_GROWTH_RULES:
+         raise ManifestError(f"{at}: more than {MAX_GROWTH_RULES} conditions in all")
+      return len(transform["rules"]) - 1
    methods = []
    for i, rec in enumerate(records):
       m = rec["source"]
       w = f"{swhere}: {COMBINE_KEY}[{i}] ({rec['name']})"
       scope = CombineScope(rec["roles"], rec["min"], rec["max"], when, species, species_fields, types, contexts,
-                           level_max, w)
+                           level_max, w, record)
       slots = []
       for k, sl in enumerate(rec["slots"]):
          req = sl.get("requires")
          if req is None:
             slots.append(NO_EXPR)
             continue
-         rule = compile_rule(req, [LEAD_TRIGGER], when, f"{w}.inputs.slots[{k}].requires")
-         rule["owner"] = f"{COMBINE_KEY}:{rec['name']}.{rec['roles'][k]}"
-         transform["rules"].append(rule)
-         slots.append(len(transform["rules"]) - 1)
+         slots.append(add_condition(req, f"{COMBINE_KEY}:{rec['name']}.{rec['roles'][k]}",
+                                    f"{w}.inputs.slots[{k}].requires"))
       odds = fee = NO_EXPR
       if m.get("odds") is not None:
          check_keys(m["odds"], "combine_value", f"{w}.odds")
@@ -764,11 +981,16 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
                                  "result": NONE16, "pick": None}
          if "when" in r:
             rule["when"] = compile_expr(r["when"], scope, "base", exprs, f"{owner} when", f"{rw}.when")
+         rule["chance"], rule["out_of"] = compile_chance(r.get(CHANCE_KEY), scope, exprs, f"{owner} chance",
+                                                         f"{rw}.{CHANCE_KEY}")
          if kind == "recipe":
             lst = r["recipe"]
             if not isinstance(lst, list) or not rec["min"] <= len(lst) <= rec["max"]:
                raise ManifestError(f"{rw}.recipe: {rec['min']} to {rec['max']} matchers (one per input)")
-            rule["matchers"] = [matcher(x, sindex, fields, types, f"{rw}.recipe[{q}]") for q, x in enumerate(lst)]
+            named = f"{COMBINE_KEY}:{rec['name']} rule {j}"
+            rule["matchers"] = [matcher(x, sindex, fields, types, f"{rw}.recipe[{q}]",
+                                        lambda text, at, who=named: add_condition(text, who, at))
+                                for q, x in enumerate(lst)]
             res = r.get("result")
             if res not in sindex:
                raise ManifestError(f"{rw}.result: a species")
@@ -813,7 +1035,22 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
                       "messages": message_ids(m.get("messages"), messages, f"{w}.messages"),
                       "message_keys": dict(m.get("messages") or {})})
    return {"methods": methods, "exprs": exprs, "combine_moves": cmoves,
-           "base": base_stages(transform, len(species)), "slot_roles": slot_roles(records)}
+           "base": base_stages(transform, len(species)), "slot_roles": slot_roles(records), "scope": record}
+
+
+def reads_fields(cb: Mapping[str, Any]) -> bool:
+   """!Whether combination reads a species field at run time (rules::species_field_of() then needs the table).
+   @param cb  compile_combine() result (with its "eggs")
+   @return true for an expression, a matcher, a table's key, a pick's order or the eggs' hatch cycles reading one
+   """
+   if cb.get("eggs") is not None:
+      return True   # the hatch counter starts at the species' cycles field
+   field = MATCHER_KINDS.index("field")
+   if any("field" in a[:PAIR] for e in cb["exprs"] for a in e["access"].values()):
+      return True   # ("field", slot, k), ("cand" or "result", "field", k)
+   return any(t["key"] != TYPE_KEY for m in cb["methods"] for t in m["tables"].values()) or \
+      any(mt[0] == field for m in cb["methods"] for r in m["rules"] for mt in r["matchers"]) or \
+      any(r["pick"] is not None and r["pick"]["order"] != NONE8 for m in cb["methods"] for r in m["rules"])
 
 
 # -- C++ -------------------------------------------------------------------------------------------------------
@@ -876,7 +1113,7 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
    if not tables:
       L.append("    {0, 0, KeyKind::Field, 0, 0, 1, 1, {0, 0, 0}},")
    L.append("};")
-   # RuleData {when, expr, first, result, kind, count, order, choose, else, reserved}
+   # RuleData {when, expr, first, result, chance, out of, kind, count, order, choose, else, reserved}
    L.append("const RuleData kRules[] = {")
    first_matcher = 0
    first_table = 0
@@ -895,13 +1132,14 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
             expr, order = p["where"], p["order"]
             choose, other = PICK_CHOICES.index(p["choose"]), PICK_ELSE.index(p["else"])
          L.append(f"    {{0x{r['when']:04X}, 0x{expr:04X}, {first}, 0x{r['result']:04X}, "
-                  f"static_cast<RuleKind>({RULE_KINDS.index(r['kind'])}), {count}, 0x{order:02X}, "
+                  f"0x{r['chance']:04X}, {r['out_of']}, static_cast<RuleKind>({RULE_KINDS.index(r['kind'])}), "
+                  f"{count}, 0x{order:02X}, "
                   f"static_cast<PickChoose>({choose}), static_cast<PickElse>({other}), {{0, 0, 0}}}},   "
                   f"// {m['name']} {r['kind']}")
       first_table += len(m["tables"])
    if not any(m["rules"] for m in methods):
-      L.append("    {0xFFFF, 0xFFFF, 0, 0xFFFF, RuleKind::Recipe, 0, 0xFF, PickChoose::First, PickElse::None, "
-               "{0, 0, 0}},")
+      L.append("    {0xFFFF, 0xFFFF, 0, 0xFFFF, 0xFFFF, 1, RuleKind::Recipe, 0, 0xFF, PickChoose::First, "
+               "PickElse::None, {0, 0, 0}},")
    L.append("};")
    # the labels
    for k, m in enumerate(methods):
@@ -983,27 +1221,47 @@ def method_of(c: Mapping[str, Any], name: str) -> tuple[int, Mapping[str, Any]]:
    raise ManifestError(f"no combination method {name!r} ({', '.join(m['name'] for m in c['combine']['methods'])})")
 
 
-def record_values(c: Mapping[str, Any], record: Mapping[str, Any]) -> dict[str, int]:
-   """!A record's single-value roles as the expressions read them (stored or derived; growth when_values()).
-   @param c       compile_battle() result
-   @param record  record dict ("species": name, roles)
-   @return input name -> value (the growth scope's role names)
+def record_values(c: Mapping[str, Any], record: Mapping[str, Any], context: Mapping[str, Any] | None = None,
+                  game: Mapping[str, int] | None = None) -> dict[str, int]:
+   """!What a condition over one input's record reads (requirement_scope()): its roles (stored or derived) and stats,
+   the moves it knows, its passive, its species, base stage and types, the context values and the game state.
+   @param c        compile_battle() result
+   @param record   record dict ("species": name, roles)
+   @param context  context value name -> value (absent: its default)
+   @param game     "flag.NAME" / "var.NAME" -> value (absent: 0)
+   @return input name -> value
    """
-   from .growth import when_values
-   return when_values(c, record, LEAD_TRIGGER)
+   from .field import field_action_values
+   from .growth import species_index, when_values
+   si = species_index(c, record)
+   # A name the growth rules' scope holds keeps its meaning (requirement_scope())
+   return {**species_values(c, si), **field_action_values(c, record, game, context),
+           **when_values(c, record, LEAD_TRIGGER, context=context)}
+
+
+def species_values(c: Mapping[str, Any], si: int) -> dict[str, int]:
+   """!A species' parts: its index, base stage, first type and the types it has.
+   @param c   compile_battle() result
+   @param si  species index
+   @return input name (INPUT_PARTS, has_type_word()) -> value
+   """
+   types = c["species"][si]["types"]
+   return {**dict(zip(INPUT_PARTS, [si + 1, c["combine"]["base"][si] + 1, types[0]])),
+           **{has_type_word(t): int(k in types) for k, t in enumerate(c["names"]["types"])}}
 
 
 def input_values(c: Mapping[str, Any], method: Mapping[str, Any], records: Sequence[Mapping[str, Any]],
-                 context: Mapping[str, Any] | None = None) -> dict[str, int]:
+                 context: Mapping[str, Any] | None = None, game: Mapping[str, int] | None = None) -> dict[str, int]:
    """!Every base input of a method's expressions for some records (rules::combine_value()'s inputs).
    @param c        compile_battle() result
    @param method   compiled method
    @param records  the inputs (record dicts, slot order)
    @param context  context value name -> value (a number or one of its names); the others their defaults
+   @param game     "flag.NAME" / "var.NAME" -> value (absent: 0)
    @return input name -> value
    """
    from .growth import species_index
-   when = c["transform"]["scope"]
+   read = slot_names(c["combine"]["scope"])
    values: dict[str, int] = {}
    species = c["species"]
    fields = c.get("species_fields", [])
@@ -1011,12 +1269,9 @@ def input_values(c: Mapping[str, Any], method: Mapping[str, Any], records: Seque
    kinds = []
    for k, role in enumerate(method["roles"]):
       rec = records[k] if k < len(records) else None
-      rv = record_values(c, rec) if rec is not None else {}
-      for rname, parts in when.roles.items():
-         for nm, part in parts:
-            if part is not None and part not in ("hi", "lo"):
-               continue
-            values[f"{role}.{nm}"] = int(rv.get(nm, 0))
+      rv = record_values(c, rec, context, game) if rec is not None else {}
+      for nm in read:
+         values[f"{role}.{nm}"] = int(rv.get(nm, 0))
       si = species_index(c, rec) if rec is not None else None
       values[f"{role}.species"] = 0 if si is None else si + 1
       values[f"{role}.base"] = 0 if si is None else c["combine"]["base"][si] + 1
@@ -1037,6 +1292,8 @@ def input_values(c: Mapping[str, Any], method: Mapping[str, Any], records: Seque
       v = context.get(cv["name"], cv["default"])
       v = cv["values"].index(v) if isinstance(v, str) else int(v)
       values[cv["name"]] = max(cv["range"][0], min(cv["range"][1], v))
+   for kind, name in c["field"]["actions"]["refs"]:
+      values[f"{kind}.{name}"] = int((game or {}).get(f"{kind}.{name}", 0))
    return values
 
 
@@ -1069,28 +1326,35 @@ def candidate_values(c: Mapping[str, Any], si: int) -> dict[str, int]:
    @return cand.* -> value
    """
    sp = c["species"][si]
-   out = {f"{CANDIDATE}.species": si + 1, f"{CANDIDATE}.base": c["combine"]["base"][si] + 1,
-          f"{CANDIDATE}.type": sp["types"][0]}
+   out = {f"{CANDIDATE}.{nm}": v for nm, v in species_values(c, si).items()}
    for f in c.get("species_fields", []):
       out[f"{CANDIDATE}.{f['name']}"] = sp["fields"][f["name"]]
    return out
 
 
-def recipe_matches(c: Mapping[str, Any], matchers: Sequence[tuple[int, int, int]], kinds: Sequence[int]) -> bool:
+def recipe_matches(c: Mapping[str, Any], matchers: Sequence[tuple[int, int, int]], kinds: Sequence[int],
+                   records: Sequence[Mapping[str, int]] = ()) -> bool:
    """!Whether input species match a recipe's matchers in some order (a multiset; the engine's backtracking).
    @param c         compile_battle() result
    @param matchers  (kind, field, value) per matcher
    @param kinds     species index per input
+   @param records   record_values() per input (the conditions read them)
    @return true when each input takes one matcher
    """
+   from .growth import holds
    if len(matchers) != len(kinds):
       return False
    fields = c.get("species_fields", [])
 
-   def fits(mt: tuple[int, int, int], si: int) -> bool:
-      """!One matcher against one species."""
+   def fits(mt: tuple[int, int, int], k: int) -> bool:
+      """!One matcher against one input."""
       kind, field, value = mt
+      si = kinds[k]
       sp = c["species"][si]
+      if MATCHER_KINDS[kind] == ANY_MATCHER:
+         return True
+      if MATCHER_KINDS[kind] == WHEN_KEY:
+         return holds(c, value, records[k])
       if MATCHER_KINDS[kind] == "species":
          return si == value
       if MATCHER_KINDS[kind] == "type":
@@ -1101,35 +1365,37 @@ def recipe_matches(c: Mapping[str, Any], matchers: Sequence[tuple[int, int, int]
       """!Places input k onward."""
       if k == len(kinds):
          return True
-      return any(not used >> j & 1 and fits(mt, kinds[k]) and place(k + 1, used | 1 << j)
+      return any(not used >> j & 1 and fits(mt, k) and place(k + 1, used | 1 << j)
                  for j, mt in enumerate(matchers))
    return place(0, 0)
 
 
 def preview(c: Mapping[str, Any], name: str, records: Sequence[Mapping[str, Any]],
-            context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+            context: Mapping[str, Any] | None = None, game: Mapping[str, int] | None = None) -> dict[str, Any]:
    """!What a combination would give, without its random parts (combine::preview()): the count, each slot's
    requirement, the odds, then the result rules in order; a random pick gives its group (and the highest fee
-   over its candidates).
+   over its candidates); a rule with a chance that is not sure is passed over, but its fee counts.
    @param c        compile_battle() result
    @param name     the method's name
    @param records  the inputs (record dicts in slot order: "species" name, "level", roles)
    @param context  context values (input_values())
+   @param game     the flags and variables (input_values())
    @return {"status" (STATUSES name), "slot" (the failing slot or None), "rule" (index or None), "species" (name or
-           None), "group" (a random pick's group value or None), "level", "odds", "fee"}
+           None), "group" (a random pick's group value or None), "level", "odds", "fee", "chance" (whether a rule
+           with a chance may change the result), "chances" (those rules' indices)}
    """
-   from .field import field_action_values
    from .growth import holds, species_index
    idx, m = method_of(c, name)
    out: dict[str, Any] = {"status": "ok", "slot": None, "rule": None, "species": None, "group": None, "level": 0,
-                          "odds": 0, "fee": 0}
+                          "odds": 0, "fee": 0, "chance": False, "chances": []}
    # A nursery method and an egg delivery preview as any other (the nursery runs them; the result is an egg)
    if not m["min"] <= len(records) <= m["max"]:
       return {**out, "status": "wrong_count"}
+   read = [record_values(c, r, context, game) for r in records]
    for k, rule in enumerate(m["slots"][:len(records)]):
-      if rule != NO_EXPR and not holds(c, rule, field_action_values(c, records[k])):
+      if rule != NO_EXPR and not holds(c, rule, read[k]):
          return {**out, "status": "unfit", "slot": k}
-   values = input_values(c, m, records, context)
+   values = input_values(c, m, records, context, game)
    odds = 1
    if m["odds"] != NO_EXPR:
       value = max(0, min(VALUE_MAX, value_of(c, m["odds"], values)))
@@ -1139,13 +1405,24 @@ def preview(c: Mapping[str, Any], name: str, records: Sequence[Mapping[str, Any]
       return {**out, "status": "incompatible"}
    kinds = [species_index(c, r) for r in records]
    names = [sp["name"] for sp in c["species"]]
-   pool: list[int] = []
+   uncertain_fee = 0   # the highest fee of the matching rules whose chance is not sure
    for j, r in enumerate(m["rules"]):
       if r["when"] != NO_EXPR and value_of(c, r["when"], values) == 0:
          continue
-      got = rule_result(c, m, r, values, kinds, pool)
+      chance = r["out_of"] if r["chance"] == NO_EXPR else value_of(c, r["chance"], values)
+      if chance <= 0:
+         continue
+      pool: list[int] = []
+      got = rule_result(c, m, r, values, kinds, pool, read)
       if got is None:
          continue
+      level, fee = price(c, m, idx, values, got, pool)
+      if chance < r["out_of"]:
+         out["chance"] = True
+         out["chances"].append(j)
+         uncertain_fee = max(uncertain_fee, fee)
+         continue
+      out["level"], out["fee"] = level, max(fee, uncertain_fee)
       out["rule"] = j
       if got[0] == "random":
          out["group"] = got[1]
@@ -1153,22 +1430,45 @@ def preview(c: Mapping[str, Any], name: str, records: Sequence[Mapping[str, Any]
          out["species"] = names[got[1]]
       break
    else:
-      return {**out, "status": "refused"}
-   rv = result_values(c, names.index(out["species"])) if out["species"] is not None else \
-      {k: 0 for k in input_scope_names(c, RESULT)}
-   level = max(1, min(c["rules"]["level_max"], value_of(c, m["level"], {**values, **rv})))
-   out["level"] = level
-   if m["fee"] != NO_EXPR and out["species"] is not None:
-      out["fee"] = fee_value(c, m, idx, values, rv, level)
-   elif m["fee"] != NO_EXPR and pool:
-      # A random pick shows the highest fee over its candidates (the most it can cost before the draw)
-      fees = []
-      for si in pool:
-         cv = result_values(c, si)
-         lv = max(1, min(c["rules"]["level_max"], value_of(c, m["level"], {**values, **cv})))
-         fees.append(fee_value(c, m, idx, values, cv, lv))
-      out["fee"] = max(fees)
+      if not out["chance"]:
+         return {**out, "status": "refused"}
+      # Only rules with a chance match: the draw gives one of them, or a refusal
+      out["level"], out["fee"] = result_level(c, m, values, None), uncertain_fee
    return out
+
+
+def result_level(c: Mapping[str, Any], m: Mapping[str, Any], values: Mapping[str, int], si: int | None) -> int:
+   """!The level of a result.
+   @param c       compile_battle() result
+   @param m       compiled method
+   @param values  input_values()
+   @param si      the result species' index, or None (not known yet: its parts read 0)
+   @return the level (1 to level_max)
+   """
+   rv = {k: 0 for k in input_scope_names(c, RESULT)} if si is None else result_values(c, si)
+   return max(1, min(c["rules"]["level_max"], value_of(c, m["level"], {**values, **rv})))
+
+
+def price(c: Mapping[str, Any], m: Mapping[str, Any], idx: int, values: Mapping[str, int], got: tuple[str, int],
+          pool: Sequence[int]) -> tuple[int, int]:
+   """!A matched result's level and fee.
+   @param c       compile_battle() result
+   @param m       compiled method
+   @param idx     its index
+   @param values  input_values()
+   @param got     rule_result()
+   @param pool    a random pick's candidates (species indices)
+   @return (level, fee): a random pick's fee is the highest over its candidates (the most it can cost before the
+           draw)
+   """
+   known = got[1] if got[0] != "random" else None
+   level = result_level(c, m, values, known)
+   if m["fee"] == NO_EXPR:
+      return level, 0
+   if known is not None:
+      return level, fee_value(c, m, idx, values, result_values(c, known), level)
+   return level, max((fee_value(c, m, idx, values, result_values(c, si), result_level(c, m, values, si))
+                      for si in pool), default=0)
 
 
 def fee_value(c: Mapping[str, Any], m: Mapping[str, Any], idx: int, values: Mapping[str, int],
@@ -1191,9 +1491,10 @@ def input_scope_names(c: Mapping[str, Any], prefix: str) -> list[str]:
    """!The names of a species' parts under a prefix (cand or result).
    @param c       compile_battle() result
    @param prefix  CANDIDATE or RESULT
-   @return the names (parts, then the species fields)
+   @return the names (parts, types, then the species fields)
    """
-   return [f"{prefix}.{p}" for p in INPUT_PARTS] + [f"{prefix}.{f['name']}" for f in c.get("species_fields", [])]
+   return [f"{prefix}.{p}" for p in INPUT_PARTS] + [f"{prefix}.{has_type_word(t)}" for t in c["names"]["types"]] + \
+      [f"{prefix}.{f['name']}" for f in c.get("species_fields", [])]
 
 
 def result_values(c: Mapping[str, Any], si: int) -> dict[str, int]:
@@ -1236,18 +1537,20 @@ def group_members(c: Mapping[str, Any], table: Mapping[str, Any], group: int) ->
 
 
 def rule_result(c: Mapping[str, Any], m: Mapping[str, Any], r: Mapping[str, Any], values: Mapping[str, int],
-                kinds: Sequence[int], pool_out: list[int] | None = None) -> tuple[str, int] | None:
+                kinds: Sequence[int], pool_out: list[int] | None = None,
+                records: Sequence[Mapping[str, int]] = ()) -> tuple[str, int] | None:
    """!What one result rule gives.
    @param c         compile_battle() result
    @param m         compiled method
    @param r         compiled rule
    @param values    input_values()
    @param kinds     species index per input
-   @param pool_out  the egg flags: receives a random pick's candidates (species indices), or None
+   @param pool_out  receives a random pick's candidates (species indices), or None
+   @param records   record_values() per input (a recipe's conditions read them)
    @return ("species", index), ("random", group) for a random pick, or None (no match)
    """
    if r["kind"] == "recipe":
-      return ("species", r["result"]) if recipe_matches(c, r["matchers"], kinds) else None
+      return ("species", r["result"]) if recipe_matches(c, r["matchers"], kinds, records) else None
    if r["kind"] == "expression":
       v = value_of(c, r["expr"], values)
       return ("species", v - 1) if 1 <= v <= len(c["species"]) else None

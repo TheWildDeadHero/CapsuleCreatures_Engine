@@ -3301,6 +3301,8 @@ class Compiler:
       self.step_effect_file = ""
       ## Where the field actions implicit declarations come from (diagnostics).
       self.field_action_file = ""
+      ## Where the errors of the combination methods' game state point.
+      self.combine_file = ""
       ## The script being compiled uses self switches (set while compiling it).
       self.uses_self = False
       ## ("flag" | "var", name) the world's map events and objects use (no "never used" warning).
@@ -3469,6 +3471,7 @@ class Compiler:
          self.bestiary = load_bestiary_names(Path(bestiary))
          self.deps.append(str(bestiary))
       self.field_action_file = f"{m.get('battle') or m.get('world')}: field_actions / flight_points"
+      self.combine_file = f"{m.get('battle')}: combine_methods"
       self.field = FieldPlaceholders(m, self.codepage, self.record_layout)
       # The save history (recorded save shapes; tools/save_shape.py), when the file exists
       if m.get(save_shape.HISTORY_KEY) is not None and not isinstance(m[save_shape.HISTORY_KEY], str):
@@ -5354,8 +5357,8 @@ class Compiler:
          self.used |= {("var", n) for n in ESCAPE_VARS}
          self.used |= {("flag", FLIGHT_FLAG_PREFIX + fp["name"])
                        for fp in (self.world_field or {}).get("flight_points", [])}
-         from battlec.field import game_refs
-         self.used |= set(game_refs(self.field_actions))   # the requirements read them
+      # The flags and variables the field actions' requirements and the combination methods' expressions read
+      self.used |= set(self.game_refs())
       # The step effects' counters (and their scripts' member / outcome variables)
       if self.step_effects:
          from battlec.field import MEMBER_STEP_VAR, OUTCOME_STEP_VAR, step_var_name
@@ -5639,17 +5642,27 @@ class Compiler:
                      ACTION_ASKS if a["ask"] else 0, a["name"]))
       return out
 
+   def game_refs(self) -> list[tuple[str, str]]:
+      """!The flags and variables the battle data reads, in its rules::field_state() order.
+      @return [(kind, name)] (tools/battlec/field.py game_refs())
+      """
+      from battlec.combine import expression_texts
+      from battlec.field import game_refs
+      return game_refs(self.field_actions, expression_texts([m["source"] for m in self.combine_methods]))
+
    def field_action_ref_records(self) -> list[tuple[int, int, str]]:
-      """!The flags and variables the field actions' requirements read (capsule::script::FieldActionRef, in
+      """!The flags and variables the battle data's expressions read (capsule::script::FieldActionRef, in
       tools/battlec/field.py game_refs() order: the battle data's rules::field_state() indices).
       @return [(id, kind (0 flag, 1 variable), name)]
       """
       from battlec.field import GAME_REF_KINDS, game_refs
+      of_actions = game_refs(self.field_actions)
       out = []
-      for kind, name in game_refs(self.field_actions):
+      for kind, name in self.game_refs():
          ids = self.flag_ids if kind == GAME_REF_KINDS[0] else self.var_ids
          if name not in ids:
-            self.err(f"{self.field_action_file}: a requirement reads {kind}.{name}, which the scripts do not declare")
+            reader = self.field_action_file if (kind, name) in of_actions else self.combine_file
+            self.err(f"{reader}: a requirement reads {kind}.{name}, which the scripts do not declare")
          out.append((ids.get(name, 0), GAME_REF_KINDS.index(kind), f"{kind}.{name}"))
       return out
 
@@ -5853,7 +5866,8 @@ class Compiler:
       """
       r = self.result
       v = r["field_action_vars"]
-      if not forced and not (r["field_actions"] or r["flight_points"] or v["member"] != NO_VAR or
+      if not forced and not (r["field_actions"] or r["field_action_refs"] or r["flight_points"] or
+                             v["member"] != NO_VAR or
                              any(x != NO_VAR for x in v["escape"]) or v["darkness"] != NO_VAR):
          return []
       arrays: list[str] = []
