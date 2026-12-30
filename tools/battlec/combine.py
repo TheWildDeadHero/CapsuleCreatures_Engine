@@ -55,6 +55,22 @@ is the manifest's. A method is {"name", "label", "kind", "inputs", "odds", "fee"
     input only, its moves in move slot order (e.g. one parent's egg moves); "push": true (default
     false) keeps the result's own moves first and learns the chosen ones after them in order, each pushing the
     first move out when the slots are full (a known one skipped; the ordered chooser then takes every candidate);
+  - lists: what the result inherits by choice besides its moves, at most MAX_LISTS, each from one stored role with
+    several elements: {"role": R, "entries": "values" | "places", "amounts": R2, "from": ROLE, "limit": N, "chooser":
+    "ordered" | "random" | "player", "fill": bool, "amount": EXPR, "names": NAMES}:
+      entries: "values" (a custom role; the default for one): a list of values, 0 is empty, each counts once; "places"
+      (a per-stat role, or a custom role of counters): one amount per place;
+      amounts (values only): the custom role with as many elements that has an amount beside each value;
+      from: the one slot's record it reads (default: every record given); limit: how many are taken (default the
+      role's elements); chooser: as for the moves; fill (default true): the result's own entries stay in what is left
+      over, false empties it;
+      amount: how much of an entry carries over (default entry.best; clamped to what the role holds); it also reads
+      result.*, result.level and entry.value (the value, or the place from 0), entry.best / entry.sum (the highest
+      amount an input has, all of them added; 1 each without amounts), entry.count (how many inputs have it),
+      entry.own (the result's own amount); a value with 0 or less and a place with less than 0 are not offered;
+      names: what menus call the entries: "numbers", "moves", "passives", "items", "species", "types" (the value N is
+      the N-th one) or a list of texts (default: a per-stat role's stats, else numbers);
+    they are picked in order after the logic and the moves; at most MAX_CANDIDATES entries are offered of one;
   - afterwards: "kept" or "consumed" (consumed inputs leave the party, boxes or bag after the result is placed);
     a slot may say otherwise for its own input;
   - held_items: where the items that consumed records hold go: "lost" (default: they leave with their record), "bag",
@@ -103,6 +119,7 @@ from .common import NONE8, NONE16, PAIR, Json, ManifestError, check_keys, ident,
 from .field import (FLAG_RANGE, GAME_REF_KINDS, LEAD_TRIGGER, PASSIVE_INPUT, VAR_RANGE, move_word,
                     passive_word)
 from .growth import MAX_RULES as MAX_GROWTH_RULES, WhenScope, compile_rule
+from .layout import PER_STAT_ROLES, role_info, role_max_value
 from .nursery import DEFAULT_CYCLE_STEPS, MAX_CYCLE_STEPS, egg_initializer, nursery_initializer
 
 ## Key of the methods in structure.json.
@@ -229,6 +246,30 @@ MAX_LABEL_CHARS = 16
 NAME = re.compile(r"[a-z][a-z0-9_]*\Z")
 ## Names a slot role may not take (the aggregates and prefixes of the expressions).
 RESERVED_ROLES = set(AGGREGATES) | {COUNT_INPUT, CANDIDATE, RESULT, "sp", "type"} | set(GAME_REF_KINDS)
+## A method's key: the lists its result inherits by choice; a list's keys.
+LISTS_KEY, LIST_ENTRIES_KEY, LIST_AMOUNTS_KEY, LIST_AMOUNT_KEY = "lists", "entries", "amounts", "amount"
+## Most lists of one method (capsule::combine::kMaxLists).
+MAX_LISTS = 4
+## Fewest elements of a role a list uses: with one there is nothing to choose.
+MIN_LIST_ELEMENTS = 2
+## Most elements of a role a list uses (capsule::combine::kMaxListElements).
+MAX_LIST_ELEMENTS = 16
+## What a list's role holds, in capsule::combine::ListEntries order.
+LIST_ENTRIES = ["values", "places"]
+## What a list's entries are called, in capsule::combine::ListNames order ("texts": the manifest's own).
+LIST_NAMES = ["numbers", "texts", "moves", "passives", "items", "species", "types"]
+## The kind of names a manifest gives as a list instead of its word.
+OWN_NAMES = "texts"
+## Most names a list gives its values.
+MAX_LIST_NAMES = 64
+## Widest role a list uses, bits (Combination keeps the values and amounts in 16).
+MAX_LIST_BITS = 16
+## The prefix of what a list's amount reads about one entry, and its parts in capsule::combine::ListEntry order.
+ENTRY, ENTRY_PARTS = "entry", ["value", "best", "sum", "count", "own"]
+## ListData::flags: the result's own entries stay in what is left over; the entries have an amount.
+LIST_FILL, LIST_HAS_AMOUNTS = 1, 2
+## No role (capsule::monster::kNoRole).
+NO_ROLE = 0xFF
 ## MethodData::flags: the result's own moves fill the slots the sources leave.
 FLAG_FILL = 1
 ## MethodData::flags: eggs may be inputs (seam).
@@ -258,7 +299,9 @@ STATUSES = ["ok", "wrong_count", "unfit", "incompatible", "refused", "not_immedi
 register_keys({
    "combine_method": {"name", "label", "kind", "inputs", "odds", "fee", "tables", "results", "level", "moves",
                       "afterwards", HELD_KEY, "delivery", "allow_eggs", "messages", "cycle_steps",
-                      RESULT_CHOOSER_KEY},
+                      RESULT_CHOOSER_KEY, LISTS_KEY},
+   "combine_list": {"role", LIST_ENTRIES_KEY, LIST_AMOUNTS_KEY, FROM_KEY, "limit", "chooser", "fill", LIST_AMOUNT_KEY,
+                    "names"},
    "combine_inputs": {"count", "slots"},
    "combine_slot": {"role", "requires", ITEM_KEY, QUANTITY_KEY, "afterwards"},
    "combine_value": {"value"},
@@ -431,6 +474,8 @@ def expression_texts(src: Json) -> list[str]:
          pick = part(rule, "pick")
          add(pick if isinstance(pick, str) else part(pick, "where"))
          add(part(rule, "expression"))
+      for lst in items(part(m, LISTS_KEY)):
+         add(part(lst, LIST_AMOUNT_KEY))
    return out
 
 
@@ -632,6 +677,23 @@ class CombineScope:
          self.result[f"{RESULT}.{f['name']}"] = ((0, f["max"]), ("result", "field", fi))
       ## The result's level (a fee only).
       self.result_level = {f"{RESULT}.level": ((1, level_max), ("result_level",))}
+      ## A list's entry (its amount only): set_entry().
+      self.entry: dict[str, tuple[tuple[int, int], tuple[Any, ...]]] = {}
+      ## Most records the method takes.
+      self.most_records = most
+
+   def set_entry(self, values: tuple[int, int], top: int) -> None:
+      """!Says what the entries of the list whose amount is compiled next are.
+      @param values  the lowest and the highest value or place
+      @param top     the highest amount a record has
+      @return None
+      """
+      if ENTRY in self.roles:
+         raise ManifestError(f"{self.where}: a method with {LISTS_KEY} has no slot role {ENTRY!r} (a list's amount "
+                             f"reads {ENTRY}.*)")
+      ranges = [values, (0, top), (0, top * self.most_records), (0, self.most_records), (0, top)]
+      ## The entry inputs of this list, each with its range.
+      self.entry = {f"{ENTRY}.{p}": (rng, (ENTRY, p)) for p, rng in zip(ENTRY_PARTS, ranges)}
 
    def _add(self, name: str, rng: tuple[int, int], access: tuple[Any, ...]) -> None:
       """!Adds one input (a second one of a name is an error: a role and a field of one name).
@@ -681,20 +743,20 @@ class CombineScope:
       if tail in self.type_words:
          if head == CANDIDATE and kind == "pick":
             return FLAG_RANGE, ("cand_type", self.type_words[tail])
-         if head == RESULT and kind in ("level", "fee"):
+         if head == RESULT and kind in ("level", "fee", ENTRY):
             return FLAG_RANGE, ("result_type", self.type_words[tail])
       return None
 
    def view(self, kind: str, text: str = "") -> tuple[dict[str, tuple[int, int]], dict[str, tuple[Any, ...]]]:
       """!The inputs of one kind of expression.
-      @param kind  "base", "pick" (with the candidate), "level" (with the result) or "fee" (with the result and its
-                   level)
+      @param kind  "base", "pick" (with the candidate), "level" (with the result), "fee" (with the result and its
+                   level) or ENTRY (with those and a list's entry)
       @param text  the expression (read_name() adds the names only it reads)
       @return (ranges, accessors)
       """
       ranges, access = dict(self.ranges), dict(self.access)
       extra = self.cand if kind == "pick" else {**self.result, **self.result_level} if kind == "fee" else \
-         self.result if kind == "level" else {}
+         self.result if kind == "level" else {**self.result, **self.result_level, **self.entry} if kind == ENTRY else {}
       for nm, (rng, acc) in extra.items():
          ranges[nm] = rng
          access[nm] = acc
@@ -732,6 +794,8 @@ def cpp_access(acc: tuple[Any, ...]) -> str:
       return f"combine::{'candidate' if k == 'cand_type' else 'result'}_has_type(in, {acc[1]})"
    if k == "game":
       return f"rules::field_state({acc[1]})"
+   if k == ENTRY:
+      return f"in.entry.{acc[1]}"
    if k == "count":
       return "static_cast<int32_t>(in.count)"
    if k in ("agg", "context"):
@@ -758,7 +822,7 @@ def compile_expr(text: Json, scope: CombineScope, kind: str, exprs: list[dict[st
    """!One combination expression, appended to the expression list.
    @param text   the expression
    @param scope  the method's CombineScope
-   @param kind   "base", "pick" or "fee"
+   @param kind   CombineScope.view()'s kind
    @param exprs  the expression list (appended to; an expression's id is its index)
    @param owner  what it belongs to (the C++ comment)
    @param where  location
@@ -1086,6 +1150,135 @@ def compile_moves(src: Json, move_slots: int, where: str, roles: Sequence[str] =
    return {"sources": out, "limit": limit, "chooser": chooser, "fill": fill, "push": push}
 
 
+def list_counts(layout: Mapping[str, Any]) -> dict[str, int]:
+   """!The roles a result can inherit as a list: stored per-stat and custom ones.
+   @param layout  compiled layout
+   @return role -> its elements
+   """
+   counts: dict[str, int] = {}
+   for name in [*PER_STAT_ROLES, *layout["custom_ids"]]:
+      info = role_info(layout, name)
+      if info is None:
+         continue
+      _rid, bits, elements = info
+      if MIN_LIST_ELEMENTS <= elements <= MAX_LIST_ELEMENTS and bits <= MAX_LIST_BITS:
+         counts[name] = elements
+   return counts
+
+
+def list_roles(src: Json, layout: Mapping[str, Any], where: str) -> tuple[str, tuple[int, int], tuple[int, int] | None]:
+   """!Checks the roles of one list.
+   @param src     the list
+   @param layout  compiled layout
+   @param where   location
+   @return (one of LIST_ENTRIES, (the role's id, its elements), (the amounts' id, the highest amount) or None)
+   @throws ManifestError for a role that is no list, or amounts that do not lie beside it
+   """
+   custom = layout["custom_ids"]
+   counts = list_counts(layout)
+   role = src.get("role")
+   if role not in counts:
+      raise ManifestError(f"{where}.role: a stored per-stat or custom role of {MIN_LIST_ELEMENTS} to "
+                          f"{MAX_LIST_ELEMENTS} elements of at most {MAX_LIST_BITS} bits "
+                          f"({', '.join(counts) or 'the layout has none'})")
+   rid, count = role_info(layout, role)[0], counts[role]
+   entries = src.get(LIST_ENTRIES_KEY, LIST_ENTRIES[0] if role in custom else LIST_ENTRIES[1])
+   if entries not in LIST_ENTRIES or (role not in custom and entries != LIST_ENTRIES[1]):
+      raise ManifestError(f"{where}.{LIST_ENTRIES_KEY}: one of {', '.join(LIST_ENTRIES)} (a per-stat role: "
+                          f"{LIST_ENTRIES[1]})")
+   amounts = src.get(LIST_AMOUNTS_KEY)
+   if amounts is None:
+      return entries, (rid, count), None
+   if entries != LIST_ENTRIES[0]:
+      raise ManifestError(f"{where}.{LIST_AMOUNTS_KEY}: the places are amounts themselves; only a list of values has "
+                          f"amounts beside it")
+   if amounts == role or amounts not in custom or counts.get(amounts) != count:
+      raise ManifestError(f"{where}.{LIST_AMOUNTS_KEY}: another custom role of {count} elements")
+   return entries, (rid, count), (role_info(layout, amounts)[0], role_max_value(layout, amounts))
+
+
+def list_names(src: Json, stats: Sequence[Mapping[str, Any]], places: int | None, enc: Any,
+               where: str) -> tuple[str, list[str], list[Any]]:
+   """!What the entries of a list are called.
+   @param src     its names (None: the default)
+   @param stats   compiled stats of a per-stat role's places, else none
+   @param places  how many places it has, or None for a list of values
+   @param enc     this compile's text encoders
+   @param where   location
+   @return (one of LIST_NAMES, the names, their texts' codes)
+   """
+   if src is None:
+      return (OWN_NAMES, [st["name"] for st in stats], [st["label"] for st in stats]) if stats else \
+         (LIST_NAMES[0], [], [])
+   if isinstance(src, str) and src in LIST_NAMES and src != OWN_NAMES:
+      return src, [], []
+   if not isinstance(src, list) or not 1 <= len(src) <= MAX_LIST_NAMES or \
+         any(not isinstance(x, str) or not 1 <= len(x) <= MAX_LABEL_CHARS for x in src):
+      words = ", ".join(x for x in LIST_NAMES if x != OWN_NAMES)
+      raise ManifestError(f"{where}: one of {words}, or a list of 1 to {MAX_LIST_NAMES} texts of at most "
+                          f"{MAX_LABEL_CHARS} characters")
+   if places is not None and len(src) != places:
+      raise ManifestError(f"{where}: a name for each of the {places} places")
+   return OWN_NAMES, list(src), [enc.text(text, f"{where}[{k}]") for k, text in enumerate(src)]
+
+
+def compile_lists(src: Json, layout: Mapping[str, Any], rec: Mapping[str, Any], scope: CombineScope,
+                  exprs: list[dict[str, Any]], stats: Sequence[Mapping[str, Any]], enc: Any,
+                  where: str) -> list[dict[str, Any]]:
+   """!The lists a method's result inherits by choice.
+   @param src     its lists section (None: none)
+   @param layout  compiled layout
+   @param rec     the method (method_records())
+   @param scope   its scope
+   @param exprs   the expression list
+   @param stats   compiled stats (a per-stat role's names)
+   @param enc     this compile's text encoders
+   @param where   location
+   @return [{"role", "rid", "count", "entries", "amounts" (a role or None), "amounts_rid", "top" (the highest amount),
+           "from", "from_slot", "limit", "chooser", "fill", "amount" (expression id), "name_kind", "names", "codes"}]
+   """
+   src = [] if src is None else src
+   if not isinstance(src, list) or len(src) > MAX_LISTS:
+      raise ManifestError(f"{where}: a list of at most {MAX_LISTS} lists")
+   places = {role: place for role, place in zip(rec["roles"], rec["records"]) if place is not None}
+   out: list[dict[str, Any]] = []
+   used: set[str] = set()
+   for k, s in enumerate(src):
+      w = f"{where}[{k}]"
+      check_keys(s, "combine_list", w)
+      entries, (rid, count), beside = list_roles(s, layout, w)
+      mine = {s["role"], s.get(LIST_AMOUNTS_KEY)} - {None}
+      if mine & used:
+         raise ManifestError(f"{w}: {', '.join(sorted(mine & used))} is in another list of the method already")
+      used |= mine
+      by_place = entries == LIST_ENTRIES[1]
+      role_top = role_max_value(layout, s["role"])
+      top = role_top if by_place else beside[1] if beside is not None else 1
+      from_role = s.get(FROM_KEY)
+      if from_role is not None and from_role not in places:
+         raise ManifestError(f"{w}.{FROM_KEY}: a slot role of the method that takes a record "
+                             f"({', '.join(places) or 'none'})")
+      chooser, fill = s.get("chooser", CHOOSERS[0]), s.get("fill", True)
+      if chooser not in CHOOSERS:
+         raise ManifestError(f"{w}.chooser: one of {', '.join(CHOOSERS)}")
+      if not isinstance(fill, bool):
+         raise ManifestError(f"{w}.fill: true or false")
+      amount = NO_EXPR
+      if s.get(LIST_AMOUNT_KEY) is not None:
+         scope.set_entry((0, count - 1) if by_place else (1, role_top), top)
+         amount = compile_expr(s[LIST_AMOUNT_KEY], scope, ENTRY, exprs, f"{rec['name']} {s['role']} amount",
+                               f"{w}.{LIST_AMOUNT_KEY}")
+      kind, names, codes = list_names(s.get("names"), stats if s["role"] in PER_STAT_ROLES else [],
+                                      count if by_place else None, enc, f"{w}.names")
+      out.append({"role": s["role"], "rid": rid, "count": count, LIST_ENTRIES_KEY: entries,
+                  LIST_AMOUNTS_KEY: s.get(LIST_AMOUNTS_KEY),
+                  "amounts_rid": beside[0] if beside is not None else NO_ROLE,
+                  "top": top, "from": from_role, "from_slot": places[from_role] if from_role is not None else ANY_INPUT,
+                  "limit": integer(s.get("limit", count), 1, count, f"{w}.limit"), "chooser": chooser, "fill": fill,
+                  LIST_AMOUNT_KEY: amount, "name_kind": kind, "names": names, "codes": codes})
+   return out
+
+
 def combine_moves_of(entries: Sequence[Json], species: Sequence[Mapping[str, Any]], moves: Sequence[str],
                      where: str) -> list[list[int]]:
    """!Each species' combine_moves (battle.json species[].combine_moves), in the compiled species' order.
@@ -1135,7 +1328,8 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
                     species_fields: Sequence[Mapping[str, Any]], names: Mapping[str, Any],
                     transform: Mapping[str, Any], rules: Mapping[str, Any], limits: Mapping[str, int],
                     messages: Sequence[str | None], enc: Any, swhere: str, where: str,
-                    refs: Sequence[tuple[str, str]] = ()) -> dict[str, Any]:
+                    refs: Sequence[tuple[str, str]] = (),
+                    stats: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
    """!The structure's combination methods with their rules (the slots' requirements and the recipes' conditions
    appended to the growth rules).
    @param b               the merged battle manifest
@@ -1151,6 +1345,7 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
    @param swhere          location of the structure manifest
    @param where           location of battle.json
    @param refs            the flags and variables the expressions read (field.game_refs(), the bank's order)
+   @param stats           compiled stats (what menus call a per-stat role's places)
    @return {"methods", "exprs", "combine_moves" (per species), "base" (per species), "slot_roles", "scope" (what a
            condition over one input reads, or None without methods)}
    """
@@ -1277,6 +1472,7 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
          raise ManifestError(f"{w}.cycle_steps: only a method delivering eggs counts egg cycles")
       cycle = integer(m.get("cycle_steps", DEFAULT_CYCLE_STEPS), 1, MAX_CYCLE_STEPS, f"{w}.cycle_steps")
       moves = compile_moves(m.get("moves"), layout["move_slots"], f"{w}.moves", rec["roles"], rec["records"])
+      lists = compile_lists(m.get(LISTS_KEY), layout, rec, scope, exprs, stats, enc, f"{w}.{LISTS_KEY}")
       flags = (FLAG_FILL if moves["fill"] else 0) | (FLAG_ALLOW_EGGS if eggs else 0) | \
          (FLAG_PUSH if moves["push"] else 0)
       methods.append({**{k: rec[k] for k in ("name", "label", "kind", "min", "max", "roles", "records")},
@@ -1285,7 +1481,7 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
                       "requires": [sl.get("requires") for sl in rec["slots"]], "odds": odds, "fee": fee,
                       "level": level, "tables": tables, "rules": rules_out, "afterwards": after,
                       RESULT_CHOOSER_KEY: chooser,
-                      "delivery": delivery, "allow_eggs": eggs, "moves": moves, "flags": flags,
+                      "delivery": delivery, "allow_eggs": eggs, "moves": moves, LISTS_KEY: lists, "flags": flags,
                       "cycle_steps": cycle if delivery == "egg" else 0,
                       "messages": message_ids(m.get("messages"), messages, f"{w}.messages"),
                       "message_keys": dict(m.get("messages") or {})})
@@ -1424,9 +1620,30 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
    # the labels
    for k, m in enumerate(methods):
       L.append(f"const text::Code kLabel{k}[] = {{{', '.join(f'0x{x:02X}' for x in m['label_text'])}}};")
+   # ListData {names, amount, name count, role, amounts, from, limit, chooser, entries, names' kind, flags}
+   rows = []
+   for m in methods:
+      for q, l in enumerate(m[LISTS_KEY]):
+         texts = "nullptr"
+         if l["codes"]:
+            texts = f"kNames{len(rows)}"
+            for j, codes in enumerate(l["codes"]):
+               L.append(f"const text::Code k{texts[1:]}Text{j}[] = {{{', '.join(f'0x{x:02X}' for x in codes)}}};")
+            L.append(f"const text::Code* const {texts}[] = "
+                     f"{{{', '.join(f'k{texts[1:]}Text{j}' for j in range(len(l['codes'])))}}};")
+         amounts = l[LIST_AMOUNTS_KEY] is not None or l[LIST_ENTRIES_KEY] == LIST_ENTRIES[1]
+         rows.append(f"    {{{texts}, 0x{l[LIST_AMOUNT_KEY]:04X}, {len(l['codes'])}, 0x{l['rid']:02X}, "
+                     f"0x{l['amounts_rid']:02X}, 0x{l['from_slot']:02X}, {l['limit']}, "
+                     f"static_cast<Chooser>({CHOOSERS.index(l['chooser'])}), "
+                     f"static_cast<ListEntries>({LIST_ENTRIES.index(l[LIST_ENTRIES_KEY])}), "
+                     f"static_cast<ListNames>({LIST_NAMES.index(l['name_kind'])}), "
+                     f"{(LIST_FILL if l['fill'] else 0) | (LIST_HAS_AMOUNTS if amounts else 0)}}},   "
+                     f"// {m['name']} list {q}: {l['role']}")
+   if rows:
+      L += ["const ListData kLists[] = {", *rows, "};"]
    # MethodData
    L.append("const MethodData kMethods[] = {")
-   first_slot = first_rule = 0
+   first_slot = first_rule = first_list = 0
    for k, m in enumerate(methods):
       mv = m["moves"]
       srcs = [f"{{static_cast<MoveSource>({MOVE_SOURCES.index(s['kind'])}), {s['limit']}, "
@@ -1441,14 +1658,15 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
                f"static_cast<Chooser>({CHOOSERS.index(mv['chooser'])}), {m['min']}, {m['max']}, {mv['limit']}, "
                f"{len(mv['sources'])}, {m['flags']}, static_cast<HeldItems>({HELD_ITEMS.index(m[HELD_KEY])}), "
                f"static_cast<ResultChooser>({RESULT_CHOOSERS.index(m[RESULT_CHOOSER_KEY])}), "
-               f"{{{', '.join(srcs)}}}, {{{msgs}}}, {m['cycle_steps']}}},   "
+               f"{{{', '.join(srcs)}}}, {{{msgs}}}, {m['cycle_steps']}, {first_list}, {len(m[LISTS_KEY])}}},   "
                f"// {m['name']}")
       first_slot += len(m["slots"])
       first_rule += len(m["rules"])
+      first_list += len(m[LISTS_KEY])
    if not methods:
       L.append("    {nullptr, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0, MethodKind::Immediate, Delivery::Immediate, "
                "Afterwards::Kept, Chooser::Ordered, 2, 2, 1, 0, 0, HeldItems::Lost, ResultChooser::First, {}, {}, "
-               "0},")
+               "0, 0, 0},")
    L.append("};")
    # combine moves: offsets per species (count + 1), then the moves
    moves = cb["combine_moves"]
@@ -1469,7 +1687,8 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
          f"    kMethods, kSlots, kRules, kMatchers, kTables, kCells, kMoveFirst, kMoves, kBase, kItems, "
          f"{len(cb['base'])}, {len(methods)},",
          f"    {eggs},",
-         f"    {nursery_initializer(cb.get('nursery'))}",
+         f"    {nursery_initializer(cb.get('nursery'))},",
+         f"    {'kLists' if rows else 'nullptr'}",
          "};", "", "} // namespace capsule::combine", ""]
    return L
 
@@ -2034,3 +2253,81 @@ def move_candidates(c: Mapping[str, Any], name: str, result: str, records: Seque
          out.append(x)
          taken += 1
    return [moves[x] for x in out]
+
+
+def list_elements(c: Mapping[str, Any], role: str, value: Any, count: int) -> list[int]:
+   """!A role's elements of a record dict.
+   @param c      compile_battle() result
+   @param role   the role
+   @param value  what the record dict has for it: a list, a per-stat role's {stat: value}, or None
+   @param count  how many elements it has
+   @return count numbers (0 where nothing is given)
+   """
+   if isinstance(value, Mapping):
+      value = [value.get(st["name"], 0) for st in c["stats"]]
+   given = [int(x) for x in value or []] if role is not None else []
+   return (given + [0] * count)[:count]
+
+
+def list_name(c: Mapping[str, Any], entry_list: Mapping[str, Any], value: int) -> str:
+   """!What a list's entry is called.
+   @param c           compile_battle() result
+   @param entry_list  the compiled list
+   @param value       the value, or the place from 0
+   @return its name (its number without one)
+   """
+   number = value + 1 if entry_list[LIST_ENTRIES_KEY] == LIST_ENTRIES[1] else value
+   kind = entry_list["name_kind"]
+   names = entry_list["names"] if kind == OWN_NAMES else [] if kind == LIST_NAMES[0] else \
+      [sp["name"] for sp in c["species"]] if kind == "species" else c["names"][kind]
+   return names[number - 1] if 1 <= number <= len(names) else str(number)
+
+
+def list_candidates(c: Mapping[str, Any], name: str, result: str, records: Sequence[Mapping[str, Any]],
+                    context: Mapping[str, Any] | None = None,
+                    game: Mapping[str, int] | None = None) -> list[dict[str, Any]]:
+   """!What each of a method's lists offers for a result (Combination's candidates before the chooser). The result's
+   own entries are a new record's: a custom role's default, else 0 (what the logic writes is not known here).
+   @param c        compile_battle() result
+   @param name     the method's name
+   @param result   the result species' name
+   @param records  the inputs (a list's role: its elements, or {stat: value}; items are passed over)
+   @param context  context values (input_values())
+   @param game     the flags and variables (input_values())
+   @return per list {"role", "limit", "chooser", "entries" [{"value", "name", "amount"}]}
+   """
+   _idx, m = method_of(c, name)
+   si = [sp["name"] for sp in c["species"]].index(result)
+   values = input_values(c, m, records, context, game)
+   values = {**values, **result_values(c, si), f"{RESULT}.level": result_level(c, m, values, si)}
+   given = [r for r, place in zip(records, m["records"]) if place is not None]
+   defaults = {x["name"]: x["default"] for x in c["layout"]["custom"]}
+   out = []
+   for l in m[LISTS_KEY]:
+      count, amounts, by_place = l["count"], l[LIST_AMOUNTS_KEY], l[LIST_ENTRIES_KEY] == LIST_ENTRIES[1]
+
+      def held(rec: Mapping[str, Any], value: int, l: Mapping[str, Any] = l) -> int:
+         """!What a record has of an entry."""
+         have = list_elements(c, l["role"], rec.get(l["role"]), l["count"])
+         if l[LIST_ENTRIES_KEY] == LIST_ENTRIES[1]:
+            return have[value]
+         beside = list_elements(c, l[LIST_AMOUNTS_KEY], rec.get(l[LIST_AMOUNTS_KEY]), l["count"]) \
+            if l[LIST_AMOUNTS_KEY] is not None else [1] * l["count"]
+         return max([a for v, a in zip(have, beside) if v == value], default=0)
+      own = {role: [defaults.get(role, 0)] * count for role in (l["role"], amounts) if role is not None}
+      read = [r for k, r in enumerate(given) if l["from"] is None or k == l["from_slot"]]
+      entries: list[dict[str, Any]] = []
+      seen: set[int] = set()
+      for r in read:
+         for value in range(count) if by_place else list_elements(c, l["role"], r.get(l["role"]), count):
+            if value in seen or (value == 0 and not by_place) or len(entries) >= MAX_CANDIDATES:
+               continue
+            seen.add(value)
+            got = [held(x, value) for x in read]
+            parts = [value, max(got), sum(got), sum(a > 0 for a in got), held(own, value)]
+            amount = parts[1] if l[LIST_AMOUNT_KEY] == NO_EXPR else \
+               value_of(c, l[LIST_AMOUNT_KEY], {**values, **{f"{ENTRY}.{p}": v for p, v in zip(ENTRY_PARTS, parts)}})
+            if amount >= (0 if by_place else 1):
+               entries.append({"value": value, "name": list_name(c, l, value), "amount": min(amount, l["top"])})
+      out.append({"role": l["role"], "limit": l["limit"], "chooser": l["chooser"], "entries": entries})
+   return out

@@ -11,7 +11,8 @@ namespace capsule::combine
 const CombineData kCombine = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0,
                               // B2: no eggs, no nursery
                               {nullptr, 0, 0, 0, monster::kNoRole, monster::kNoRole, kNoField, kNoField, kNoStepEffect, 0},
-                              {0, 0, 0, kNoStepEffect, 0, {0, 0}}};
+                              {0, 0, 0, kNoStepEffect, 0, {0, 0}},
+                              nullptr};
 
 } // namespace capsule::combine
 

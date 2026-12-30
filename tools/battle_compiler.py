@@ -433,6 +433,12 @@ from battlec.combine import (COMBINE_KEY, KINDS as COMBINE_KINDS, IMMEDIATE as C
                              RESULT_CHOOSERS as COMBINE_RESULT_CHOOSERS, EVERY as COMBINE_EVERY,
                              WEIGHT_KEY as COMBINE_WEIGHT_KEY, MAX_WEIGHT as COMBINE_MAX_WEIGHT,
                              MAX_OPTIONS as COMBINE_MAX_OPTIONS,
+                             LISTS_KEY as COMBINE_LISTS_KEY, MAX_LISTS as COMBINE_MAX_LISTS,
+                             MAX_LIST_ELEMENTS as COMBINE_MAX_LIST_ELEMENTS, MAX_LIST_BITS as COMBINE_MAX_LIST_BITS,
+                             LIST_ENTRIES as COMBINE_LIST_ENTRIES, LIST_NAMES as COMBINE_LIST_NAMES,
+                             OWN_NAMES as COMBINE_OWN_NAMES, ENTRY as COMBINE_ENTRY,
+                             ENTRY_PARTS as COMBINE_ENTRY_PARTS, list_candidates as combine_list_candidates,
+                             list_counts as combine_list_roles, PER_STAT_ROLES as COMBINE_PER_STAT_ROLES,
                              is_item_slot as combine_is_item_slot, record_places as combine_record_places,
                              ANY_MATCHER as COMBINE_ANY_MATCHER, DEFAULT_OUT_OF as COMBINE_DEFAULT_OUT_OF,
                              MAX_OUT_OF as COMBINE_MAX_OUT_OF, has_type_word as combine_has_type_word,
@@ -731,7 +737,7 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
    # B1: the combination methods (each slot's requirement and recipe condition one more growth rule, after the field
    # actions')
    combine = compile_combine(b, layout, species, species_fields, names, transform, rules, limits, message_names,
-                             enc, swhere, where, field["actions"]["refs"])
+                             enc, swhere, where, field["actions"]["refs"], stats)
    # B2: eggs (with the systems' refusal flags) and the nursery that runs the nursery method
    combine["eggs"] = compile_eggs(b, layout, species, species_fields, step_effects, combine, enc, swhere)
    # C9: the egg role transfers under the eggs' transfer name; a build without eggs still says what it does with one

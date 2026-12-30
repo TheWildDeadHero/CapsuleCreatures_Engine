@@ -3,7 +3,8 @@
 /// from the party through the text box's paged menu (script::menu; "Combine" ends the picks once the method has
 /// enough), asks "A + B -> C?" with yes / no from the preview, then (yes) builds the combine::Combination over the
 /// attached State, lets the player pick the moves when the method's chooser is the player's (the candidates and
-/// "Done"), places the result and shows the State's queued texts (the logic's, the method's messages) one by one.
+/// "Done"), then from each list the player chooses from ("NAME 30": an entry with its amount), places the result and
+/// shows the State's queued texts (the logic's, the method's messages) one by one.
 /// `combine run` skips the input menu and the question. A game replaces this file's functions by defining them.
 /// A method whose results the player picks lists them in a menu ("?" for a random pick): before the question when the
 /// preview leaves nothing to draw, else after yes, once the Combination made its draws.
@@ -19,6 +20,7 @@
 #include "capsule/script/menu.h"
 #include "capsule/script/port.h"
 
+#include <iterator>
 #include <new>
 
 namespace capsule::script::combine
@@ -36,7 +38,7 @@ constexpr int kLineCodes = 128;
 constexpr int kBoxTextColumns = 28;
 /// The menu entry that ends the picks.
 constexpr uint8_t kCombineEntry = 0xFE;
-/// The menu entry that ends the move picks.
+/// The menu entry that ends the picks of moves or from a list.
 constexpr uint8_t kDoneEntry = 0xFD;
 /// Most entries of a menu (the party and Combine, the move candidates and Done).
 constexpr int kMaxEntries = cb::kMaxCandidates + 1;
@@ -54,7 +56,7 @@ constexpr auto kAsk = text::encode("?");
 constexpr auto kSpace = text::encode(" ");
 /// The option that ends the picks.
 constexpr auto kCombineText = text::encode("Combine");
-/// The option that ends the move picks.
+/// The option that ends the picks of moves or from a list.
 constexpr auto kDoneText = text::encode("Done");
 /// The question's result while a random pick is not drawn yet (C9).
 constexpr auto kUnknownText = text::encode("?");
@@ -68,7 +70,7 @@ enum class Step : uint8_t
    Ask,        ///< The question is typing.
    Answer,     ///< The yes / no is open.
    Results,    ///< The menu of the results is open.
-   Moves,      ///< The move menu is open.
+   Choices,    ///< The menu of moves or of a list is open.
    Texts,      ///< The queued texts are shown.
    Finished,   ///< Over: the next poll answers the result.
 };
@@ -284,13 +286,12 @@ void fill_items(int index, text::Code* out)
    option(index < g.item_entries ? item_name(bag_item(index, nullptr)) : kCombineText.codes, out);
 }
 
-/// Appends a number to the line.
-/// @param at     where the line ends now (moved)
-/// @param value  the number (16 bits)
-void append_number(int& at, uint32_t value)
+/// Writes a number's digits.
+/// @param value        the number (16 bits)
+/// @param[out] digits  kQuantityDigits + 1 codes, written into their end
+/// @return the first digit
+int write_number(uint32_t value, text::Code* digits)
 {
-   // the digits from the last one, written into the buffer's end
-   text::Code digits[kQuantityDigits + 1] = {};
    int first = kQuantityDigits;
    digits[first] = text::kCodeEnd;
    do
@@ -298,6 +299,16 @@ void append_number(int& at, uint32_t value)
       digits[--first] = static_cast<text::Code>('0' + value % kDecimal);
       value /= kDecimal;
    } while (value > 0 && first > 0);
+   return first;
+}
+
+/// Appends a number to the line.
+/// @param at     where the line ends now (moved)
+/// @param value  the number (16 bits)
+void append_number(int& at, uint32_t value)
+{
+   text::Code digits[kQuantityDigits + 1] = {};
+   const int first = write_number(value, digits);
    append(at, digits + first);
 }
 
@@ -310,15 +321,94 @@ void fill_pick(int index, text::Code* out)
    option(e == kCombineEntry ? kCombineText.codes : species_name(g.party->members[e]), out);
 }
 
-/// The move menu's entry texts.
+/// A name of one of the battle's tables, by an entry's number.
+/// @param table   the table (each row has a name)
+/// @param count   its rows
+/// @param number  the number (1: the first row)
+/// @return the name, or nullptr past the end
+template <typename Row>
+const text::Code* row_name(const Row* table, int count, int number)
+{
+   return number >= 1 && number <= count ? table[number - 1].name : nullptr;
+}
+
+/// What a list's entry is called.
+/// @param list    the list
+/// @param number  the entry's number (its value, or its place from 1)
+/// @return its name, or nullptr (its number is shown)
+const text::Code* entry_name(const cb::ListData& list, int number)
+{
+   const battle::BattleData& data = battle::kData;
+   switch (list.name_kind)
+   {
+   case cb::ListNames::Texts:
+      return number >= 1 && number <= list.name_count ? list.names[number - 1] : nullptr;
+   case cb::ListNames::Moves:
+      return row_name(data.moves, data.move_count, number);
+   case cb::ListNames::Passives:
+      return row_name(data.passives, data.passive_count, number);
+   case cb::ListNames::Items:
+      return row_name(data.items, data.item_count, number + 1);   // the item 0 is "none"
+   case cb::ListNames::Species:
+      return row_name(data.species, data.species_count, number);
+   case cb::ListNames::Types:
+      return row_name(data.types, data.type_count, number);
+   default:
+      return nullptr;
+   }
+}
+
+/// Adds a space (after something) and a number to an option.
+/// @param value  the number (16 bits)
+/// @param out    the option (what does not fit is left out)
+void option_number(uint32_t value, text::Code* out)
+{
+   text::Code digits[kQuantityDigits + 1] = {};
+   const text::Code* const parts[] = {kSpace.codes, digits + write_number(value, digits)};
+   int at = 0;
+   while (out[at] != text::kCodeEnd)
+   {
+      ++at;
+   }
+   for (int p = at > 0 ? 0 : 1; p < static_cast<int>(std::size(parts)); ++p)
+   {
+      for (int k = 0; parts[p][k] != text::kCodeEnd && at < menu::kOptionCodes - 1; ++k)
+      {
+         out[at++] = parts[p][k];
+      }
+   }
+   out[at] = text::kCodeEnd;
+}
+
+/// The entry texts of the menu of moves or of a list ("NAME 30" where the entries have an amount).
 /// @param index  entry
 /// @param out    its option text
-void fill_moves(int index, text::Code* out)
+void fill_choices(int index, text::Code* out)
 {
    const uint8_t e = g.entries[index];
-   const uint16_t mv = e == kDoneEntry ? monster::kNoMove : running().candidate(e);
-   option(e == kDoneEntry ? kDoneText.codes : mv < battle::kData.move_count ? battle::kData.moves[mv].name : nullptr,
-          out);
+   if (e == kDoneEntry)
+   {
+      option(kDoneText.codes, out);
+      return;
+   }
+   const uint16_t value = running().candidate(e);
+   const cb::ListData* list = running().list();
+   if (list == nullptr)
+   {
+      option(value < battle::kData.move_count ? battle::kData.moves[value].name : nullptr, out);
+      return;
+   }
+   const int number = value + (list->entries == cb::ListEntries::Places ? 1 : 0);
+   const text::Code* name = entry_name(*list, number);
+   option(name, out);
+   if (name == nullptr)
+   {
+      option_number(static_cast<uint32_t>(number), out);
+   }
+   if ((list->flags & cb::kListAmounts) != 0)
+   {
+      option_number(running().candidate_amount(e), out);
+   }
 }
 
 /// The result menu's entry texts.
@@ -354,8 +444,8 @@ void place_now()
    texts_then(st == cb::Status::Ok ? kCombineDone : kCombineRefused);
 }
 
-/// Opens the move menu: the candidates not chosen yet, then Done.
-void open_moves()
+/// Opens the menu of moves or of a list: the candidates not chosen yet, then Done.
+void open_choices()
 {
    cb::Combination& c = running();
    g.entry_count = 0;
@@ -367,8 +457,8 @@ void open_moves()
       }
    }
    g.entries[g.entry_count++] = kDoneEntry;
-   menu::open(g.menu, g.entry_count, fill_moves);
-   g.step = Step::Moves;
+   menu::open(g.menu, g.entry_count, fill_choices);
+   g.step = Step::Choices;
 }
 
 /// The results after the draws: the one chosen already, else the menu (a weighted draw without menus).
@@ -419,7 +509,7 @@ void go_on()
       }
       else
       {
-         open_moves();
+         open_choices();
          return;
       }
    }
@@ -830,7 +920,7 @@ int16_t poll()
       }
       return kCombineRunning;
    }
-   case Step::Moves:
+   case Step::Choices:
    {
       const int32_t a = menu::poll(g.menu);
       if (a == menu::kWaiting)
@@ -848,7 +938,7 @@ int16_t poll()
       }
       if (c.stage() == cb::Stage::Choosing)
       {
-         open_moves();
+         open_choices();
       }
       else
       {

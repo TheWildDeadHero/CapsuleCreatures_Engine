@@ -47,6 +47,10 @@ inline constexpr int kMaxMoveSources = 4;
 inline constexpr int kMaxCandidates = 16;
 /// Most results one combination offers (combine.py MAX_OPTIONS); the ones after them are left out.
 inline constexpr int kMaxOptions = 16;
+/// Most lists of one method besides the moves (combine.py MAX_LISTS).
+inline constexpr int kMaxLists = 4;
+/// Most elements of a role a list uses (combine.py MAX_LIST_ELEMENTS).
+inline constexpr int kMaxListElements = 16;
 /// No expression (a rule without `when`, `chance` or `weight`, a method without odds or fee, a pick without where).
 inline constexpr uint16_t kNoExpr = 0xFFFF;
 /// No growth rule (a slot without a requirement).
@@ -158,6 +162,31 @@ enum class MoveSource : uint8_t
    SharedLevelUp,   ///< Moves of the result's learnset every input knows.
    TeachableKnown,  ///< The result's teachable moves an input knows.
 };
+
+/// What a list's role holds (combine.py LIST_ENTRIES).
+enum class ListEntries : uint8_t
+{
+   Values,   ///< A list of values (0: empty), each of them once; an amount may lie beside each (ListData::amounts).
+   Places,   ///< One amount per place (a per-stat role, a custom role of counters).
+};
+
+/// What a list's entries are called on screen (combine.py LIST_NAMES).
+enum class ListNames : uint8_t
+{
+   Numbers,    ///< Their number (Places: from 1).
+   Texts,      ///< The manifest's own names (ListData::names).
+   Moves,      ///< The battle's moves (the entry 1 is the first one).
+   Passives,   ///< Its passives.
+   Items,      ///< Its items.
+   Species,    ///< Its species.
+   Types,      ///< Its types.
+};
+
+/// @name ListData::flags
+///@{
+inline constexpr uint8_t kListFill = 1;     ///< The result's own entries stay where nothing chosen takes their place.
+inline constexpr uint8_t kListAmounts = 2;  ///< Its entries have an amount (menus show it).
+///@}
 
 /// A result rule's kind (combine.py RULE_KINDS).
 enum class RuleKind : uint8_t
@@ -291,6 +320,23 @@ struct MoveSourceData
 };
 CAPSULE_POD(MoveSourceData, 4);
 
+/// One list a result inherits by choice, besides its moves.
+struct ListData
+{
+   const text::Code* const* names;   ///< Texts: name_count names, else nullptr.
+   uint16_t amount;                  ///< How much of an entry carries over (rules::combine_value() id, with the entry),
+                                     ///< or kNoExpr (the highest amount an input has).
+   uint8_t name_count;               ///< Texts: how many.
+   monster::RoleId role;             ///< The role the entries are in.
+   monster::RoleId amounts;          ///< Values: the role with an amount beside each of them, or monster::kNoRole.
+   uint8_t from;                     ///< The one record it reads (SlotData::record), or kAnyInput.
+   uint8_t limit;                    ///< Most entries the chooser gives.
+   Chooser chooser;                  ///< Who picks them.
+   ListEntries entries;              ///< What the role holds.
+   ListNames name_kind;              ///< What the entries are called.
+   uint8_t flags;                    ///< kListFill, kListAmounts.
+};
+
 /// One combination method.
 struct MethodData
 {
@@ -315,6 +361,8 @@ struct MethodData
    MoveSourceData sources[kMaxMoveSources];        ///< The move sources, in order.
    uint8_t messages[static_cast<int>(Moment::NUM_MOMENTS)];   ///< Message id per moment, or kNoMessage.
    uint16_t cycle_steps;                           ///< B2, egg delivery: steps of one egg cycle (else 0).
+   uint8_t first_list;                             ///< First of its lists (CombineData::lists).
+   uint8_t list_count;                             ///< The lists its result inherits by choice, besides the moves.
 };
 
 /// The egg rules (B2, D-28 section 3; tools/battlec/nursery.py: structure `eggs` and the refusal flags).
@@ -361,6 +409,7 @@ struct CombineData
    uint8_t method_count;          ///< Methods (<= kMaxMethods).
    EggData eggs;                  ///< B2: the egg rules.
    NurseryData nursery;           ///< B2: the nursery.
+   const ListData* lists;         ///< The methods' lists.
 };
 
 /// The build's tables (generated with the battle data; the default has no methods).
@@ -385,6 +434,16 @@ enum class Aggregate : uint8_t
    SameSpecies,   ///< 1 when every input is one species.
 };
 
+/// One entry of a list, as its amount reads it (`entry.*`).
+struct ListEntry
+{
+   int32_t value;   ///< The value, or the place (from 0).
+   int32_t best;    ///< The highest amount an input has of it (1 in a list without amounts).
+   int32_t sum;     ///< The inputs' amounts added up.
+   int32_t count;   ///< How many inputs have it (an amount above 0).
+   int32_t own;     ///< The result's own amount before it inherits.
+};
+
 /// What the generated rules::combine_value() reads.
 struct ValueInputs
 {
@@ -398,6 +457,7 @@ struct ValueInputs
    uint8_t result_level;                      ///< The result's level (a fee, a weight).
    uint8_t count;                             ///< Records given (what `count` and the aggregates are over).
    uint8_t given;                             ///< Inputs given, the items included.
+   ListEntry entry;                           ///< A list's entry (its amount only).
 };
 
 /// @name What the generated expressions read (src/combine/combine.cpp)
@@ -497,7 +557,8 @@ namespace capsule::rules
 {
 
 /// A combination expression's value (generated from the manifest's combination methods; B1).
-/// @param expr  expression id (MethodData::odds / fee / level, RuleData::when / expr / chance)
+/// @param expr  expression id (MethodData::odds / fee / level, RuleData::when / expr / chance / weight,
+///              ListData::amount)
 /// @param in    the inputs (and a pick's candidate, a fee's result)
 /// @return its value (0 for an unknown id)
 int32_t combine_value(int32_t expr, const combine::ValueInputs& in);

@@ -1152,3 +1152,53 @@ the menu then only opens it again. In scripts:
 | `combine option NAME (0, 1) at 2 -> var(v);` | The second one's species + 1 (0: there is none; 65535: a random pick) |
 | `combine fee NAME (0, 1) at 2 -> var(v);` | Its fee |
 | `combine run NAME (0, 1) at 2 -> var(v);` | Combines for it without a menu (2: it is not there, or its chance failed) |
+
+### Inherited lists
+
+The `moves` section lets a result inherit moves. `lists` does the same for any
+other list a creature stores, up to four per method:
+
+```json
+{"name": "blend", "inputs": {"count": 2, "slots": [{"role": "a"}, {"role": "b"}]},
+ "lists": [{"role": "skill", "amounts": "skill_points", "limit": 2, "chooser": "player",
+            "amount": "(entry.sum + result.level) / 2", "names": ["Blaze", "Frost", "Gale"]},
+           {"role": "stat_genes", "from": "b", "limit": 3, "chooser": "random"}]}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `role` | A stored custom or per-stat role of 2 to 16 elements, each of at most 16 bits |
+| `entries` | `values`: the elements are values, 0 is an empty one (a custom role's default). `places`: each element is an amount of its own place (always so for a per-stat role) |
+| `amounts` | Only for `values`: another custom role as long as this one, with an amount beside each value |
+| `from` | The slot role of the only input it reads (default: every record of the combination, in order) |
+| `limit` | How many entries carry over (default: as many as the role has) |
+| `chooser` | `ordered` (the first ones, the default), `random` or `player` |
+| `fill` | `true` (default): the result's own entries stay where nothing chosen takes their place. `false`: they are emptied |
+| `amount` | How much of an entry carries over (default `entry.best`), at most what the role holds |
+| `names` | What menus call the entries: `numbers`, `moves`, `passives`, `items`, `species`, `types`, or a list of texts (by default a per-stat role's stats, else numbers) |
+
+`amount` reads what the method's other expressions read, the result
+(`result.FIELD`, `result.level`) and the entry:
+
+| Name | What it is |
+| --- | --- |
+| `entry.value` | The value, or the place counted from 0 |
+| `entry.best` | The highest amount one of the inputs has of it (1 for a value without amounts) |
+| `entry.sum` | The inputs' amounts added up |
+| `entry.count` | How many inputs have it |
+| `entry.own` | The result's own amount before it inherits |
+
+An amount below 0 leaves a place out, one of 0 or less leaves a value out, so a
+formula also decides what can be inherited: `if(entry.count > 1, entry.best, 0)`
+offers only what both inputs have. A value is offered once, and at most 16 are.
+A role may be in one list of a method only.
+
+The lists are filled after the `on combine` logic and after the moves, in their
+order, so they have the last word over what the logic wrote. A `Combination`
+with a chooser of the player's stays at `Stage::Choosing`: `list()` is the list
+that is open (`nullptr`: the moves), `candidate()`, `candidate_amount()` and
+`choice_limit()` describe it, and `done_choosing()` or the last choice opens the
+next one. A list with no more entries than its limit is not asked about.
+`choose_random()` draws everything that is left, which is what the nursery and a
+game without menus do. `combine open` and `combine run` show a menu per list,
+with the amount after the name.

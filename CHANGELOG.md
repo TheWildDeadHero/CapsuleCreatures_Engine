@@ -5,6 +5,17 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Choosable inheritance** ([Battle](docs/BATTLE.md#inherited-lists)): a combination method may name up to four
+  `"lists"` its result inherits by choice, as it does its moves: any list a record stores. A list holds values (a
+  custom role, with an amount beside each in another one) or one amount per place (a per-stat role such as
+  `stat_genes`, or a custom role of counters), and says which input it reads (`"from"`), how many entries carry over
+  (`"limit"`), who picks them (`"chooser"`: `ordered`, `random` or `player`), whether the result's own entries stay
+  (`"fill"`) and how much of each carries over (`"amount"`, an expression that reads `entry.best`, `entry.sum`,
+  `entry.count`, `entry.own` and `entry.value`). A `Combination` of the player's stays at `Stage::Choosing` list after
+  list (`list()`, `candidate_amount()`, `choice_limit()`); the default script port shows a menu for each and the
+  nursery draws. Existing data gives the same results and draws. `combine::MethodData` gains `first_list` and
+  `list_count`, `CombineData` `lists`, `ValueInputs` `entry`. ctest `combine_list_tests`,
+  `battle_combine_list_tests`.
 - **Several combination results** ([Battle](docs/BATTLE.md#several-results)): `"result_chooser"` on a combination
   method offers every result rule that matches instead of the first: `player` (a menu), `random` (a draw by the rules'
   `"weight"`) or `best` (the highest weight). A table's pick may give `"every"` member. `combine::preview()` lists the

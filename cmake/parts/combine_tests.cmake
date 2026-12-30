@@ -52,6 +52,16 @@ capsule_battle_test(combine_result_tests ${CAPSULE_ROOT}/tests/data/combine_resu
 add_test(NAME battle_combine_result_tests
          COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_battle_combine_results.py)
 
+# Lists: what the result inherits by choice besides its moves (values with amounts, a per-stat role's places), the
+# formula, the choosers list after list, the nursery and the default combine port's menus, on tests/data/combine_lists;
+# the text box is the test's stand-in.
+capsule_battle_test(combine_list_tests ${CAPSULE_ROOT}/tests/data/combine_lists/battle.json
+                    SOURCES tests/combine_list_tests.cpp src/script/script_combine.cpp
+                            src/script/script_menu.cpp
+                    DIR combine_lists)
+add_test(NAME battle_combine_list_tests
+         COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_battle_combine_lists.py)
+
 # B2 (D-28 sections 2 and 3): eggs, the nursery, the egg cycle and the checks through a StepScope, the nursery
 # port and the save image's Nursery section on the same fixture with its scripts (tests/data/combine/scripts.json:
 # the step effects' counters, egg_member, the hatch script); the script VM's variables, the overworld runner and the
