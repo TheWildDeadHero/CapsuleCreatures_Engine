@@ -692,6 +692,7 @@ class CombineScope:
          raise ManifestError(f"{self.where}: a method with {LISTS_KEY} has no slot role {ENTRY!r} (a list's amount "
                              f"reads {ENTRY}.*)")
       ranges = [values, (0, top), (0, top * self.most_records), (0, self.most_records), (0, top)]
+      ## The entry inputs of this list, each with its range.
       self.entry = {f"{ENTRY}.{p}": (rng, (ENTRY, p)) for p, rng in zip(ENTRY_PARTS, ranges)}
 
    def _add(self, name: str, rng: tuple[int, int], access: tuple[Any, ...]) -> None:
