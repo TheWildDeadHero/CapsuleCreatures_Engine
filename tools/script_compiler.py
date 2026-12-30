@@ -208,7 +208,8 @@ about, combined; waits; v = 0 backed out, 1 combined, 2 refused),
 no question; waits), `combine preview NAME (<a>, ...) -> var(v);` (v = the
 result species + 1, 0 none, 65535 a random pick), `combine status NAME
 (<a>, ...) -> var(v);` (capsule::combine::Status) and `combine fee NAME
-(<a>, ...) -> var(v);` (its fee).
+(<a>, ...) -> var(v);` (its fee). In the place of an item slot stands the
+item: its name in quotes or its id.
 Combination sections 2 and 3, capsule/script/nursery_port.h: the battle manifest's
 nursery and eggs: `nursery pick -> var(v);` (the party menu; waits; v = the
 member + 1, 0 backed out), `nursery deposit <member> -> var(v);` (v = 1 when
@@ -454,6 +455,8 @@ COMBINE_WAITING = ("open", "run")
 COMBINE_WORD = "combine"
 ## Most party members a combine statement names (capsule::script::kMaxCombineMembers).
 MAX_COMBINE_MEMBERS = 8
+## On a combine statement's member count: the method has item slots (capsule::script::kCombineItems).
+COMBINE_ITEMS = 0x80
 ## `nursery KIND ...` kinds in capsule::script::NurseryOp order.
 NURSERY_KINDS = VM.words("NurseryOp")
 ## The nursery kinds with an operand (a party member or a nursery slot).
@@ -1968,6 +1971,14 @@ class Parser:
       self.expect(")")
       return n
 
+   def combine_input(self) -> Node:
+      """!Parses one input of a combine statement: a party member, or an item slot's item (its name or id).
+      @return an item_name or operand node
+      """
+      if self.peek().kind == "string":
+         return Node("item_name", self.peek(), name=self.take().text)
+      return self.operand()
+
    def operand(self) -> Node:
       """!Parses an operand.
       @return its node: const (value), constname, var, or ref
@@ -2515,9 +2526,9 @@ class Parser:
          members: list[Node] = []
          if kind != "open":
             self.expect("(")
-            members.append(self.operand())
+            members.append(self.combine_input())
             while self.accept(","):
-               members.append(self.operand())
+               members.append(self.combine_input())
             self.expect(")")
          if not self.accept("->"):
             raise self.error(f"combine {kind} needs -> var(v)", t)
@@ -4744,9 +4755,13 @@ class Compiler:
          e.u8(COMBINE_KINDS.index(s["kind"]))
          e.u8(index)
          if s["kind"] != "open":
-            e.u8(len(s["members"]))
-            for mem in s["members"]:
-               self.emit_operand(e, mem)
+            places = self.combine_methods[index]["records"] if s["name"] in methods else []
+            items = [k for k, place in enumerate(places) if place is None]
+            e.u8(len(s["members"]) | (COMBINE_ITEMS if items else 0))
+            for k, mem in enumerate(s["members"]):
+               if mem["k"] == "item_name" and places and k not in items:
+                  self.err(f"combine {s['kind']} {s['name']}: input {k} is a party member, not an item", s)
+               self.emit_item(e, mem, s)
          e.u16(self.var_id(s["result"], s))
          if s["kind"] in COMBINE_WAITING:
             ctx["waits"] = True

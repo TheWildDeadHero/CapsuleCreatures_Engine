@@ -18,6 +18,13 @@
 ///   the storage boxes) and only after that removes the consumed inputs. Its texts (the method's messages, the
 ///   logic's `say` / `text`) queue in the lent State as in battle: take them with pop_event() / format_text().
 ///
+/// Ingredients: a slot takes a record or a quantity of an item from the bag (SlotData::kind). An item slot's input is
+/// checked and counted like a record but is no record: the logic, the moves and the aggregates see the records only
+/// (`field.combine_item(ROLE)` reads the item). Each slot says what happens to its input: kept, consumed, or changed
+/// (a record that stays with the role writes the logic made to it). The items that consumed records hold are lost,
+/// go into the bag or are held by the result (MethodData::held_items). A method may take one record, or items alone.
+/// place() changes the party, the boxes and the bag together or not at all.
+///
 /// B2: a method delivering eggs places its result as an egg (capsule/combine/eggs.h make_egg()); a nursery method
 /// runs only over the nursery's records (inputs From::Nursery: capsule/combine/nursery.h, which keeps the result
 /// instead of placing it), an immediate one only over party and storage records (else Status::NotImmediate).
@@ -27,6 +34,7 @@
 #include "capsule/battle/battle.h"
 #include "capsule/combine/data.h"
 #include "capsule/core/random.h"
+#include "capsule/inventory/bag.h"
 #include "capsule/monster/monster.h"
 #include "capsule/storage/storage.h"
 
@@ -47,6 +55,7 @@ enum class Status : uint8_t
    Unsupported,    ///< Not used since B2 (egg delivery runs); kept for the order.
    NoRoom,         ///< Neither the party nor the boxes have room for the result.
    BadInput,       ///< An unknown method, an input that is not there, or one given twice.
+   NotEnough,      ///< The bag holds too few of an item (Preview::slot).
    NUM_STATUSES    ///< Number of statuses.
 };
 
@@ -59,7 +68,7 @@ inline constexpr uint16_t kNoGroup = 0xFFFF;
 struct Preview
 {
    Status status;      ///< Ok, or why not.
-   uint8_t slot;       ///< Unfit: the input slot, else kNone.
+   uint8_t slot;       ///< Unfit, NotEnough: the input slot, else kNone.
    uint8_t rule;       ///< The rule that matched, or kNone.
    uint8_t level;      ///< The result's level (Ok).
    uint16_t species;   ///< The result's species, or kNoSpecies (a random pick, only rules with a chance, or not Ok).
@@ -77,6 +86,7 @@ enum class From : uint8_t
    Party,     ///< A party member (InputRef::index: its slot).
    Storage,   ///< A storage slot (InputRef::index).
    Nursery,   ///< A nursery slot (InputRef::index; B2: only for the nursery's method).
+   Bag,       ///< An item of the bag (InputRef::index: its item id; an item slot takes its quantity of it).
 };
 
 /// One input of a combination.
@@ -84,9 +94,17 @@ struct InputRef
 {
    From from;          ///< Where it is.
    uint8_t reserved;   ///< 0.
-   uint16_t index;     ///< Its party slot or storage slot.
+   uint16_t index;     ///< Its party slot, storage slot, nursery slot or item id.
 };
 CAPSULE_POD(InputRef, 4);
+
+/// What a preview is given for one slot: a record, or an item and how many the player has.
+struct Ingredient
+{
+   const monster::Record* record;   ///< The record, or nullptr for an item.
+   uint16_t item;                   ///< The item id (0 for a record).
+   uint16_t held;                   ///< How many of the item there are.
+};
 
 /// How many methods the build has.
 /// @return 0 to kMaxMethods
@@ -104,6 +122,32 @@ const MethodData* method_at(uint8_t method);
 /// @param count   how many
 /// @return the preview
 Preview preview(uint8_t method, const monster::Record* const* inputs, uint8_t count);
+
+/// What a method would give for records and items (preview() above, for methods with item slots).
+/// @param method  method index
+/// @param inputs  the ingredients, in slot order
+/// @param count   how many
+/// @param[out] quantities  how many each item slot takes (kMaxInputs; 0: a record), or nullptr
+/// @return the preview
+Preview preview(uint8_t method, const Ingredient* inputs, uint8_t count, uint16_t* quantities = nullptr);
+
+/// An item of the bag as an ingredient.
+/// @param bag   the bag, or nullptr (none held)
+/// @param item  item id
+/// @return the ingredient
+Ingredient ingredient_of(const inventory::Bag* bag, uint16_t item);
+
+/// Whether an item slot takes an item (its quantity apart).
+/// @param slot  the slot
+/// @param item  item id
+/// @return false for a record slot too
+bool slot_takes(const SlotData& slot, uint16_t item);
+
+/// The slots of a method.
+/// @param method  method index
+/// @param slot    input slot
+/// @return the slot, or nullptr past the method's
+const SlotData* slot_at(uint8_t method, uint8_t slot);
 
 /// The fee of a combination whose result is known.
 /// @param method   method index
@@ -137,8 +181,9 @@ public:
    /// @param inputs  where the inputs are, in slot order
    /// @param count   how many
    /// @param rng     the draws' stream (random picks, inheritance, the random chooser)
+   /// @param bag     the bag the items come from and the held items go to, or nullptr (it holds and takes nothing)
    Combination(battle::State& s, monster::Party& party, storage::Storage* boxes, uint8_t method,
-               const InputRef* inputs, uint8_t count, rng::Stream& rng);
+               const InputRef* inputs, uint8_t count, rng::Stream& rng, inventory::Bag* bag = nullptr);
    Combination(const Combination&) = delete;              ///< Not copied.
    Combination& operator=(const Combination&) = delete;   ///< Not assigned.
    /// Lets go of the lent State (nothing is placed unless place() was called).
@@ -155,6 +200,11 @@ public:
    /// The result record (Choosing / Ready / Placed).
    /// @return it
    const monster::Record& record() const { return m_result_party.members[0]; }
+
+   /// An input's record as the logic left it (what a changed input becomes).
+   /// @param slot  input slot
+   /// @return it, or nullptr for an item or a slot without an input
+   const monster::Record* input(uint8_t slot) const;
 
    /// The moves the sources gathered (Choosing: the menu's entries).
    /// @return how many
@@ -185,9 +235,9 @@ public:
    /// Picks the rest at random (the fallback of a game without a menu; Choosing -> Ready).
    void choose_random();
 
-   /// Delivers the result and removes the consumed inputs (Ready -> Placed); queues the method's combined or
-   /// no-room message.
-   /// @return Ok, NoRoom (nothing changed: it stays Ready) or Refused (not Ready)
+   /// Delivers the result, writes the changed inputs back and removes the consumed ones (Ready -> Placed); queues the
+   /// method's combined, no-room or not-enough message.
+   /// @return Ok, NoRoom or NotEnough (nothing changed: it stays Ready) or Refused (not Ready)
    Status place();
 
    /// Where the result went (Placed).
@@ -216,24 +266,54 @@ private:
    /// @param moves  receives the moves (monster::kMaxMoveSlots)
    /// @param n      receives their count
    void push_moves(uint16_t* moves, int& n) const;
-   /// Queues a method's message about a record ({user}).
+   /// Queues a method's message about a record ({user}) and an item ({item}).
    /// @param moment  which
-   /// @param about   the record
-   void say(Moment moment, const monster::Record& about);
+   /// @param about   the record, or nullptr (a method over items alone)
+   /// @param item    the item id, or 0 (the first item among the inputs)
+   void say(Moment moment, const monster::Record* about, uint16_t item = 0);
+   /// Copies the inputs' records from where they are.
+   /// @param inputs        where the inputs are
+   /// @param count         how many
+   /// @param[out] nursery  whether they are the nursery's
+   /// @return false for an input that is not there, one given twice, or nursery records with others
+   bool take_inputs(const InputRef* inputs, uint8_t count, bool& nursery);
+   /// Runs the game's `on combine` handlers over the result and the inputs' copies.
+   /// @return Ok, Refused (a handler failed or blocked) or BadInput (no context)
+   Status run_logic();
+   /// The first input record, which the messages about no record in particular name.
+   /// @return it, or nullptr (a method over items alone)
+   const monster::Record* first_record() const;
+   /// What happens to an input.
+   /// @param slot  input slot
+   /// @return its slot's setting
+   Afterwards afterwards(uint8_t slot) const;
+   /// Whether the bag holds what the item slots take.
+   /// @return the first slot it holds too little for, or kNone
+   uint8_t missing_item() const;
+   /// Moves the consumed records' held items to where the method says (all or nothing).
+   /// @param result  the result's record (its held item may change)
+   /// @return false when the bag has no room (nothing changed)
+   bool pass_held_items(monster::Record& result);
+   /// Writes the changed records back and removes the consumed inputs.
+   /// @param at      the party slot the result took over, or kNone
+   /// @param placed  where the result is (its party slot moves down with the members that leave before it)
+   void settle_inputs(uint8_t at, InputRef& placed);
 
    battle::State& m_state;                       ///< The lent State.
    monster::Party& m_party;                      ///< The player's party.
    storage::Storage* m_boxes;                    ///< The boxes, or nullptr.
    rng::Stream& m_rng;                           ///< The draws.
    monster::Party m_result_party;                ///< The result (member 0).
-   monster::Party m_inputs;                      ///< The inputs' copies, slot order.
+   inventory::Bag* m_bag;                        ///< The bag, or nullptr.
+   monster::Party m_inputs;                      ///< The input records' copies, slot order (the items left out).
    InputRef m_refs[kMaxInputs];                  ///< Where the inputs are.
+   uint16_t m_quantities[kMaxInputs];            ///< How many each item slot takes (0: a record).
    uint16_t m_candidates[kMaxCandidates];        ///< The gathered moves.
    uint8_t m_order[kMaxCandidates];              ///< The chosen candidates, in pick order.
    Preview m_result;                             ///< What it gives.
    InputRef m_placed;                            ///< Where the result went.
    uint8_t m_method;                             ///< The method.
-   uint8_t m_count;                              ///< Inputs.
+   uint8_t m_count;                              ///< Inputs, the items included.
    uint8_t m_candidate_count;                    ///< Gathered moves.
    uint8_t m_chosen_count;                       ///< Chosen ones.
    Stage m_stage;                                ///< Where it stands.

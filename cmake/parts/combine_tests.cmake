@@ -33,6 +33,15 @@ target_include_directories(capsule_combine_condition_tests PRIVATE ${CAPSULE_GEN
 add_test(NAME battle_combine_condition_tests
          COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_battle_combine_conditions.py)
 
+# Ingredients: item slots with quantities, what happens to each input, one-record and item-only methods, held items
+# and the default combine port with a bag, on tests/data/combine_ingredients; the text box is the test's stand-in.
+capsule_battle_test(combine_ingredient_tests ${CAPSULE_ROOT}/tests/data/combine_ingredients/battle.json
+                    SOURCES tests/combine_ingredient_tests.cpp src/script/script_combine.cpp
+                            src/script/script_menu.cpp
+                    DIR combine_ingredients)
+add_test(NAME battle_combine_ingredient_tests
+         COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_battle_combine_ingredients.py)
+
 # B2 (D-28 sections 2 and 3): eggs, the nursery, the egg cycle and the checks through a StepScope, the nursery
 # port and the save image's Nursery section on the same fixture with its scripts (tests/data/combine/scripts.json:
 # the step effects' counters, egg_member, the hatch script); the script VM's variables, the overworld runner and the

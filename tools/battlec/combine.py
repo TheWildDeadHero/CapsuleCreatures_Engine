@@ -9,10 +9,17 @@ is the manifest's. A method is {"name", "label", "kind", "inputs", "odds", "fee"
     header COMBINE_METHOD_<NAME>); label: what menus show (default the name);
   - kind: "immediate" (a script or menu combines records on the spot) or "nursery" (records left in a nursery,
     the result appears over steps: the nursery, structure `nursery` runs it; a script or menu cannot combine with it);
-  - inputs: {"count": N or [min, max] (2 to the platform's max_combine_inputs), "slots": [{"role": NAME,
-    "requires": EXPR}] (one per input, max of them; the role names the slot for the other rules: `NAME.level`,
-    and for the logic: `input.NAME`); requires is a condition over that input's record (below), compiled as one more
-    growth rule with the script trigger};
+  - inputs: {"count": N or [min, max] (1 to the platform's max_combine_inputs; default 2), "slots": [SLOT] (one per
+    input, max of them)}; a slot takes one record or a quantity of one item from the bag:
+      {"role": NAME, "requires": EXPR, "afterwards": "kept" | "consumed" | "changed"}: a record; the role names the
+      slot for the other rules: `NAME.level`, and for the logic: `input.NAME`; requires is a condition over that
+      input's record (below), compiled as one more growth rule with the script trigger;
+      {"role": NAME, "item": ITEM | [ITEM, ...] | "any", "quantity": N or EXPR (default 1; at least 1), "afterwards":
+      "kept" | "consumed"}: an item; expressions read which one was given as NAME.item (words item.NAME; 0: left
+      empty), the logic as `field.combine_item(NAME)`; slots taking one item share what the bag holds of it;
+    a slot's afterwards (default: the method's) says what happens to its input: kept (it stays), consumed (it
+    leaves), changed (a record that stays with the role writes the logic made to `input.NAME`); a method may take
+    one record, or items alone; a nursery holds records only, so its method has no item slots;
   - odds (optional): {"value": EXPR}: the method's value through the ruleset pipeline combine_odds (0: the inputs
     are incompatible; an immediate method allows anything above 0; a nursery method's chance per check in the nursery);
   - fee (optional): {"value": EXPR} through the pipeline combine_fee (a script reads it and charges);
@@ -24,8 +31,8 @@ is the manifest's. A method is {"name", "label", "kind", "inputs", "odds", "fee"
     never, out_of or more always), else the next rules are tried; a preview goes on past it and says that a chance
     may change the result:
       {"recipe": [matcher, ...], "result": SPECIES}: exactly as many inputs as matchers, matched in any order
-      (a multiset); a matcher is a species name, {"FIELD": VALUE}, {"type": TYPE} (the first type), "any" (every
-      input) or {"when": EXPR} (a condition over that input's record, below);
+      (a multiset); a matcher is a species name, {"FIELD": VALUE}, {"type": TYPE} (the first type), {"item": ITEM}
+      (an item slot's input), "any" (every input) or {"when": EXPR} (a condition over that input's record, below);
       {"table": NAME, "pick": EXPR or {"where": EXPR, "order": FIELD or "index", "choose": "first" | "last" |
       "random", "else": "none" | "first" | "last"}}: the table's cell for the inputs is a group; the species of
       the group (key value equal to the cell) for which where holds, the first / last by order or a random one;
@@ -42,13 +49,18 @@ is the manifest's. A method is {"name", "label", "kind", "inputs", "odds", "fee"
     input only, its moves in move slot order (e.g. one parent's egg moves); "push": true (default
     false) keeps the result's own moves first and learns the chosen ones after them in order, each pushing the
     first move out when the slots are full (a known one skipped; the ordered chooser then takes every candidate);
-  - afterwards: "kept" or "consumed" (consumed inputs leave the party or boxes after the result is placed);
+  - afterwards: "kept" or "consumed" (consumed inputs leave the party, boxes or bag after the result is placed);
+    a slot may say otherwise for its own input;
+  - held_items: where the items that consumed records hold go: "lost" (default: they leave with their record), "bag",
+    or "result" (the result holds the first one when it holds nothing, the others go into the bag); without room in
+    the bag nothing is combined (messages.no_room); needs the layout's held_item role, and not for a nursery method;
   - delivery: "immediate" (the party, else the storage boxes) or "egg" (the result is an egg, structure
     `eggs`; tools/battlec/nursery.py);
   - cycle_steps (egg delivery only): the steps of one egg cycle (default 256): the egg's hatch counter starts at
     the result species' hatch cycles field times it;
   - allow_eggs: whether eggs may be inputs (the structure's egg role; default refused);
-  - messages: {moment: message key} for MOMENTS (the battle's messages; {user} is the result, or the input).
+  - messages: {moment: message key} for MOMENTS (the battle's messages; {user} is the result, or the input; {item}
+    the item it is about, else the first one given); not_enough: the bag holds too few of an item slot's item.
 
 Expressions (EXPR) are the ruleset language over: per input slot ROLE: ROLE.species (species index + 1; 0 for a
 slot left empty), ROLE.base (its base stage: the transformation rules walked backwards, + 1), ROLE.type (its first
@@ -56,7 +68,8 @@ type), ROLE.has_type.NAME (1 when any of its types is NAME), ROLE.FIELD (a speci
 record role R: ROLE.level, ROLE.gender, ...; 32-bit roles as R_hi / R_lo), ROLE.R.STAT (a per-stat role:
 ROLE.stat_genes.power), ROLE.R.N (element N of a custom role holding a list), ROLE.stat.STAT (its permanent stat),
 ROLE.knows.MOVE (1 when it knows the move), ROLE.passive (its passive, + 1; words passive.NAME); flag.NAME /
-var.NAME (the scripts' flags and variables); count, level_sum, level_avg, level_min, level_max, same_species; the
+var.NAME (the scripts' flags and variables); of an item slot only ROLE.item; over the records (items do not
+count): count, level_sum, level_avg, level_min, level_max, same_species; the
 transformation's context values by name (time_of_day, a game's moon phase, ...); words sp.NAME (a species, index +
 1), type.NAME, FIELD.VALUE (a field's value name), the context values' names, the ruleset constants. A pick's where
 also reads cand.species / cand.base / cand.type / cand.has_type.NAME / cand.FIELD (the candidate species); the level
@@ -96,6 +109,28 @@ IMMEDIATE = "immediate"
 DELIVERIES = ["immediate", "egg"]
 ## What happens to the inputs, in capsule::combine::Afterwards order.
 AFTERWARDS = ["kept", "consumed"]
+## What happens to a slot's input when it is a record that stays with the logic's role writes.
+CHANGED = "changed"
+## What happens to one slot's input, in capsule::combine::Afterwards order.
+SLOT_AFTERWARDS = [*AFTERWARDS, CHANGED]
+## What a slot takes, in capsule::combine::SlotKind order.
+SLOT_KINDS = ["record", "item"]
+## An item slot's (and an item matcher's) key: its item, items or "any"; the name expressions read it by.
+ITEM_KEY = "item"
+## An item slot's key: how many it takes.
+QUANTITY_KEY = "quantity"
+## A method's key: where the items consumed records hold go.
+HELD_KEY = "held_items"
+## Its choices in capsule::combine::HeldItems order.
+HELD_ITEMS = ["lost", "bag", "result"]
+## The record role an item held is in.
+HELD_ROLE = "held_item"
+## The most an item slot takes (16 bits).
+MAX_QUANTITY = NONE16
+## The most items one slot names.
+MAX_SLOT_ITEMS = 32
+## Not a record: an item slot's place among the records (capsule::combine::kNoRecord).
+NO_RECORD = NONE8
 ## Move choosers in capsule::combine::Chooser order.
 CHOOSERS = ["ordered", "random", "player"]
 ## Move sources in capsule::combine::MoveSource order.
@@ -111,7 +146,7 @@ ORDER_INDEX = "index"
 ## A table key (and a matcher) of the species' first type.
 TYPE_KEY = "type"
 ## Matcher kinds in capsule::combine::MatcherKind order.
-MATCHER_KINDS = ["species", "field", "type", "any", "when"]
+MATCHER_KINDS = ["species", "field", "type", "any", "when", "item"]
 ## The matcher every input fits.
 ANY_MATCHER = "any"
 ## The key of a matcher (and of a rule) holding a condition.
@@ -125,7 +160,7 @@ MAX_OUT_OF = NONE16
 ## Key kinds of a table in capsule::combine::KeyKind order.
 KEY_KINDS = ["field", "type"]
 ## The moments a method's messages name (capsule::combine::Moment order).
-MOMENTS = ["unfit", "incompatible", "refused", "no_room", "combined"]
+MOMENTS = ["unfit", "incompatible", "refused", "no_room", "combined", "not_enough"]
 ## The aggregates of the inputs an expression reads (capsule::combine::Aggregate order).
 AGGREGATES = ["level_sum", "level_avg", "level_min", "level_max", "same_species"]
 ## The input count's name in expressions.
@@ -151,7 +186,9 @@ DEFAULT_LEVEL = "1"
 ## Most methods (capsule::combine::kMaxMethods; ruleset_compiler MAX_COMBINE_METHODS).
 MAX_METHODS = rc.MAX_COMBINE_METHODS
 ## Fewest inputs of a method.
-MIN_INPUTS = PAIR
+MIN_INPUTS = 1
+## The inputs of a method that does not say how many.
+DEFAULT_COUNT = PAIR
 ## Most result rules of one method.
 MAX_RULES = 32
 ## Most tables of one method.
@@ -196,13 +233,13 @@ VALUE_MAX = rc.COMBINE_VALUE_MAX
 FIRST_INPUT_BATTLER = 1
 ## The preview statuses (capsule::combine::Status order).
 STATUSES = ["ok", "wrong_count", "unfit", "incompatible", "refused", "not_immediate", "unsupported", "no_room",
-            "bad_input"]
+            "bad_input", "not_enough"]
 
 register_keys({
    "combine_method": {"name", "label", "kind", "inputs", "odds", "fee", "tables", "results", "level", "moves",
-                      "afterwards", "delivery", "allow_eggs", "messages", "cycle_steps"},
+                      "afterwards", HELD_KEY, "delivery", "allow_eggs", "messages", "cycle_steps"},
    "combine_inputs": {"count", "slots"},
-   "combine_slot": {"role", "requires"},
+   "combine_slot": {"role", "requires", ITEM_KEY, QUANTITY_KEY, "afterwards"},
    "combine_value": {"value"},
    "combine_table": {"key", "inputs", "symmetric", "cells"},
    "combine_rule": {"recipe", "result", "table", "pick", "expression", WHEN_KEY, CHANCE_KEY},
@@ -222,7 +259,8 @@ def method_records(src: Json, max_inputs: int, where: str) -> list[dict[str, Any
    @param src         structure.json combine_methods (None: none)
    @param max_inputs  the platform's max_combine_inputs
    @param where       location (the structure manifest)
-   @return [{"name", "label", "kind", "min", "max", "roles", "slots" (the slot dicts)}]
+   @return [{"name", "label", "kind", "min", "max", "roles", "slots" (the slot dicts), "records" (per slot its place
+           among the method's records, None for an item slot)}]
    """
    if src is None:
       return []
@@ -245,7 +283,7 @@ def method_records(src: Json, max_inputs: int, where: str) -> list[dict[str, Any
          raise ManifestError(f"{w}.kind: one of {', '.join(KINDS)}")
       inputs = m.get("inputs")
       check_keys(inputs, "combine_inputs", f"{w}.inputs")
-      count = inputs.get("count", MIN_INPUTS)
+      count = inputs.get("count", DEFAULT_COUNT)
       lo, hi = (count, count) if isinstance(count, int) and not isinstance(count, bool) else \
          tuple(count) if isinstance(count, list) and len(count) == PAIR else (None, None)
       if not (isinstance(lo, int) and isinstance(hi, int)) or not MIN_INPUTS <= lo <= hi <= max_inputs:
@@ -265,10 +303,73 @@ def method_records(src: Json, max_inputs: int, where: str) -> list[dict[str, Any
          req = sl.get("requires")
          if req is not None and (not isinstance(req, str) or not req.strip()):
             raise ManifestError(f"{sw}.requires: an expression over the input's record (or leave it out)")
+         check_slot_kind(sl, kind, sw)
          roles.append(role)
       out.append({"name": name, "label": label, "kind": kind, "min": lo, "max": hi, "roles": roles,
-                  "slots": slots, "source": m})
+                  "slots": slots, "records": record_places(slots), "source": m})
    return out
+
+
+def message_args(methods: Sequence[Mapping[str, Any]]) -> dict[str, set[str]]:
+   """!The placeholder the messages of methods with item slots may use besides the usual ones: {item}.
+   @param methods  method_records() result
+   @return message key -> placeholder names
+   """
+   out: dict[str, set[str]] = {}
+   for m in methods:
+      messages = m["source"].get("messages")
+      if None in m["records"] and isinstance(messages, dict):
+         out.update({key: {ITEM_KEY} for key in messages.values() if isinstance(key, str)})
+   return out
+
+
+def fewest_records(methods: Sequence[Mapping[str, Any]]) -> int:
+   """!The fewest records a combination of these methods is given (the pipelines' count input: at least 1, what the
+   engine passes for items alone).
+   @param methods  method_records() result
+   @return 1 to DEFAULT_COUNT
+   """
+   least = [sum(place is not None for place in m["records"][:m["min"]]) for m in methods]
+   return max(1, min([DEFAULT_COUNT, *least]))
+
+
+def is_item_slot(slot: Mapping[str, Any]) -> bool:
+   """!Whether a slot takes an item.
+   @param slot  a manifest's slot
+   @return false for a record's slot
+   """
+   return ITEM_KEY in slot
+
+
+def record_places(slots: Sequence[Mapping[str, Any]]) -> list[int | None]:
+   """!Each slot's place among the records (what the logic's `input.N` and the move sources count by).
+   @param slots  the method's slots
+   @return per slot its place, None for an item slot
+   """
+   out: list[int | None] = []
+   for sl in slots:
+      out.append(None if is_item_slot(sl) else sum(place is not None for place in out))
+   return out
+
+
+def check_slot_kind(slot: Mapping[str, Any], kind: str, where: str) -> None:
+   """!Checks the keys only one kind of slot takes, without the items' names.
+   @param slot   the slot
+   @param kind   the method's kind
+   @param where  location
+   @return None
+   @throws ManifestError for a key of the other kind, an unknown afterwards, or an item in a nursery's method
+   """
+   item = is_item_slot(slot)
+   after = slot.get("afterwards", AFTERWARDS[0])
+   if after not in (AFTERWARDS if item else SLOT_AFTERWARDS):
+      raise ManifestError(f"{where}.afterwards: one of {', '.join(AFTERWARDS if item else SLOT_AFTERWARDS)}")
+   if not item and QUANTITY_KEY in slot:
+      raise ManifestError(f"{where}.{QUANTITY_KEY}: only an item slot takes a quantity")
+   if item and slot.get("requires") is not None:
+      raise ManifestError(f"{where}.requires: an item has no record (a slot's {ITEM_KEY} says which items it takes)")
+   if item and kind != IMMEDIATE:
+      raise ManifestError(f"{where}.{ITEM_KEY}: a nursery holds records only")
 
 
 def expression_texts(src: Json) -> list[str]:
@@ -295,6 +396,7 @@ def expression_texts(src: Json) -> list[str]:
    for m in items(src):
       for slot in items(part(part(m, "inputs"), "slots")):
          add(part(slot, "requires"))
+         add(part(slot, QUANTITY_KEY))
       add(part(part(m, "odds"), "value"))
       add(part(part(m, "fee"), "value"))
       add(part(m, "level"))
@@ -310,14 +412,16 @@ def expression_texts(src: Json) -> list[str]:
 
 
 def slot_roles(methods: Sequence[Mapping[str, Any]]) -> dict[str, int | None]:
-   """!The slot roles effect logic may name as `input.ROLE`: each role's input index (None when two methods give one
-   name different indices: the logic names it by index then).
+   """!The slot roles effect logic may name as `input.ROLE`: each role's place among the records (None when two methods
+   give one name different places: the logic names it by index then). Item slots are no records: item_roles().
    @param methods  method_records() result
    @return role -> index or None
    """
    out: dict[str, int | None] = {}
    for m in methods:
-      for k, role in enumerate(m["roles"]):
+      for role, k in zip(m["roles"], m["records"]):
+         if k is None:
+            continue
          if role in out and out[role] != k:
             out[role] = None
          else:
@@ -331,7 +435,23 @@ def qualified_roles(methods: Sequence[Mapping[str, Any]]) -> dict[str, int]:
    @param methods  method_records() result
    @return "METHOD.ROLE" -> input index
    """
-   return {f"{m['name']}.{role}": k for m in methods for k, role in enumerate(m["roles"])}
+   return {f"{m['name']}.{role}": k for m in methods for role, k in zip(m["roles"], m["records"]) if k is not None}
+
+
+def item_roles(methods: Sequence[Mapping[str, Any]]) -> dict[str, int | None]:
+   """!The item slots effect logic may name in `field.combine_item(ROLE)` or, with the method, `METHOD.ROLE`.
+   @param methods  method_records() result
+   @return role -> input slot (None: two methods give one name different slots)
+   """
+   out: dict[str, int | None] = {}
+   qualified: dict[str, int | None] = {}
+   for m in methods:
+      for k, role in enumerate(m["roles"]):
+         if m["records"][k] is not None:
+            continue
+         out[role] = k if out.get(role, k) == k else None
+         qualified[f"{m['name']}.{role}"] = k
+   return {**out, **qualified}
 
 
 # -- the expression scope ---------------------------------------------------------------------------------------
@@ -403,7 +523,7 @@ class CombineScope:
    def __init__(self, roles: Sequence[str], lo: int, hi: int, when: WhenScope, species: Sequence[Mapping[str, Any]],
                 species_fields: Sequence[Mapping[str, Any]], types: Sequence[str],
                 contexts: Sequence[Mapping[str, Any]], level_max: int, where: str,
-                record: WhenScope | None = None) -> None:
+                record: WhenScope | None = None, records: Sequence[int | None] = (), item_count: int = 0) -> None:
       """!Builds the base scope.
       @param roles           the slot roles (input order)
       @param lo              fewest inputs
@@ -417,9 +537,14 @@ class CombineScope:
       @param where           location
       @param record          requirement_scope() result (what the expressions read of one input's record), or None:
                              the growth rules' scope
+      @param records         record_places() of the slots (none: every slot takes a record)
+      @param item_count      the game's items (the highest item id)
       """
       ## The slot roles (input order).
       self.roles = list(roles)
+      places = list(records) if records else list(range(len(roles)))
+      ## The item slots' roles.
+      self.item_roles = {role for role, place in zip(roles, places) if place is None}
       ## What one input's record holds.
       self.record = record if record is not None else when
       ## The types' "it has this type" words -> type index.
@@ -429,7 +554,7 @@ class CombineScope:
       ## Input name -> accessor: ("role", slot, rid, elem, shift, mask), ("part", slot, part), ("field", slot, k),
       ## ("count",), ("agg", k), ("context", k), ("cand", part or "field", k), ("result", part), ("stat", slot, k),
       ## ("knows", slot, move), ("passive", slot), ("has_type", slot, type), ("cand_type", type),
-      ## ("result_type", type), ("game", ref).
+      ## ("result_type", type), ("game", ref), ("item", slot).
       self.access: dict[str, tuple[Any, ...]] = {}
       ## Words.
       self.constants: dict[str, int] = dict(when.constants)
@@ -437,6 +562,9 @@ class CombineScope:
       self.where = where
       n = len(species)
       for k, role in enumerate(roles):
+         if role in self.item_roles:
+            self._add(f"{role}.{ITEM_KEY}", (0, item_count), ("item", k))
+            continue
          for rname, parts in when.roles.items():
             for nm, part in parts:
                if part is not None and part not in ("hi", "lo"):
@@ -447,10 +575,12 @@ class CombineScope:
             self._add(f"{role}.{p}", rng, ("part", k, p))
          for fi, f in enumerate(species_fields):
             self._add(f"{role}.{f['name']}", (0, f["max"]), ("field", k, fi))
-      self._add(COUNT_INPUT, (lo, hi), ("count",))
+      least = sum(place is not None for place in places[:lo])
+      most = sum(place is not None for place in places)
+      self._add(COUNT_INPUT, (least, most), ("count",))
       levels = (0, level_max)
       for k, a in enumerate(AGGREGATES):
-         rng = (0, level_max * hi) if a == "level_sum" else (0, 1) if a == "same_species" else levels
+         rng = (0, level_max * most) if a == "level_sum" else (0, 1) if a == "same_species" else levels
          self._add(a, rng, ("agg", k))
       for k, cv in enumerate(contexts):
          self._add(cv["name"], cv["range"], ("context", k))
@@ -514,6 +644,8 @@ class CombineScope:
       @return (range, accessor), or None when it is none of them
       """
       head, tail = name.split(".", 1)
+      if head in self.item_roles:
+         return None
       if head in self.roles:
          if tail not in self.record.access:
             return None
@@ -569,6 +701,8 @@ def cpp_access(acc: tuple[Any, ...]) -> str:
    if k in ("stat", "knows", "has_type"):
       _k, slot, index = acc
       return f"combine::input_{k}(in, {slot}, {index})"
+   if k == ITEM_KEY:
+      return f"combine::input_item(in, {acc[1]})"
    if k == "passive":
       return f"combine::input_passive(in, {acc[1]})"
    if k in ("cand_type", "result_type"):
@@ -672,13 +806,14 @@ def group_value(v: Json, key: str, fields: Mapping[str, Mapping[str, Any]], type
 
 
 def compile_tables(src: Json, roles: Sequence[str], fields: Mapping[str, Mapping[str, Any]], types: Sequence[str],
-                   where: str) -> dict[str, dict[str, Any]]:
+                   where: str, records: Sequence[int | None] = ()) -> dict[str, dict[str, Any]]:
    """!A method's tables.
    @param src     its tables ({name: table} or None)
    @param roles   its slot roles
    @param fields  species fields by name
    @param types   the types' names
    @param where   location
+   @param records record_places() of the slots (none: every slot takes a record)
    @return name -> {"key", "key_kind", "field", "inputs", "symmetric", "cells" [(a, b, value)]}
    """
    src = {} if src is None else src
@@ -697,6 +832,8 @@ def compile_tables(src: Json, roles: Sequence[str], fields: Mapping[str, Mapping
       if not (isinstance(inputs, list) and len(inputs) == PAIR and all(isinstance(i, int) and 0 <= i < len(roles)
                                                                         for i in inputs) and inputs[0] != inputs[1]):
          raise ManifestError(f"{w}.inputs: two different input slots (0 to {len(roles) - 1})")
+      if records and any(records[i] is None for i in inputs):
+         raise ManifestError(f"{w}.inputs: a table is keyed by records' species, not by an item slot")
       sym = t.get("symmetric", True)
       if not isinstance(sym, bool):
          raise ManifestError(f"{w}.symmetric: true or false")
@@ -722,14 +859,16 @@ def compile_tables(src: Json, roles: Sequence[str], fields: Mapping[str, Mapping
 
 
 def matcher(v: Json, species_index: Mapping[str, int], fields: Mapping[str, Mapping[str, Any]],
-            types: Sequence[str], where: str, condition: Callable[[Json, str], int]) -> tuple[int, int, int]:
+            types: Sequence[str], where: str, condition: Callable[[Json, str], int],
+            items: Sequence[str] = ()) -> tuple[int, int, int]:
    """!A recipe matcher.
-   @param v              a species name, "any", {FIELD: VALUE}, {"type": TYPE} or {"when": EXPR}
+   @param v              a species name, "any", {FIELD: VALUE}, {"type": TYPE}, {"item": ITEM} or {"when": EXPR}
    @param species_index  species name -> index
    @param fields         species fields by name
    @param types          the types' names
    @param where          location
    @param condition      compiles a condition over the input's record (expression, location) to its growth rule
+   @param items          the items' names
    @return (MATCHER_KINDS index, field index or NONE8, value)
    """
    if v == ANY_MATCHER and ANY_MATCHER not in species_index:
@@ -739,18 +878,73 @@ def matcher(v: Json, species_index: Mapping[str, int], fields: Mapping[str, Mapp
          raise ManifestError(f"{where}: {v!r} is not a species")
       return (0, NONE8, species_index[v])
    if not isinstance(v, dict) or len(v) != 1:
-      raise ManifestError(f"{where}: a species name, {ANY_MATCHER!r}, {{FIELD: VALUE}}, {{\"type\": TYPE}} or "
-                          f"{{\"{WHEN_KEY}\": EXPR}}")
+      raise ManifestError(f"{where}: a species name, {ANY_MATCHER!r}, {{FIELD: VALUE}}, {{\"type\": TYPE}}, "
+                          f"{{\"{ITEM_KEY}\": ITEM}} or {{\"{WHEN_KEY}\": EXPR}}")
    key, value = next(iter(v.items()))
    if key == WHEN_KEY and key not in fields:
       if not isinstance(value, str) or not value.strip():
          raise ManifestError(f"{where}.{WHEN_KEY}: an expression over the input's record")
       return (MATCHER_KINDS.index(WHEN_KEY), NONE8, condition(value, f"{where}.{WHEN_KEY}"))
+   if key == ITEM_KEY and key not in fields:
+      return (MATCHER_KINDS.index(ITEM_KEY), NONE8, item_id(value, items, f"{where}.{ITEM_KEY}"))
    if key == TYPE_KEY:
       return (MATCHER_KINDS.index("type"), NONE8, group_value(value, key, fields, types, where))
    if key not in fields:
       raise ManifestError(f"{where}: {key!r} is not a species field ({', '.join(fields) or 'none declared'})")
    return (MATCHER_KINDS.index("field"), list(fields).index(key), group_value(value, key, fields, types, where))
+
+
+def item_id(name: Json, items: Sequence[str], where: str) -> int:
+   """!An item's id.
+   @param name   its name
+   @param items  the items' names
+   @param where  location
+   @return the id (1 for the first item)
+   @throws ManifestError for an unknown name
+   """
+   if not isinstance(name, str) or name not in items:
+      raise ManifestError(f"{where}: {name!r} is not an item")
+   return list(items).index(name) + 1
+
+
+def compile_slot(slot: Mapping[str, Any], after: str, items: Sequence[str], where: str) -> dict[str, Any]:
+   """!What a slot takes and what happens to it (its requirement and quantity apart: they are expressions).
+   @param slot   the manifest's slot
+   @param after  the method's afterwards
+   @param items  the items' names
+   @param where  location
+   @return {"kind" (SLOT_KINDS), "items" (ids; none for any item or a record), "any" (any item), "afterwards"}
+   """
+   out: dict[str, Any] = {"kind": SLOT_KINDS[int(is_item_slot(slot))], "items": [], "any": False,
+                          "afterwards": slot.get("afterwards", after)}
+   if not is_item_slot(slot):
+      return out
+   given = slot[ITEM_KEY]
+   if given == ANY_MATCHER and given not in items:
+      out["any"] = True
+      return out
+   names = given if isinstance(given, list) else [given]
+   if not 1 <= len(names) <= MAX_SLOT_ITEMS or len({str(n) for n in names}) != len(names):
+      raise ManifestError(f"{where}.{ITEM_KEY}: an item, a list of 1 to {MAX_SLOT_ITEMS} different items or "
+                          f"{ANY_MATCHER!r}")
+   out["items"] = [item_id(n, items, f"{where}.{ITEM_KEY}") for n in names]
+   return out
+
+
+def compile_quantity(src: Json, scope: CombineScope, exprs: list[dict[str, Any]], owner: str, where: str) -> int:
+   """!An item slot's quantity.
+   @param src    a number, an expression over the method, or None (one)
+   @param scope  the method's scope
+   @param exprs  the expression list
+   @param owner  the C++ comment
+   @param where  location
+   @return its expression's id, or NO_EXPR for one
+   """
+   if src is None or (src == 1 and not isinstance(src, bool)):
+      return NO_EXPR
+   if not isinstance(src, str):
+      src = str(integer(src, 1, MAX_QUANTITY, where))
+   return compile_expr(src, scope, "base", exprs, owner, where)
 
 
 def compile_pick(src: Json, scope: CombineScope, fields: Mapping[str, Mapping[str, Any]],
@@ -801,12 +995,14 @@ def compile_chance(src: Json, scope: CombineScope, exprs: list[dict[str, Any]], 
    return compile_expr(src.get("value"), scope, "base", exprs, owner, f"{where}.value"), out_of
 
 
-def compile_moves(src: Json, move_slots: int, where: str, roles: Sequence[str] = ()) -> dict[str, Any]:
+def compile_moves(src: Json, move_slots: int, where: str, roles: Sequence[str] = (),
+                  records: Sequence[int | None] = ()) -> dict[str, Any]:
    """!A method's move sources.
    @param src         its moves section (None: the result keeps its own moves)
    @param move_slots  the layout's move slots
    @param where       location
    @param roles       the method's slot roles (a source's `from`)
+   @param records     record_places() of the slots (none: every slot takes a record)
    @return {"sources" [{"kind", "limit", "on", "all", "from" (a role or None), "from_slot"}], "limit", "chooser",
            "fill", "push"}
    """
@@ -815,6 +1011,7 @@ def compile_moves(src: Json, move_slots: int, where: str, roles: Sequence[str] =
    sources = src.get("sources", [])
    if not isinstance(sources, list) or len(sources) > MAX_SOURCES:
       raise ManifestError(f"{where}.sources: a list of at most {MAX_SOURCES} sources")
+   places = {role: place for role, place in zip(roles, records or range(len(roles))) if place is not None}
    out = []
    kinds = set()
    for j, s in enumerate(sources):
@@ -833,12 +1030,12 @@ def compile_moves(src: Json, move_slots: int, where: str, roles: Sequence[str] =
          raise ManifestError(f"{sw}.all: only combine_moves takes the whole list")
       # One input's moves only (its slot role), in its move slot order
       role = s.get(FROM_KEY)
-      if role is not None and role not in roles:
-         raise ManifestError(f"{sw}.{FROM_KEY}: a slot role of the method ({', '.join(roles) or 'none'})")
+      if role is not None and role not in places:
+         raise ManifestError(f"{sw}.{FROM_KEY}: a slot role of the method ({', '.join(places) or 'none'})")
       if role is not None and every:
          raise ManifestError(f"{sw}: all takes the whole list; {FROM_KEY} reads one input's moves (not both)")
       out.append({"kind": kind, "limit": limit, "on": on, "all": every, "from": role,
-                  "from_slot": list(roles).index(role) if role is not None else ANY_INPUT})
+                  "from_slot": places[role] if role is not None else ANY_INPUT})
    limit = integer(src.get("limit", move_slots), 1, move_slots, f"{where}.limit")
    chooser = src.get("chooser", CHOOSERS[0])
    if chooser not in CHOOSERS:
@@ -946,7 +1143,11 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
       m = rec["source"]
       w = f"{swhere}: {COMBINE_KEY}[{i}] ({rec['name']})"
       scope = CombineScope(rec["roles"], rec["min"], rec["max"], when, species, species_fields, types, contexts,
-                           level_max, w, record)
+                           level_max, w, record, rec["records"], len(names["items"]))
+      after = m.get("afterwards", AFTERWARDS[0])
+      if after not in AFTERWARDS:
+         raise ManifestError(f"{w}.afterwards: one of {', '.join(AFTERWARDS)}")
+      takes = [compile_slot(sl, after, names["items"], f"{w}.inputs.slots[{k}]") for k, sl in enumerate(rec["slots"])]
       slots = []
       for k, sl in enumerate(rec["slots"]):
          req = sl.get("requires")
@@ -955,6 +1156,11 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
             continue
          slots.append(add_condition(req, f"{COMBINE_KEY}:{rec['name']}.{rec['roles'][k]}",
                                     f"{w}.inputs.slots[{k}].requires"))
+      for k, (sl, take) in enumerate(zip(rec["slots"], takes)):
+         take["quantity"] = compile_quantity(sl.get(QUANTITY_KEY), scope, exprs,
+                                             f"{rec['name']} {rec['roles'][k]} quantity",
+                                             f"{w}.inputs.slots[{k}].{QUANTITY_KEY}")
+      held = compile_held(m.get(HELD_KEY, HELD_ITEMS[0]), rec["kind"], layout, f"{w}.{HELD_KEY}")
       odds = fee = NO_EXPR
       if m.get("odds") is not None:
          check_keys(m["odds"], "combine_value", f"{w}.odds")
@@ -964,7 +1170,7 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
          fee = compile_expr(m["fee"].get("value"), scope, "fee", exprs, f"{rec['name']} fee", f"{w}.fee.value")
       level = compile_expr(m.get("level", DEFAULT_LEVEL), scope, "level", exprs, f"{rec['name']} level",
                            f"{w}.level")
-      tables = compile_tables(m.get("tables"), rec["roles"], fields, types, f"{w}.tables")
+      tables = compile_tables(m.get("tables"), rec["roles"], fields, types, f"{w}.tables", rec["records"])
       results = m.get("results", [])
       if not isinstance(results, list) or not results or len(results) > MAX_RULES:
          raise ManifestError(f"{w}.results: 1 to {MAX_RULES} result rules")
@@ -989,7 +1195,7 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
                raise ManifestError(f"{rw}.recipe: {rec['min']} to {rec['max']} matchers (one per input)")
             named = f"{COMBINE_KEY}:{rec['name']} rule {j}"
             rule["matchers"] = [matcher(x, sindex, fields, types, f"{rw}.recipe[{q}]",
-                                        lambda text, at, who=named: add_condition(text, who, at))
+                                        lambda text, at, who=named: add_condition(text, who, at), names["items"])
                                 for q, x in enumerate(lst)]
             res = r.get("result")
             if res not in sindex:
@@ -1010,9 +1216,6 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
          if kind != "table" and "pick" in r:
             raise ManifestError(f"{rw}.pick: only a table rule picks")
          rules_out.append(rule)
-      after = m.get("afterwards", AFTERWARDS[0])
-      if after not in AFTERWARDS:
-         raise ManifestError(f"{w}.afterwards: one of {', '.join(AFTERWARDS)}")
       delivery = m.get("delivery", DELIVERIES[0])
       if delivery not in DELIVERIES:
          raise ManifestError(f"{w}.delivery: one of {', '.join(DELIVERIES)}")
@@ -1023,19 +1226,38 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
       if "cycle_steps" in m and delivery != "egg":
          raise ManifestError(f"{w}.cycle_steps: only a method delivering eggs counts egg cycles")
       cycle = integer(m.get("cycle_steps", DEFAULT_CYCLE_STEPS), 1, MAX_CYCLE_STEPS, f"{w}.cycle_steps")
-      moves = compile_moves(m.get("moves"), layout["move_slots"], f"{w}.moves", rec["roles"])
+      moves = compile_moves(m.get("moves"), layout["move_slots"], f"{w}.moves", rec["roles"], rec["records"])
       flags = (FLAG_FILL if moves["fill"] else 0) | (FLAG_ALLOW_EGGS if eggs else 0) | \
          (FLAG_PUSH if moves["push"] else 0)
-      methods.append({**{k: rec[k] for k in ("name", "label", "kind", "min", "max", "roles")},
+      methods.append({**{k: rec[k] for k in ("name", "label", "kind", "min", "max", "roles", "records")},
                       "label_text": enc.text(rec["label"], f"{w}.label"),
-                      "slots": slots, "requires": [sl.get("requires") for sl in rec["slots"]], "odds": odds,
-                      "fee": fee, "level": level, "tables": tables, "rules": rules_out, "afterwards": after,
+                      "slots": slots, "takes": takes, HELD_KEY: held,
+                      "requires": [sl.get("requires") for sl in rec["slots"]], "odds": odds, "fee": fee,
+                      "level": level, "tables": tables, "rules": rules_out, "afterwards": after,
                       "delivery": delivery, "allow_eggs": eggs, "moves": moves, "flags": flags,
                       "cycle_steps": cycle if delivery == "egg" else 0,
                       "messages": message_ids(m.get("messages"), messages, f"{w}.messages"),
                       "message_keys": dict(m.get("messages") or {})})
    return {"methods": methods, "exprs": exprs, "combine_moves": cmoves,
            "base": base_stages(transform, len(species)), "slot_roles": slot_roles(records), "scope": record}
+
+
+def compile_held(value: Json, kind: str, layout: Mapping[str, Any], where: str) -> str:
+   """!Where the items that consumed records hold go.
+   @param value   the method's held_items
+   @param kind    the method's kind
+   @param layout  compiled layout
+   @param where   location
+   @return one of HELD_ITEMS
+   @throws ManifestError for another word, a nursery method or a layout without held items
+   """
+   if value not in HELD_ITEMS:
+      raise ManifestError(f"{where}: one of {', '.join(HELD_ITEMS)}")
+   if value != HELD_ITEMS[0] and kind != IMMEDIATE:
+      raise ManifestError(f"{where}: a nursery has no bag at hand; only {HELD_ITEMS[0]!r}")
+   if value != HELD_ITEMS[0] and HELD_ROLE not in layout["roles"]:
+      raise ManifestError(f"{where}: the monster layout has no {HELD_ROLE} role")
+   return str(value)
 
 
 def reads_fields(cb: Mapping[str, Any]) -> bool:
@@ -1075,14 +1297,21 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
       L += ["    default:", "        (void)in;", "        return 0;", "    }", "}", ""]
    L += ["} // namespace capsule::rules", "", "namespace capsule::combine {", "", "namespace {", ""]
    methods = cb["methods"]
-   # SlotData {requires (growth rule), reserved}
+   # SlotData {requires (growth rule), quantity, first item, item count, kind, afterwards, record, reserved}
    L.append("const SlotData kSlots[] = {")
+   slot_items: list[int] = []
    for m in methods:
-      for k, rid in enumerate(m["slots"]):
-         L.append(f"    {{0x{rid:04X}, 0}},   // {m['name']}.{m['roles'][k]}")
+      for k, (rid, take) in enumerate(zip(m["slots"], m["takes"])):
+         place = m["records"][k]
+         L.append(f"    {{0x{rid:04X}, 0x{take['quantity']:04X}, {len(slot_items)}, {len(take['items'])}, "
+                  f"static_cast<SlotKind>({SLOT_KINDS.index(take['kind'])}), "
+                  f"static_cast<Afterwards>({SLOT_AFTERWARDS.index(take['afterwards'])}), "
+                  f"0x{NO_RECORD if place is None else place:02X}, 0}},   // {m['name']}.{m['roles'][k]}")
+         slot_items += take["items"]
    if not methods:
-      L.append("    {0xFFFF, 0},")
+      L.append("    {0xFFFF, 0xFFFF, 0, 0, SlotKind::Record, Afterwards::Kept, 0, 0},")
    L.append("};")
+   L.append(f"const uint16_t kItems[] = {{{', '.join(str(x) for x in slot_items) or '0'}}};")
    # MatcherData {kind, field, value}
    matchers = [(m, r) for m in methods for r in m["rules"] if r["kind"] == "recipe"]
    L.append("const MatcherData kMatchers[] = {")
@@ -1159,13 +1388,14 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
                f"static_cast<Delivery>({DELIVERIES.index(m['delivery'])}), "
                f"static_cast<Afterwards>({AFTERWARDS.index(m['afterwards'])}), "
                f"static_cast<Chooser>({CHOOSERS.index(mv['chooser'])}), {m['min']}, {m['max']}, {mv['limit']}, "
-               f"{len(mv['sources'])}, {m['flags']}, {{{', '.join(srcs)}}}, {{{msgs}}}, {m['cycle_steps']}}},   "
+               f"{len(mv['sources'])}, {m['flags']}, static_cast<HeldItems>({HELD_ITEMS.index(m[HELD_KEY])}), "
+               f"{{{', '.join(srcs)}}}, {{{msgs}}}, {m['cycle_steps']}}},   "
                f"// {m['name']}")
       first_slot += len(m["slots"])
       first_rule += len(m["rules"])
    if not methods:
       L.append("    {nullptr, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0, MethodKind::Immediate, Delivery::Immediate, "
-               "Afterwards::Kept, Chooser::Ordered, 2, 2, 1, 0, 0, {}, {}, 0},")
+               "Afterwards::Kept, Chooser::Ordered, 2, 2, 1, 0, 0, HeldItems::Lost, {}, {}, 0},")
    L.append("};")
    # combine moves: offsets per species (count + 1), then the moves
    moves = cb["combine_moves"]
@@ -1183,7 +1413,7 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
    L += ["", "} // namespace", ""]
    L += [f"static_assert({len(methods)} <= kMaxMethods, \"more combination methods than the engine holds\");",
          "const CombineData kCombine = {",
-         f"    kMethods, kSlots, kRules, kMatchers, kTables, kCells, kMoveFirst, kMoves, kBase, "
+         f"    kMethods, kSlots, kRules, kMatchers, kTables, kCells, kMoveFirst, kMoves, kBase, kItems, "
          f"{len(cb['base'])}, {len(methods)},",
          f"    {eggs},",
          f"    {nursery_initializer(cb.get('nursery'))}",
@@ -1250,12 +1480,22 @@ def species_values(c: Mapping[str, Any], si: int) -> dict[str, int]:
            **{has_type_word(t): int(k in types) for k, t in enumerate(c["names"]["types"])}}
 
 
+def given_item(c: Mapping[str, Any], given: Mapping[str, Any]) -> int:
+   """!The item id of an item slot's input.
+   @param c      compile_battle() result
+   @param given  {"item": name or id, "held": how many there are (absent: enough)}
+   @return the id (0: none)
+   """
+   item = given.get(ITEM_KEY)
+   return item_id(item, c["names"]["items"], ITEM_KEY) if isinstance(item, str) else int(item or 0)
+
+
 def input_values(c: Mapping[str, Any], method: Mapping[str, Any], records: Sequence[Mapping[str, Any]],
                  context: Mapping[str, Any] | None = None, game: Mapping[str, int] | None = None) -> dict[str, int]:
    """!Every base input of a method's expressions for some records (rules::combine_value()'s inputs).
    @param c        compile_battle() result
    @param method   compiled method
-   @param records  the inputs (record dicts, slot order)
+   @param records  the inputs (record dicts, an item slot's as given_item() takes it; slot order)
    @param context  context value name -> value (a number or one of its names); the others their defaults
    @param game     "flag.NAME" / "var.NAME" -> value (absent: 0)
    @return input name -> value
@@ -1269,6 +1509,9 @@ def input_values(c: Mapping[str, Any], method: Mapping[str, Any], records: Seque
    kinds = []
    for k, role in enumerate(method["roles"]):
       rec = records[k] if k < len(records) else None
+      if method["records"][k] is None:
+         values[f"{role}.{ITEM_KEY}"] = given_item(c, rec) if rec is not None else 0
+         continue
       rv = record_values(c, rec, context, game) if rec is not None else {}
       for nm in read:
          values[f"{role}.{nm}"] = int(rv.get(nm, 0))
@@ -1281,7 +1524,7 @@ def input_values(c: Mapping[str, Any], method: Mapping[str, Any], records: Seque
       if rec is not None:
          levels.append(int(rv.get("level", 1)))
          kinds.append(si)
-   values[COUNT_INPUT] = len(records)
+   values[COUNT_INPUT] = len(kinds)
    values["level_sum"] = sum(levels)
    values["level_avg"] = sum(levels) // len(levels) if levels else 0
    values["level_min"] = min(levels) if levels else 0
@@ -1332,13 +1575,14 @@ def candidate_values(c: Mapping[str, Any], si: int) -> dict[str, int]:
    return out
 
 
-def recipe_matches(c: Mapping[str, Any], matchers: Sequence[tuple[int, int, int]], kinds: Sequence[int],
-                   records: Sequence[Mapping[str, int]] = ()) -> bool:
+def recipe_matches(c: Mapping[str, Any], matchers: Sequence[tuple[int, int, int]], kinds: Sequence[int | None],
+                   records: Sequence[Mapping[str, int]] = (), items: Sequence[int] = ()) -> bool:
    """!Whether input species match a recipe's matchers in some order (a multiset; the engine's backtracking).
    @param c         compile_battle() result
    @param matchers  (kind, field, value) per matcher
-   @param kinds     species index per input
+   @param kinds     species index per input (None: an item)
    @param records   record_values() per input (the conditions read them)
+   @param items     item id per input (0: a record)
    @return true when each input takes one matcher
    """
    from .growth import holds
@@ -1350,9 +1594,11 @@ def recipe_matches(c: Mapping[str, Any], matchers: Sequence[tuple[int, int, int]
       """!One matcher against one input."""
       kind, field, value = mt
       si = kinds[k]
-      sp = c["species"][si]
       if MATCHER_KINDS[kind] == ANY_MATCHER:
          return True
+      if si is None or MATCHER_KINDS[kind] == ITEM_KEY:
+         return MATCHER_KINDS[kind] == ITEM_KEY and si is None and items[k] == value
+      sp = c["species"][si]
       if MATCHER_KINDS[kind] == WHEN_KEY:
          return holds(c, value, records[k])
       if MATCHER_KINDS[kind] == "species":
@@ -1377,25 +1623,41 @@ def preview(c: Mapping[str, Any], name: str, records: Sequence[Mapping[str, Any]
    over its candidates); a rule with a chance that is not sure is passed over, but its fee counts.
    @param c        compile_battle() result
    @param name     the method's name
-   @param records  the inputs (record dicts in slot order: "species" name, "level", roles)
+   @param records  the inputs (record dicts in slot order: "species" name, "level", roles; an item slot's:
+                   {"item": name, "held": how many there are (absent: enough)})
    @param context  context values (input_values())
    @param game     the flags and variables (input_values())
-   @return {"status" (STATUSES name), "slot" (the failing slot or None), "rule" (index or None), "species" (name or
+   @return {"status" (STATUSES name), "slot" (the failing slot or None), "quantities" (per input how many its item
+           slot takes, 0 for a record), "rule" (index or None), "species" (name or
            None), "group" (a random pick's group value or None), "level", "odds", "fee", "chance" (whether a rule
            with a chance may change the result), "chances" (those rules' indices)}
    """
    from .growth import holds, species_index
    idx, m = method_of(c, name)
-   out: dict[str, Any] = {"status": "ok", "slot": None, "rule": None, "species": None, "group": None, "level": 0,
-                          "odds": 0, "fee": 0, "chance": False, "chances": []}
+   out: dict[str, Any] = {"status": "ok", "slot": None, "quantities": [], "rule": None, "species": None,
+                          "group": None, "level": 0, "odds": 0, "fee": 0, "chance": False, "chances": []}
    # A nursery method and an egg delivery preview as any other (the nursery runs them; the result is an egg)
    if not m["min"] <= len(records) <= m["max"]:
       return {**out, "status": "wrong_count"}
-   read = [record_values(c, r, context, game) for r in records]
+   takes = m["takes"][:len(records)]
+   for take, given in zip(takes, records):
+      if (take["kind"] == ITEM_KEY) != (ITEM_KEY in given and "species" not in given):
+         return {**out, "status": "bad_input"}
+   items = [given_item(c, r) if take["kind"] == ITEM_KEY else 0 for take, r in zip(takes, records)]
+   read = [record_values(c, r, context, game) if not item else {} for r, item in zip(records, items)]
    for k, rule in enumerate(m["slots"][:len(records)]):
+      if takes[k]["kind"] == ITEM_KEY and not takes[k]["any"] and items[k] not in takes[k]["items"]:
+         return {**out, "status": "unfit", "slot": k}
       if rule != NO_EXPR and not holds(c, rule, read[k]):
          return {**out, "status": "unfit", "slot": k}
    values = input_values(c, m, records, context, game)
+   for k, (take, item) in enumerate(zip(takes, items)):
+      want = 1 if take["quantity"] == NO_EXPR else value_of(c, take["quantity"], values)
+      out["quantities"].append(max(1, min(MAX_QUANTITY, want)) if item else 0)
+      # Slots taking one item share what there is of it
+      needed = sum(q for q, i in zip(out["quantities"], items) if i == item)
+      if item and needed > records[k].get("held", needed):
+         return {**out, "status": "not_enough", "slot": k}
    odds = 1
    if m["odds"] != NO_EXPR:
       value = max(0, min(VALUE_MAX, value_of(c, m["odds"], values)))
@@ -1403,7 +1665,7 @@ def preview(c: Mapping[str, Any], name: str, records: Sequence[Mapping[str, Any]
    out["odds"] = odds
    if odds <= 0:
       return {**out, "status": "incompatible"}
-   kinds = [species_index(c, r) for r in records]
+   kinds = [species_index(c, r) if not item else None for r, item in zip(records, items)]
    names = [sp["name"] for sp in c["species"]]
    uncertain_fee = 0   # the highest fee of the matching rules whose chance is not sure
    for j, r in enumerate(m["rules"]):
@@ -1413,7 +1675,7 @@ def preview(c: Mapping[str, Any], name: str, records: Sequence[Mapping[str, Any]
       if chance <= 0:
          continue
       pool: list[int] = []
-      got = rule_result(c, m, r, values, kinds, pool, read)
+      got = rule_result(c, m, r, values, kinds, pool, read, items)
       if got is None:
          continue
       level, fee = price(c, m, idx, values, got, pool)
@@ -1518,7 +1780,7 @@ def run_pipeline(c: Mapping[str, Any], pipeline: str, method: int, values: Mappi
    @param result_level  the result's level (the fee)
    @return the output
    """
-   inputs = {"method": method, "count": values[COUNT_INPUT], "level_min": max(1, values["level_min"]),
+   inputs = {"method": method, "count": max(1, values[COUNT_INPUT]), "level_min": max(1, values["level_min"]),
              "level_max": max(1, values["level_max"]), "level_avg": max(1, values["level_avg"]),
              "same_species": values["same_species"], "result_level": result_level, "value": value}
    wanted = rc.PIPELINES[pipeline]["inputs"]
@@ -1537,25 +1799,26 @@ def group_members(c: Mapping[str, Any], table: Mapping[str, Any], group: int) ->
 
 
 def rule_result(c: Mapping[str, Any], m: Mapping[str, Any], r: Mapping[str, Any], values: Mapping[str, int],
-                kinds: Sequence[int], pool_out: list[int] | None = None,
-                records: Sequence[Mapping[str, int]] = ()) -> tuple[str, int] | None:
+                kinds: Sequence[int | None], pool_out: list[int] | None = None,
+                records: Sequence[Mapping[str, int]] = (), items: Sequence[int] = ()) -> tuple[str, int] | None:
    """!What one result rule gives.
    @param c         compile_battle() result
    @param m         compiled method
    @param r         compiled rule
    @param values    input_values()
-   @param kinds     species index per input
+   @param kinds     species index per input (None: an item)
    @param pool_out  receives a random pick's candidates (species indices), or None
    @param records   record_values() per input (a recipe's conditions read them)
+   @param items     item id per input (0: a record)
    @return ("species", index), ("random", group) for a random pick, or None (no match)
    """
    if r["kind"] == "recipe":
-      return ("species", r["result"]) if recipe_matches(c, r["matchers"], kinds, records) else None
+      return ("species", r["result"]) if recipe_matches(c, r["matchers"], kinds, records, items) else None
    if r["kind"] == "expression":
       v = value_of(c, r["expr"], values)
       return ("species", v - 1) if 1 <= v <= len(c["species"]) else None
    table = list(m["tables"].values())[r["table"]]
-   a, b = (key_of(c, table, kinds[i]) if i < len(kinds) else None for i in table["inputs"])
+   a, b = (None if i >= len(kinds) or (si := kinds[i]) is None else key_of(c, table, si) for i in table["inputs"])
    cell = next((v for x, y, v in table["cells"] if (x, y) == (a, b) or (table["symmetric"] and (y, x) == (a, b))),
                None)
    if cell is None:
@@ -1590,14 +1853,15 @@ def move_candidates(c: Mapping[str, Any], name: str, result: str, records: Seque
    @param c        compile_battle() result
    @param name     the method's name
    @param result   the result species' name
-   @param records  the inputs ("moves": move names or indices)
+   @param records  the inputs ("moves": move names or indices; items are passed over)
    @return move names in source order, each once
    """
    _idx, m = method_of(c, name)
    moves = c["names"]["moves"]
    si = [sp["name"] for sp in c["species"]].index(result)
    sp = c["species"][si]
-   known = [[moves.index(x) if isinstance(x, str) else int(x) for x in (r.get("moves") or [])] for r in records]
+   known = [[moves.index(x) if isinstance(x, str) else int(x) for x in (r.get("moves") or [])]
+            for r, place in zip(records, m["records"]) if place is not None]
    out: list[int] = []
    for s in m["moves"]["sources"]:
       if not s["on"]:

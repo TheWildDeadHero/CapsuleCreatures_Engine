@@ -521,6 +521,7 @@ enum class Ref : uint8_t
    TimeOfDay,        ///< The game's time of day now (clock::time_of_day(), capsule/core/clock.h).
    Caught,           ///< 1 when the battler's species is in the dex's caught set (battle::species_caught()).
    BaseStat,         ///< A base stat of the battler's species as its form gives it (arg = stat).
+   CombineItem,      ///< The item given to input slot arg of the running combination (as Item; kNone16: none).
    NUM_REFS         ///< Number of refs.
 };
 

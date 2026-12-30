@@ -417,7 +417,7 @@ effect::Outcome train_primitive(State& s, uint8_t i, uint8_t stat, int32_t amoun
 
 monster::Record* record_of(State& s, uint8_t i);
 effect::Outcome inherit_primitive(State& s, const effect::Action& a, uint8_t i);
-void set_combine_inputs(uint8_t count);
+uint16_t combine_item(uint8_t slot);
 
 // -- encounter_plan.cpp (F1): the plan the Encounter op changes while an encounter hook runs (encounter_lead.cpp) --
 

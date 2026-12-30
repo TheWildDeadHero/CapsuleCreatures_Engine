@@ -995,8 +995,8 @@ toggle, Drill Notes' training) and Bloom Charm on the Bag page.
 
 ## Combination: breeding, fusion and synthesis (D-28)
 
-A combination method (`structure.json` `combine_methods`) takes several
-records and gives one: its inputs are checked slot by slot, ordered result
+A combination method (`structure.json` `combine_methods`) takes records, items
+or both and gives one record: its inputs are checked slot by slot, ordered result
 rules pick a species, the `on combine` effect logic builds the record and the
 engine delivers it. The engine has no idea of breeding or fusion; every rule
 and name is manifest data. `tools/battlec/combine.py` documents every key.
@@ -1009,6 +1009,53 @@ and name is manifest data. `tools/battlec/combine.py` documents every key.
               "chance": {"value": "first.level", "out_of": 64}},
              {"expression": "first.base", "when": "first.stat.speed > second.stat.speed"}]}
 ```
+
+### Ingredients
+
+A slot takes one record, or a quantity of one item from the bag:
+
+```json
+{"name": "brew", "inputs": {"count": 2, "slots": [
+    {"role": "base", "afterwards": "changed"},
+    {"role": "salve", "item": ["Salve", "Ether"], "quantity": "if(base.level > 10, 3, 1)"}]},
+ "held_items": "bag",
+ "results": [{"recipe": ["Sproutle", {"item": "Ether"}], "result": "Emberling"}]}
+```
+
+`item` names one item, a list of them or `"any"`; `quantity` (default 1) is a
+number or an expression, never below 1. `count` starts at 1, so a method may
+take a single record, or items alone. Slots that take the same item share what
+the bag holds of it. When the bag holds too few the status is `NotEnough` and
+the message `not_enough`.
+
+A slot's `afterwards` replaces the method's for its own input:
+
+| `afterwards` | What happens to the input |
+| --- | --- |
+| `kept` | It stays as it was |
+| `consumed` | It leaves the party, the boxes or the bag |
+| `changed` | A record stays, with the role writes the logic made to `input.ROLE` |
+
+`held_items` says where the items go that consumed records hold: `lost` (the
+default, they leave with their record), `bag`, or `result` (the result holds
+the first one when it holds nothing, the others go into the bag). It needs the
+layout's `held_item` role.
+
+A combination happens as a whole or not at all: without room for the result or
+for a held item nothing leaves, nothing changes and the message is `no_room`.
+
+Expressions read which item was given as `ROLE.item` (`base.level > 10 &&
+salve.item == item.Ether`; 0: the slot was left empty), the effect logic as
+`field.combine_item(ROLE)`. `count`, `level_sum`, `same_species` and the others
+over all inputs count records only. The fee and the quantities are worked out
+from the inputs as they are given, before the logic changes them.
+
+In scripts the inputs of `combine run` and `combine query` stay in slot order;
+an item slot's is an item's name in quotes or its id:
+`combine run brew (0, "Ether") -> var(v);`. `combine open` asks for an item
+with the item menu, unless a required slot takes one item only.
+
+A nursery holds records only, so its method has no item slots.
 
 ### Conditions
 
@@ -1028,6 +1075,7 @@ one record (a slot's `requires`, a recipe's `{"when": ...}`) leave it out.
 | A permanent stat | `first.stat.speed` | `stat.speed` |
 | A known move | `first.knows.tap` | `knows.tap` |
 | The passive | `first.passive == passive.calm` | `passive == passive.calm` |
+| The item given to an item slot | `first.item == item.Ether` | not there |
 | Context values (time of day, the game's own) | `time_of_day == night` | the same |
 | Script flags and variables | `flag.NAME`, `var.NAME` | the same |
 
@@ -1039,8 +1087,8 @@ script compiler. Only the functions a game's data uses are generated.
 ### Recipes
 
 A recipe matches when each input can be given its own matcher, in any order:
-a species name, `{"FIELD": VALUE}`, `{"type": TYPE}` (the first type), `"any"`
-or `{"when": CONDITION}`.
+a species name, `{"FIELD": VALUE}`, `{"type": TYPE}` (the first type),
+`{"item": ITEM}` (an item slot's input), `"any"` or `{"when": CONDITION}`.
 
 ### Chance
 

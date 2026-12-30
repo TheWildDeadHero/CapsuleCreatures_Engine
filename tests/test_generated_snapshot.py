@@ -687,6 +687,9 @@ COMBINE_TEST_SETS = [("combine", "combine/battle.json")]
 ## The combination's conditions fixture (cmake/parts/combine_tests.cmake combine_condition_tests), apart from the
 ## others so their recorded changes do not name it.
 CONDITION_TEST_SETS = [("combine_conditions", "combine_conditions/battle.json")]
+## The combination's ingredients fixture (cmake/parts/combine_tests.cmake combine_ingredient_tests), apart from the
+## others so their recorded changes do not name it.
+INGREDIENT_TEST_SETS = [("combine_ingredients", "combine_ingredients/battle.json")]
 ## D-51: the recruit context fixture (cmake/parts/recruit_tests.cmake recruit_context_tests), apart from the others so
 ## their recorded changes do not name it.
 CAPTURE_TEST_SETS = [("recruit_context", "recruit_context/battle.json")]
@@ -1553,6 +1556,20 @@ RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RE
                                for app in ("sandbox_map", "sandbox_party", "starter_battle", "test_battle")},
                             "starter/test_battle.cpp": COMBINE_CHANCE}.items()})
 
+## Why every battle output changed for the combination's ingredients (items, quantities, held items).
+COMBINE_INGREDIENTS = ("Each combine SlotData gains its quantity, items, kind, afterwards and record place (12 bytes), "
+                       "each MethodData held_items and the not_enough message, and kItems lists the item slots' items "
+                       "({0} without one); no other line changes")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {
+                            **{f"{folder}/test_battle.cpp": COMBINE_INGREDIENTS
+                               for folder, _m in BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS +
+                               CONDITION_TEST_SETS + CAPTURE_TEST_SETS},
+                            **{f"{app}/battle.cpp": COMBINE_INGREDIENTS
+                               for app in ("sandbox_map", "sandbox_party", "starter_battle", "test_battle")},
+                            "starter/test_battle.cpp": COMBINE_INGREDIENTS,
+                            "test_effects_vm.cpp": "The effect host's check names Ref::CombineItem"}.items()})
+
 
 def sequence_symbol(name: str) -> str:
    """Symbol CMakeLists.txt gives a test sequence: kSeq + the CamelCased file name.
@@ -1588,7 +1605,7 @@ def engine_runs() -> list[Run]:
    ]
    # the other battle data sets of the battle tests (cmake/parts/battle_tests.cmake)
    for folder, manifest in (BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS + CAPTURE_TEST_SETS +
-                            CONDITION_TEST_SETS):
+                            CONDITION_TEST_SETS + INGREDIENT_TEST_SETS):
       runs.append(("battle_compiler.py", [str(t / manifest), "{out}/" + folder + "/test_battle.cpp",
                                           "--ids", "{out}/" + folder + "/battle_ids.h",
                                           "--depfile", "{out}/" + folder + "/test_battle.d"] + PLATFORM_ARGS,

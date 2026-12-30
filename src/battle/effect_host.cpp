@@ -1177,6 +1177,10 @@ int32_t host_get(HostState& host, const EffectRun& r, Ref ref, Place at, uint8_t
 {
    const State& s = host.s;
    int32_t v = 0;
+   if (ref == Ref::CombineItem)
+   {
+      return combine_item(arg);
+   }
    if (field_effect_read(ref, arg, v))
    {
       return v;

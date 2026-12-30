@@ -515,10 +515,15 @@ bool check(battle::State& lent, monster::Party& party, rng::Stream& rng)
       make_egg(g.result, m.cycle_steps);
    }
    g.pending = 1;
-   if (m.afterwards == Afterwards::Consumed)
+   // consumed inputs leave their slots once the result is kept, changed ones stay as the logic left them
+   for (uint8_t k = 0; k < n; ++k)
    {
-      // consumed inputs leave their slots once the result is kept
-      for (uint8_t k = 0; k < n; ++k)
+      const Afterwards after = slot_at(rules_of().method, k)->afterwards;
+      if (after == Afterwards::Changed)
+      {
+         g.records[order[k]] = *combo.input(k);
+      }
+      if (after == Afterwards::Consumed)
       {
          g.records[order[k]] = monster::Record{};
          g.gained[order[k]] = 0;

@@ -3,7 +3,8 @@
 /// manifests by tools/battlec/combine.py into capsule::combine::kCombine with rules::combine_value() (in the
 /// generated battle.cpp; src/combine/combine_empty.cpp is the empty default of a program without battle data).
 ///
-/// The engine has no idea of breeding, fusion or synthesis: a method takes N records, its ordered result rules
+/// The engine has no idea of breeding, fusion or synthesis: a method takes N ingredients (records, or items with a
+/// quantity), its ordered result rules
 /// (recipes, tables with a pick, expressions) choose a species, the `on combine` effect logic builds the result
 /// record and the result is delivered (capsule/combine/combine.h). Every rule, table, number and name is manifest
 /// data; the engine only evaluates the generated expressions.
@@ -58,6 +59,8 @@ inline constexpr uint8_t kNoMessage = 0xFF;
 inline constexpr uint8_t kNoStepEffect = 0xFF;
 /// C9: a move source that reads every input (MoveSourceData::from).
 inline constexpr uint8_t kAnyInput = 0xFF;
+/// Not a record: an item slot's SlotData::record.
+inline constexpr uint8_t kNoRecord = 0xFF;
 
 /// @name MethodData::flags
 ///@{
@@ -105,11 +108,27 @@ enum class Delivery : uint8_t
    Egg,         ///< An egg that hatches by steps (B2: capsule/combine/eggs.h).
 };
 
-/// What happens to the inputs (combine.py AFTERWARDS).
+/// What happens to an input (combine.py SLOT_AFTERWARDS; a method's own setting is Kept or Consumed).
 enum class Afterwards : uint8_t
 {
-   Kept,       ///< They stay (breeding).
-   Consumed,   ///< They leave the party or boxes once the result is placed (fusion, synthesis).
+   Kept,       ///< It stays (breeding; an item that is needed but not used up).
+   Consumed,   ///< It leaves the party, boxes or bag once the result is placed (fusion, synthesis).
+   Changed,    ///< A record that stays with the role writes the `on combine` logic made to it.
+};
+
+/// What a slot takes (combine.py SLOT_KINDS).
+enum class SlotKind : uint8_t
+{
+   Record,   ///< One record.
+   Item,     ///< A quantity of one item from the bag.
+};
+
+/// Where the items that consumed records hold go (combine.py HELD_ITEMS).
+enum class HeldItems : uint8_t
+{
+   Lost,     ///< They leave with their record.
+   Bag,      ///< Into the bag.
+   Result,   ///< The first one is held by the result when it holds nothing, the others go into the bag.
 };
 
 /// Who picks the result's moves among the candidates (combine.py CHOOSERS).
@@ -161,6 +180,7 @@ enum class MatcherKind : uint8_t
    Type,      ///< The first type.
    Any,       ///< Nothing: every input fits.
    When,      ///< A condition over the input's record (a rules::growth_when() id, like a slot's requirement).
+   Item,      ///< The item id of an item slot's input.
 };
 
 /// What a table is keyed by (combine.py KEY_KINDS).
@@ -176,25 +196,32 @@ enum class Moment : uint8_t
    Unfit,          ///< An input fails its slot's requirement.
    Incompatible,   ///< The odds are 0.
    Refused,        ///< No result rule matched (or the logic refused).
-   NoRoom,         ///< Neither the party nor the boxes have room.
+   NoRoom,         ///< Neither the party nor the boxes have room (or the bag none for the held items).
    Combined,       ///< The result was placed.
+   NotEnough,      ///< The bag holds too few of an item slot's item.
    NUM_MOMENTS     ///< Number of moments.
 };
 
 /// One input slot.
 struct SlotData
 {
-   uint16_t requirement;   ///< Its requirement (rules::growth_when() id over the input), or kNoRequirement.
-   uint16_t reserved;   ///< 0.
+   uint16_t requirement;    ///< Its requirement (rules::growth_when() id over the input), or kNoRequirement.
+   uint16_t quantity;       ///< Item: how many it takes (rules::combine_value() id), or kNoExpr (one).
+   uint16_t first_item;     ///< Item: the first item it takes (CombineData::items).
+   uint16_t item_count;     ///< Item: how many different items it takes (0: any item).
+   SlotKind kind;           ///< What it takes.
+   Afterwards afterwards;   ///< What happens to its input.
+   uint8_t record;          ///< Record: its place among the method's records, else kNoRecord.
+   uint8_t reserved;        ///< 0.
 };
-CAPSULE_POD(SlotData, 4);
+CAPSULE_POD(SlotData, 12);
 
 /// One recipe matcher.
 struct MatcherData
 {
    MatcherKind kind;   ///< What it compares.
    uint8_t field;      ///< Field: the species field.
-   uint16_t value;     ///< The species index, field value, type or (When) the condition's rule.
+   uint16_t value;     ///< The species index, field value, type, item id or (When) the condition's rule.
 };
 CAPSULE_POD(MatcherData, 4);
 
@@ -246,7 +273,8 @@ struct MoveSourceData
    MoveSource kind;    ///< Where the moves come from.
    uint8_t limit;      ///< Most moves it gives (0: no limit).
    uint8_t flags;      ///< kSourceOn, kSourceAll.
-   uint8_t from;       ///< C9: the one input slot it reads (`from: ROLE`; its moves in slot order), or kAnyInput.
+   uint8_t from;       ///< C9: the one record it reads (`from: ROLE`: SlotData::record; its moves in slot order),
+                       ///< or kAnyInput.
 };
 CAPSULE_POD(MoveSourceData, 4);
 
@@ -262,13 +290,14 @@ struct MethodData
    uint8_t rule_count;                             ///< Its rules (first that matches wins).
    MethodKind kind;                                ///< Where it runs.
    Delivery delivery;                              ///< How the result arrives.
-   Afterwards afterwards;                          ///< What happens to the inputs.
+   Afterwards afterwards;                          ///< What happens to the inputs of slots that do not say.
    Chooser chooser;                                ///< Who picks the moves.
    uint8_t min_inputs;                             ///< Fewest inputs.
    uint8_t max_inputs;                             ///< Most inputs (its slots).
    uint8_t move_limit;                             ///< Most moves the chooser gives.
    uint8_t source_count;                           ///< Its move sources.
-   uint8_t flags;                                  ///< kFillMoves, kAllowEggs.
+   uint8_t flags;                                  ///< kFillMoves, kAllowEggs, kPushMoves.
+   HeldItems held_items;                           ///< Where the items consumed records hold go.
    MoveSourceData sources[kMaxMoveSources];        ///< The move sources, in order.
    uint8_t messages[static_cast<int>(Moment::NUM_MOMENTS)];   ///< Message id per moment, or kNoMessage.
    uint16_t cycle_steps;                           ///< B2, egg delivery: steps of one egg cycle (else 0).
@@ -313,6 +342,7 @@ struct CombineData
    const uint16_t* move_first;    ///< Per species (species_count + 1): the first of its combine moves in moves.
    const uint16_t* moves;         ///< The species' combine moves.
    const uint16_t* base;          ///< Per species: its base stage (the transformation rules walked backwards).
+   const uint16_t* items;         ///< The item slots' items (ids).
    uint16_t species_count;        ///< Entries of base (the battle's species, or 0 without methods).
    uint8_t method_count;          ///< Methods (<= kMaxMethods).
    EggData eggs;                  ///< B2: the egg rules.
@@ -344,13 +374,15 @@ enum class Aggregate : uint8_t
 /// What the generated rules::combine_value() reads.
 struct ValueInputs
 {
-   const monster::Record* recs[kMaxInputs];   ///< The inputs, slot order (count of them).
-   uint16_t species[kMaxInputs];              ///< Their species indices.
+   const monster::Record* recs[kMaxInputs];   ///< The inputs, slot order (nullptr: an item, or no input).
+   uint16_t species[kMaxInputs];              ///< Their species indices (kNoSpecies without a record).
+   uint16_t items[kMaxInputs];                ///< The item slots' item ids (0: a record, or no input).
    const int32_t* contexts;                   ///< The context values (growth::Context::values).
    uint16_t candidate;                        ///< A pick's candidate species, or kNoSpecies.
    uint16_t result_species;                   ///< The result species + 1 (the level and fee; 0 before one is known).
    uint8_t result_level;                      ///< The result's level (a fee).
-   uint8_t count;                             ///< Inputs given.
+   uint8_t count;                             ///< Records given (what `count` and the aggregates are over).
+   uint8_t given;                             ///< Inputs given, the items included.
 };
 
 /// @name What the generated expressions read (src/combine/combine.cpp)
@@ -405,6 +437,12 @@ int32_t input_passive(const ValueInputs& in, int slot);
 /// @return 1 or 0 (0 for a slot without an input)
 int32_t input_has_type(const ValueInputs& in, int slot, int type);
 
+/// The item given to an item slot.
+/// @param in    the inputs
+/// @param slot  input slot
+/// @return its item id (0 for a slot without an input)
+int32_t input_item(const ValueInputs& in, int slot);
+
 /// Whether a pick's candidate has a type (any of its types).
 /// @param in    the inputs (candidate set)
 /// @param type  the type's index
@@ -417,7 +455,7 @@ int32_t candidate_has_type(const ValueInputs& in, int type);
 /// @return 1 or 0
 int32_t result_has_type(const ValueInputs& in, int type);
 
-/// An aggregate of the inputs.
+/// An aggregate of the input records (items do not count).
 /// @param in  the inputs
 /// @param a   which
 /// @return its value

@@ -5,6 +5,15 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Combination ingredients** ([Battle](docs/BATTLE.md#ingredients)): a slot of a combination method takes a record
+  or a quantity of an item from the bag (`"item"`, `"quantity"`), a method may take one input only, each slot may say
+  what happens to its input (`"afterwards"`: `kept`, `consumed` or the new `changed`, which keeps the record with the
+  logic's writes to it), and `"held_items"` sends what consumed records hold to the bag or the result. Recipes match
+  `{"item": ITEM}`, expressions read `ROLE.item`, the logic `field.combine_item(ROLE)`, scripts write
+  `combine run brew (0, "Ether") -> var(v);`; the message `not_enough` says that the bag holds too few. A combination
+  without room for all of it changes nothing. Existing data gives the same results and draws. `combine::SlotData`
+  grows to 12 bytes. A game that defines its own script combination port adds `attach_bag()`, `run_inputs()` and
+  `query_inputs()`. ctest `combine_ingredient_tests`, `battle_combine_ingredient_tests`.
 - **Combination conditions** ([Battle](docs/BATTLE.md#combination-breeding-fusion-and-synthesis-d-28)): every
   expression of a combination method reads the same things about its inputs: `ROLE.stat.STAT`, per-stat roles
   (`ROLE.stat_genes.STAT`), elements of list roles (`ROLE.marks.2`), `ROLE.knows.MOVE`, `ROLE.passive`,

@@ -394,6 +394,8 @@ CAPSULE_POD(FlightPointInfo, 16);
 inline constexpr int32_t kCombineRandom = 0xFFFF;
 /// Most party members a Combine op names (any platform's capsule::combine::kMaxInputs).
 inline constexpr int kMaxCombineMembers = 8;
+/// On a Combine op's member count: the method has item slots, so the inputs are party slots and item ids.
+inline constexpr uint8_t kCombineItems = 0x80;
 
 /// Withdraw's value when the money variable holds less than the fee (nothing changes).
 inline constexpr int32_t kNurseryPoor = 2;

@@ -2542,17 +2542,21 @@ Outcome op_combine(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
    const auto kind = static_cast<CombineOp>(*p++);
    const uint8_t method = *p++;
    uint8_t slots[kMaxCombineMembers] = {};
+   uint16_t inputs[kMaxCombineMembers] = {};   // the same with item ids
    uint8_t count = 0;
+   bool items = false;
    if (kind != CombineOp::Open)
    {
       const uint8_t given = *p++;
-      for (uint8_t k = 0; k < given; ++k)
+      items = (given & kCombineItems) != 0;
+      for (uint8_t k = 0; k < (given & ~kCombineItems); ++k)
       {
-         const int32_t slot = operand(p);
+         const int32_t input = operand(p);
          if (count < kMaxCombineMembers)
          {
             // a slot past the party is refused by the port
-            slots[count++] = static_cast<uint8_t>(clamp_to<int32_t>(slot, 0, monster::kMaxPartySize));
+            slots[count] = static_cast<uint8_t>(clamp_to<int32_t>(input, 0, monster::kMaxPartySize));
+            inputs[count++] = static_cast<uint16_t>(clamp_to<int32_t>(input, 0, UINT16_MAX));
          }
       }
    }
@@ -2566,6 +2570,10 @@ Outcome op_combine(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
       {
          combine::open(method);
       }
+      else if (items)
+      {
+         combine::run_inputs(method, inputs, count);
+      }
       else
       {
          combine::run(method, slots, count);
@@ -2573,7 +2581,8 @@ Outcome op_combine(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
       c.wait = Wait::Combine;
       return Outcome::Waiting;
    }
-   set_var(VarId{v}, combine::query(kind, method, slots, count));
+   set_var(VarId{v}, items ? combine::query_inputs(kind, method, inputs, count)
+                           : combine::query(kind, method, slots, count));
    return Outcome::Continue;
 }
 
