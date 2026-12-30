@@ -62,11 +62,13 @@ struct Preview
    uint8_t slot;       ///< Unfit: the input slot, else kNone.
    uint8_t rule;       ///< The rule that matched, or kNone.
    uint8_t level;      ///< The result's level (Ok).
-   uint16_t species;   ///< The result's species, or kNoSpecies (a random pick, or not Ok).
+   uint16_t species;   ///< The result's species, or kNoSpecies (a random pick, only rules with a chance, or not Ok).
    uint16_t group;     ///< A random pick's group (its table's cell), else kNoGroup.
    int32_t odds;       ///< The odds (1 without an odds expression).
-   int32_t fee;        ///< The fee (0 without a fee expression; C9: a random pick: the highest over its
-                       ///< candidates, the most it can cost before the draw).
+   int32_t fee;        ///< The fee (0 without a fee expression; C9: before a draw the most it can cost: the highest
+                       ///< over a random pick's candidates and the rules a chance could give instead).
+   bool chance;        ///< A preview: a matching rule before this result has a chance, so the draw may give that
+                       ///< rule's result instead (Ok without a rule: only such rules match, and it may be refused).
 };
 
 /// Where an input record is.

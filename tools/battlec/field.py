@@ -415,15 +415,17 @@ def compile_field_action_records(src: Json, where: str) -> list[dict[str, Any]]:
    return out
 
 
-def game_refs(actions: Sequence[Mapping[str, Any]]) -> list[tuple[str, str]]:
-   """!The flags and variables the field actions' requirements read, by first appearance (the battle data reads
-   reference k through rules::field_state(k); the script compiler emits the same list resolved).
+def game_refs(actions: Sequence[Mapping[str, Any]], texts: Sequence[str] = ()) -> list[tuple[str, str]]:
+   """!The flags and variables the field actions' requirements and the combination methods' expressions read, by
+   first appearance (the battle data reads reference k through rules::field_state(k); the script compiler emits the
+   same list resolved).
    @param actions  compile_field_action_records() result
+   @param texts    the combination methods' expressions (combine.expression_texts()), after the actions'
    @return [(GAME_REF_KINDS name, flag or variable name)]
    """
    out: list[tuple[str, str]] = []
-   for a in actions:
-      for m in GAME_REF.finditer(a["requires"] or ""):
+   for text in [a["requires"] or "" for a in actions] + list(texts):
+      for m in GAME_REF.finditer(text):
          ref = (m.group(REF_KIND_GROUP), m.group(REF_NAME_GROUP))
          if ref not in out:
             out.append(ref)
@@ -472,7 +474,7 @@ def extend_scope(scope: WhenScope, moves: Sequence[str], passives: Sequence[str]
 
 
 def compile_field_actions(src: Json, scope: WhenScope, rules: list[dict[str, Any]], moves: Sequence[str],
-                          passives: Sequence[str], where: str) -> dict[str, Any]:
+                          passives: Sequence[str], where: str, texts: Sequence[str] = ()) -> dict[str, Any]:
    """!The structure's field actions with their requirements as growth rules (appended to rules, one per action in
    order: rule first_rule + k is action k's).
    @param src       structure.json field_actions (None: none)
@@ -481,16 +483,17 @@ def compile_field_actions(src: Json, scope: WhenScope, rules: list[dict[str, Any
    @param moves     the moves' names
    @param passives  the passives' names
    @param where     location (the structure manifest)
+   @param texts     the combination methods' expressions (their flags and variables follow the actions' in refs)
    @return {"actions" (compile_field_action_records() with "rule"), "first_rule" (or NO_ACTION_RULE), "refs"}
    @throws ManifestError for a requirement that does not parse, can leave int32 or can never hold
    """
    actions = compile_field_action_records(src, where)
-   refs = game_refs(actions)
+   refs = game_refs(actions, texts)
    if len(refs) > MAX_GAME_REFS:
-      raise ManifestError(f"{where}: {FIELD_ACTIONS_KEY} read {len(refs)} flags and variables (at most "
-                          f"{MAX_GAME_REFS})")
+      raise ManifestError(f"{where}: {FIELD_ACTIONS_KEY} and combine_methods read {len(refs)} flags and variables "
+                          f"(at most {MAX_GAME_REFS})")
    if not actions:
-      return {"actions": [], "first_rule": NO_ACTION_RULE, "refs": []}
+      return {"actions": [], "first_rule": NO_ACTION_RULE, "refs": refs}
    extend_scope(scope, moves, passives, refs, where)
    first = len(rules)
    for i, a in enumerate(actions):
@@ -522,17 +525,18 @@ def member_passive(c: Mapping[str, Any], record: Mapping[str, Any]) -> int:
    return 0 if got == NONE8 else got + 1
 
 
-def field_action_values(c: Mapping[str, Any], record: Mapping[str, Any],
-                        game: Mapping[str, int] | None = None) -> dict[str, int]:
+def field_action_values(c: Mapping[str, Any], record: Mapping[str, Any], game: Mapping[str, int] | None = None,
+                        context: Mapping[str, Any] | None = None) -> dict[str, int]:
    """!Every input a field action's requirement reads, for a member and the game state (the Python mirror of
    rules::growth_when() with the field inputs; the studio's previews).
    @param c       compile_battle() result
    @param record  record dict ("moves": move names or indices)
-   @param game    "flag.NAME" / "var.NAME" -> value (absent: 0)
+   @param game     "flag.NAME" / "var.NAME" -> value (absent: 0)
+   @param context  context value name -> value (absent: its default)
    @return input name -> value
    """
    from .growth import when_values
-   values = when_values(c, record, LEAD_TRIGGER)
+   values = when_values(c, record, LEAD_TRIGGER, context=context)
    moves = c["names"]["moves"]
    known = {moves.index(m) if isinstance(m, str) else int(m) for m in (record.get("moves") or [])
             if not isinstance(m, str) or m in moves}

@@ -15,6 +15,12 @@
 
 #include <cstdint>
 
+namespace capsule::growth
+{
+struct Context;      // capsule/growth/data.h: the context values a requirement reads
+struct WhenInputs;   // capsule/growth/data.h: what a requirement reads
+} // namespace capsule::growth
+
 namespace capsule::combine
 {
 
@@ -38,7 +44,7 @@ inline constexpr int kMaxMethods = 16;
 inline constexpr int kMaxMoveSources = 4;
 /// Most moves the sources gather for the chooser (combine.py MAX_CANDIDATES).
 inline constexpr int kMaxCandidates = 16;
-/// No expression (a rule without `when`, a method without odds or fee, a pick without where).
+/// No expression (a rule without `when` or `chance`, a method without odds or fee, a pick without where).
 inline constexpr uint16_t kNoExpr = 0xFFFF;
 /// No growth rule (a slot without a requirement).
 inline constexpr uint16_t kNoRequirement = 0xFFFF;
@@ -153,6 +159,8 @@ enum class MatcherKind : uint8_t
    Species,   ///< The species index.
    Field,     ///< A species field's value.
    Type,      ///< The first type.
+   Any,       ///< Nothing: every input fits.
+   When,      ///< A condition over the input's record (a rules::growth_when() id, like a slot's requirement).
 };
 
 /// What a table is keyed by (combine.py KEY_KINDS).
@@ -186,7 +194,7 @@ struct MatcherData
 {
    MatcherKind kind;   ///< What it compares.
    uint8_t field;      ///< Field: the species field.
-   uint16_t value;     ///< The species index, field value or type.
+   uint16_t value;     ///< The species index, field value, type or (When) the condition's rule.
 };
 CAPSULE_POD(MatcherData, 4);
 
@@ -221,6 +229,8 @@ struct RuleData
    uint16_t expr;        ///< Expression: the species expression; Table: the pick's where (or kNoExpr).
    uint16_t first;       ///< Recipe: its first matcher; Table: its table (CombineData::tables index).
    uint16_t result;      ///< Recipe: the species it gives.
+   uint16_t chance;      ///< Its chance (rules::combine_value() id: this many times in out_of), or kNoExpr (always).
+   uint16_t out_of;      ///< What the chance is out of (1 without a chance).
    RuleKind kind;        ///< What it is.
    uint8_t count;        ///< Recipe: its matchers (one per input).
    uint8_t order;        ///< Table: the species field the pick orders by, or kNoField (the species index).
@@ -228,7 +238,7 @@ struct RuleData
    PickElse otherwise;   ///< Table: the pick's fallback.
    uint8_t reserved[kPadAfterOneByte];  ///< 0.
 };
-CAPSULE_POD(RuleData, 16);
+CAPSULE_POD(RuleData, 20);
 
 /// One move source.
 struct MoveSourceData
@@ -368,6 +378,45 @@ int32_t input_part(const ValueInputs& in, int slot, Part part);
 /// @return its value (0 for a slot without an input)
 int32_t input_field(const ValueInputs& in, int slot, int field);
 
+/// An input's permanent stat (battle::record_stats(): its form's base stats, genes, training and level).
+/// @param in    the inputs
+/// @param slot  input slot
+/// @param stat  stat index (BattleData::stats order)
+/// @return the value (0 for a slot without an input)
+int32_t input_stat(const ValueInputs& in, int slot, int stat);
+
+/// Whether an input knows a move.
+/// @param in    the inputs
+/// @param slot  input slot
+/// @param move  the move's index
+/// @return 1 or 0 (0 for a slot without an input)
+int32_t input_knows(const ValueInputs& in, int slot, int32_t move);
+
+/// An input's passive.
+/// @param in    the inputs
+/// @param slot  input slot
+/// @return its index + 1 (0: none, or a slot without an input)
+int32_t input_passive(const ValueInputs& in, int slot);
+
+/// Whether an input's species has a type (any of its types).
+/// @param in    the inputs
+/// @param slot  input slot
+/// @param type  the type's index
+/// @return 1 or 0 (0 for a slot without an input)
+int32_t input_has_type(const ValueInputs& in, int slot, int type);
+
+/// Whether a pick's candidate has a type (any of its types).
+/// @param in    the inputs (candidate set)
+/// @param type  the type's index
+/// @return 1 or 0
+int32_t candidate_has_type(const ValueInputs& in, int type);
+
+/// Whether the result has a type (any of its types; the level and fee expressions).
+/// @param in    the inputs (result_species set; 0 before the result is known: no type)
+/// @param type  the type's index
+/// @return 1 or 0
+int32_t result_has_type(const ValueInputs& in, int type);
+
 /// An aggregate of the inputs.
 /// @param in  the inputs
 /// @param a   which
@@ -395,9 +444,23 @@ namespace capsule::rules
 {
 
 /// A combination expression's value (generated from the manifest's combination methods; B1).
-/// @param expr  expression id (MethodData::odds / fee / level, RuleData::when / expr)
+/// @param expr  expression id (MethodData::odds / fee / level, RuleData::when / expr / chance)
 /// @param in    the inputs (and a pick's candidate, a fee's result)
 /// @return its value (0 for an unknown id)
 int32_t combine_value(int32_t expr, const combine::ValueInputs& in);
+
+/// The record's species, base stage or first type, for a slot's requirement or a recipe's condition (the generated
+/// rules::growth_when() calls it for `species`, `base` and `type`).
+/// @param in    the record
+/// @param part  Species, Base or Type
+/// @return the value (species and base: the index + 1)
+int32_t member_part(const growth::WhenInputs& in, combine::Part part);
+
+/// Whether the record's species has a type (any of its types), for a slot's requirement or a recipe's condition
+/// (`has_type.NAME`).
+/// @param in    the record
+/// @param type  the type's index
+/// @return 1 or 0
+int32_t member_has_type(const growth::WhenInputs& in, int32_t type);
 
 } // namespace capsule::rules

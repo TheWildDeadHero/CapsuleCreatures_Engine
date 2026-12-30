@@ -9,6 +9,30 @@ capsule_battle_test(combine_tests ${CAPSULE_ROOT}/tests/data/combine/battle.json
 add_test(NAME battle_combine_tests
          COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_battle_combine.py)
 
+# One set of conditions everywhere: odds, fees, rules, picks, requirements and recipe conditions over stats, genes,
+# list elements, types, moves, passives, flags and variables, and rules with a chance, on tests/data/combine_conditions
+# with its script bank (the flags' references without a field action); the script VM is the test's stand-in.
+add_custom_command(
+   OUTPUT  ${CAPSULE_GENERATED_DIR}/combine_conditions_script.cpp
+         ${CAPSULE_GENERATED_DIR}/combine_conditions_script_ids.h
+   COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/script_compiler.py
+         ${CAPSULE_ROOT}/tests/data/combine_conditions/scripts.json
+         ${CAPSULE_GENERATED_DIR}/combine_conditions_script.cpp
+         --ids ${CAPSULE_GENERATED_DIR}/combine_conditions_script_ids.h
+         --depfile ${CAPSULE_GENERATED_DIR}/combine_conditions_script.d
+   DEPENDS ${CAPSULE_TEXT_DEPENDS} ${CAPSULE_ROOT}/tools/script_compiler.py ${CAPSULE_ROOT}/tools/save_shape.py
+         ${CAPSULE_BATTLE_COMPILER_DEPENDS} ${CAPSULE_ROOT}/tests/data/combine_conditions/scripts.json
+   DEPFILE ${CAPSULE_GENERATED_DIR}/combine_conditions_script.d
+   COMMENT "Compiling the combination conditions fixture's scripts")
+capsule_battle_test(combine_condition_tests ${CAPSULE_ROOT}/tests/data/combine_conditions/battle.json
+                    SOURCES tests/combine_condition_tests.cpp src/script/field_actions.cpp
+                            ${CAPSULE_GENERATED_DIR}/combine_conditions_script.cpp
+                            ${CAPSULE_GENERATED_DIR}/combine_conditions_script_ids.h
+                    DIR combine_conditions)
+target_include_directories(capsule_combine_condition_tests PRIVATE ${CAPSULE_GENERATED_DIR})
+add_test(NAME battle_combine_condition_tests
+         COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_battle_combine_conditions.py)
+
 # B2 (D-28 sections 2 and 3): eggs, the nursery, the egg cycle and the checks through a StepScope, the nursery
 # port and the save image's Nursery section on the same fixture with its scripts (tests/data/combine/scripts.json:
 # the step effects' counters, egg_member, the hatch script); the script VM's variables, the overworld runner and the

@@ -193,7 +193,7 @@ bool fitting_order(uint8_t* order, uint8_t& count, Preview& out)
    uint8_t slots[kMaxNurserySlots] = {};
    const uint8_t held_count = held_slots(slots);
    count = 0;
-   out = Preview{Status::WrongCount, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0};
+   out = Preview{Status::WrongCount, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false};
    if (m == nullptr || held_count < m->min_inputs)
    {
       return false;
