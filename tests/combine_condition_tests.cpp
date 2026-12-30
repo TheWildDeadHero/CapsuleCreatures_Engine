@@ -10,6 +10,7 @@
 #include "capsule/combine/combine.h"
 #include "capsule/growth/growth.h"
 #include "capsule/script/data.h"
+#include "capsule/script/menu.h"
 
 #include "battle_ids.h"
 #include "combine_conditions_script_ids.h"
@@ -41,7 +42,8 @@ int32_t g_vars[kStandInSlots] = {};    ///< The stand-in variables.
 
 } // namespace
 
-/// @name Stand-ins: the script VM's flags and variables
+/// @name Stand-ins: the script VM's flags and variables, and the flight menu's functions (never called here; a linker
+/// that keeps unused functions needs them)
 ///@{
 namespace capsule::script
 {
@@ -61,6 +63,20 @@ void set_var(VarId v, int32_t value)
 {
    g_vars[static_cast<uint16_t>(v) % kStandInSlots] = value;
 }
+namespace menu
+{
+void open(Paged& m, int total, Fill fill)
+{
+   (void)m;
+   (void)total;
+   (void)fill;
+}
+int32_t poll(Paged& m)
+{
+   (void)m;
+   return kBack;
+}
+} // namespace menu
 } // namespace capsule::script
 ///@}
 
