@@ -5,6 +5,26 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Several nurseries** ([Battle](docs/BATTLE.md#nurseries)): a structure may name a list of `"nurseries"` instead of
+  its one `"nursery"`, each with its own slots, method, step effect, odds scale, experience and fee. `"gain"` and
+  `"fee"` may be the nursery's own expression (`{"value": ...}`) over the held record instead of the ruleset's
+  pipeline, also in the one `"nursery"`. Several nurseries may share a method or a step effect. Script statements name
+  one with `in NAME`; without it they mean the first. The functions of `capsule/combine/nursery.h` take the nursery as
+  a last argument (default: the first one).
+  - Saves: a game with several nurseries writes version 2 of the Nursery section, which finds each nursery by its name.
+    Such a game loads older saves, and a game that goes back to one nursery loads version 2. Records whose nursery or
+    slot is gone move to free slots and count in `Notes::moved_records`; without room the save is refused. A game with
+    one nursery writes the same bytes as before.
+  - Memory: the nurseries' states are reserved for `combine::kMaxNurseries` (4 on the GBA, 8 elsewhere): on the GBA
+    524 bytes of EWRAM each, 2,096 instead of 524 in all.
+- **Combination inputs from the boxes** ([Battle](docs/BATTLE.md#inputs-from-the-boxes)): a combination method with
+  `"from_boxes": true` takes records out of the storage boxes: `combine open` lists them with their box, and the combine
+  statements take `box N` as an input. With the party and the boxes full, the result takes a consumed boxed input's
+  slot instead of being refused.
+  - `combine::CombineData` holds the `nurseries`, `nursery_own` and `nursery_count` in place of `nursery`. A game that
+    defines its own script ports adds `query_in()` and `withdraw_in()` (nursery), `run_given()` and `query_given()`
+    (combination). Scripts that use neither compile to the same bytes. ctest `nurseries_tests`,
+    `battle_nurseries_tests`, `combine_save_tests`, `combine_nurseries_save_tests`.
 - **Choosable inheritance** ([Battle](docs/BATTLE.md#inherited-lists)): a combination method may name up to four
   `"lists"` its result inherits by choice, as it does its moves: any list a record stores. A list holds values (a
   custom role, with an amount beside each in another one) or one amount per place (a per-stat role such as

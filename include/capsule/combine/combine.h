@@ -113,7 +113,8 @@ enum class From : uint8_t
 {
    Party,     ///< A party member (InputRef::index: its slot).
    Storage,   ///< A storage slot (InputRef::index).
-   Nursery,   ///< A nursery slot (InputRef::index; B2: only for the nursery's method).
+   Nursery,   ///< A nursery slot (InputRef::index: nursery::ref_index(); B2: only for a nursery's
+              ///< method).
    Bag,       ///< An item of the bag (InputRef::index: its item id; an item slot takes its quantity of it).
 };
 
@@ -188,6 +189,13 @@ const SlotData* slot_at(uint8_t method, uint8_t slot);
 /// @param level    its level
 /// @return the fee (0 without a fee expression)
 int32_t fee_of(uint8_t method, const monster::Record* const* inputs, uint8_t count, uint16_t species, uint8_t level);
+
+/// A nursery's own expression over a record it holds (NurseryOwnData::gain / fee).
+/// @param expr  the expression (rules::combine_value() id)
+/// @param rec   the held record
+/// @param stay  its stay
+/// @return the value (0 to the highest fee)
+int32_t stay_value(uint16_t expr, const monster::Record& rec, const Stay& stay);
 
 /// Where a Combination stands.
 enum class Stage : uint8_t

@@ -18,6 +18,8 @@
 
 #include "test_script_ids.h"
 
+#include "../src/script/script_dispatch.h"
+
 #include <cstdio>
 #include <string>
 #include <cstdlib>
@@ -1874,6 +1876,7 @@ uint8_t g_combine_method = 0xFF;     ///< The method open() / run() was given.
 bool g_combine_ran = false;          ///< run() (true) or open() (false) started the running statement.
 int g_combine_polls = 0;             ///< poll() calls since it started.
 uint8_t g_combine_option = 0;        ///< The result run_option() was given.
+uint8_t g_combine_boxes = 0;         ///< The storage inputs run_given() was given.
 
 } // namespace
 
@@ -2000,6 +2003,23 @@ int32_t query_option(CombineOp kind, uint8_t method, const uint16_t* inputs, uin
    return static_cast<int32_t>(kind) * kKindScale + count + option;
 }
 
+/// @param method  the method
+/// @param given   the inputs (the mask kept in g_combine_boxes)
+void run_given(uint8_t method, const Given& given)
+{
+   run_option(method, given.inputs, given.count, given.option);
+   g_combine_boxes = given.boxes;
+}
+
+/// @param kind    the query
+/// @param method  the method
+/// @param given   the inputs
+/// @return query_inputs()'s sum and the mask
+int32_t query_given(CombineOp kind, uint8_t method, const Given& given)
+{
+   return query_inputs(kind, method, given.inputs, given.count) + given.boxes;
+}
+
 } // namespace capsule::script::combine
 
 /// The nursery port's stub (the statement `nursery name <member> -> var(v)`, the only one a script bank without a
@@ -2013,6 +2033,8 @@ namespace
 constexpr int kNamePolls = 1;      ///< poll() calls before the stub answers.
 uint8_t g_name_member = 0xFF;      ///< The member name_open() was given.
 int g_name_polls = 0;              ///< poll() calls since it opened.
+constexpr int32_t kNurseryScale = 200;    ///< query_in(): the nursery times this, and ten times the kind.
+constexpr int32_t kNurseryKind = 10;      ///< See kNurseryScale.
 
 } // namespace
 
@@ -2061,6 +2083,26 @@ int32_t withdraw(int32_t slot, int32_t money, int32_t& paid)
    (void)money;
    paid = 0;
    return 0;
+}
+
+/// @param nursery  the nursery
+/// @param kind     the statement
+/// @param arg      its operand
+/// @return nursery * kNurseryScale + kind * kNurseryKind + the operand
+int32_t query_in(uint8_t nursery, NurseryOp kind, int32_t arg)
+{
+   return nursery * kNurseryScale + static_cast<int32_t>(kind) * kNurseryKind + arg;
+}
+
+/// @param nursery  unused
+/// @param slot     unused
+/// @param money    unused
+/// @param paid     0
+/// @return 0
+int32_t withdraw_in(uint8_t nursery, int32_t slot, int32_t money, int32_t& paid)
+{
+   (void)nursery;
+   return withdraw(slot, money, paid);
 }
 
 } // namespace capsule::script::nursery
@@ -2538,6 +2580,60 @@ void test_combine_results()
    CHECK(cp::g_combine_option == script::var(VAR_V8) && cp::g_combine_count == kMembers);
    CHECK(cp::g_combine_inputs[0] == 1 && cp::g_combine_inputs[1] == 0);
    CHECK(script::var(VAR_ANSWER) == cp::kCombineDone);
+}
+
+/// The statements that name a nursery and the storage slots of a combine statement, from their bytes (the fixture's
+/// scripts have neither a nursery nor boxed inputs): what the port gets, the result, where the script goes on.
+void test_named_nursery_bytes()
+{
+   namespace sd = script::detail;
+   namespace cp = script::combine;
+   namespace np = script::nursery;
+   constexpr uint8_t kPlace = 2;       // the nursery named
+   constexpr uint8_t kSlot = 1;
+   constexpr uint8_t kMember = 1;
+   constexpr uint8_t kStored = 6;      // a storage slot
+   constexpr uint8_t kBoxedMask = 1u << 1;   // the second input
+   const auto v16 = static_cast<uint8_t>(VAR_V16);
+   const auto answer = static_cast<uint8_t>(VAR_ANSWER);
+   const auto kind_of = [](script::NurseryOp op, uint8_t bits)
+   {
+      return static_cast<uint8_t>(static_cast<uint8_t>(op) | bits);
+   };
+   script::clear_all();
+   script::Context c{};
+   script::start(c, SCRIPT_MIX_RESULTS);
+   // nursery fee SLOT in PLACE -> var(V16)
+   const uint8_t fee[] = {kind_of(script::NurseryOp::Fee, script::kNurseryNamed), kPlace, script::kOpConst8, kSlot,
+                          v16, 0};
+   CHECK(sd::op_nursery(c, script::Op::Nursery, fee, fee) == sd::Outcome::Continue);
+   const int32_t in_place = kPlace * np::kNurseryScale +
+                            static_cast<int32_t>(script::NurseryOp::Fee) * np::kNurseryKind + kSlot;
+   CHECK(script::var(VAR_V16) == in_place && c.stack[0].pc == sizeof(fee));
+   // the same without a name: the port's query for the first nursery
+   const uint8_t first[] = {kind_of(script::NurseryOp::Fee, 0), script::kOpConst8, kSlot, v16, 0};
+   CHECK(sd::op_nursery(c, script::Op::Nursery, first, first) == sd::Outcome::Continue);
+   CHECK(script::var(VAR_V16) == 0 && c.stack[0].pc == sizeof(first));
+   // nursery withdraw SLOT in PLACE -> var(V16): the money variable's bytes stay where they were
+   constexpr uint8_t kNone = 0xFF;
+   const uint8_t back[] = {kind_of(script::NurseryOp::Withdraw, script::kNurseryNamed), kPlace, script::kOpConst8,
+                           kSlot, kNone, kNone, v16, 0};
+   CHECK(sd::op_nursery(c, script::Op::Nursery, back, back) == sd::Outcome::Continue);
+   CHECK(c.stack[0].pc == sizeof(back));
+   // combine status 0 (MEMBER, box STORED) -> var(V16)
+   const uint8_t status[] = {static_cast<uint8_t>(script::CombineOp::Status), 0, 2 | script::kCombineBoxes, kBoxedMask,
+                             script::kOpConst8, kMember, script::kOpConst8, kStored, v16, 0};
+   CHECK(sd::op_combine(c, script::Op::Combine, status, status) == sd::Outcome::Continue);
+   CHECK(script::var(VAR_V16) == static_cast<int32_t>(script::CombineOp::Status) * cp::kKindScale + kMember + kStored +
+                                    1 + kBoxedMask);
+   CHECK(c.stack[0].pc == sizeof(status));
+   // combine run 0 (MEMBER, box STORED) at 1 -> var(ANSWER)
+   const uint8_t run_bytes[] = {static_cast<uint8_t>(script::CombineOp::Run), 0,
+                                2 | script::kCombineBoxes | script::kCombineAt, kBoxedMask, script::kOpConst8, kMember,
+                                script::kOpConst8, kStored, script::kOpConst8, 1, answer, 0};
+   CHECK(sd::op_combine(c, script::Op::Combine, run_bytes, run_bytes) == sd::Outcome::Waiting);
+   CHECK(c.wait == script::Wait::Combine && c.stack[0].pc == sizeof(run_bytes));
+   CHECK(cp::g_combine_boxes == kBoxedMask && cp::g_combine_option == 1 && cp::g_combine_inputs[1] == kStored);
 }
 
 /// D-36 package 2 C1: an encounter (sides A and B, their texts, the encounter music, the player facing the side's
@@ -3258,6 +3354,7 @@ int main()
    test_transform();
    test_combine();
    test_combine_results();
+   test_named_nursery_bytes();
    test_encounter();
    test_spotter_group();
    test_counters();

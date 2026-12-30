@@ -81,6 +81,9 @@ is the manifest's. A method is {"name", "label", "kind", "inputs", "odds", "fee"
   - cycle_steps (egg delivery only): the steps of one egg cycle (default 256): the egg's hatch counter starts at
     the result species' hatch cycles field times it;
   - allow_eggs: whether eggs may be inputs (the structure's egg role; default refused);
+  - from_boxes: whether the scripts may take records out of the storage boxes too (default false: the party only): the
+    input menu lists them after the party's, and `combine run NAME (box <slot>, ...)` names one; not for a nursery
+    method;
   - messages: {moment: message key} for MOMENTS (the battle's messages; {user} is the result, or the input; {item}
     the item it is about, else the first one given); not_enough: the bag holds too few of an item slot's item.
 
@@ -120,7 +123,7 @@ from .field import (FLAG_RANGE, GAME_REF_KINDS, LEAD_TRIGGER, PASSIVE_INPUT, VAR
                     passive_word)
 from .growth import MAX_RULES as MAX_GROWTH_RULES, WhenScope, compile_rule
 from .layout import PER_STAT_ROLES, role_info, role_max_value
-from .nursery import DEFAULT_CYCLE_STEPS, MAX_CYCLE_STEPS, egg_initializer, nursery_initializer
+from .nursery import (DEFAULT_CYCLE_STEPS, MAX_CYCLE_STEPS, STAY_PARTS, STAY_RECORD, egg_initializer, nursery_rows)
 
 ## Key of the methods in structure.json.
 COMBINE_KEY = "combine_methods"
@@ -264,6 +267,10 @@ OWN_NAMES = "texts"
 MAX_LIST_NAMES = 64
 ## Widest role a list uses, bits (Combination keeps the values and amounts in 16).
 MAX_LIST_BITS = 16
+## The method key letting the scripts take inputs out of the storage boxes.
+FROM_BOXES_KEY = "from_boxes"
+## The kind of expression (and the capsule::combine::ValueInputs member) of a nursery's own gain or fee.
+STAY = "stay"
 ## The prefix of what a list's amount reads about one entry, and its parts in capsule::combine::ListEntry order.
 ENTRY, ENTRY_PARTS = "entry", ["value", "best", "sum", "count", "own"]
 ## ListData::flags: the result's own entries stay in what is left over; the entries have an amount.
@@ -276,6 +283,8 @@ FLAG_FILL = 1
 FLAG_ALLOW_EGGS = 2
 ## MethodData::flags: the result's own moves first, the chosen ones pushed after them.
 FLAG_PUSH = 4
+## MethodData::flags: the scripts may take inputs out of the storage boxes.
+FLAG_FROM_BOXES = 8
 ## A move source's key naming the one slot role it reads.
 FROM_KEY = "from"
 ## A method's moves key: push the chosen moves after the result's own ones.
@@ -298,7 +307,7 @@ STATUSES = ["ok", "wrong_count", "unfit", "incompatible", "refused", "not_immedi
 
 register_keys({
    "combine_method": {"name", "label", "kind", "inputs", "odds", "fee", "tables", "results", "level", "moves",
-                      "afterwards", HELD_KEY, "delivery", "allow_eggs", "messages", "cycle_steps",
+                      "afterwards", HELD_KEY, "delivery", "allow_eggs", FROM_BOXES_KEY, "messages", "cycle_steps",
                       RESULT_CHOOSER_KEY, LISTS_KEY},
    "combine_list": {"role", LIST_ENTRIES_KEY, LIST_AMOUNTS_KEY, FROM_KEY, "limit", "chooser", "fill", LIST_AMOUNT_KEY,
                     "names"},
@@ -324,7 +333,8 @@ def method_records(src: Json, max_inputs: int, where: str) -> list[dict[str, Any
    @param max_inputs  the platform's max_combine_inputs
    @param where       location (the structure manifest)
    @return [{"name", "label", "kind", "min", "max", "roles", "slots" (the slot dicts), "records" (per slot its place
-           among the method's records, None for an item slot), "offers" (whether the player picks its result)}]
+           among the method's records, None for an item slot), "offers" (whether the player picks its result),
+           "from_boxes" (whether the storage boxes give inputs too), "source"}]
    """
    if src is None:
       return []
@@ -371,7 +381,8 @@ def method_records(src: Json, max_inputs: int, where: str) -> list[dict[str, Any
          roles.append(role)
       out.append({"name": name, "label": label, "kind": kind, "min": lo, "max": hi, "roles": roles,
                   "slots": slots, "records": record_places(slots),
-                  "offers": m.get(RESULT_CHOOSER_KEY) == PLAYER, "source": m})
+                  "offers": m.get(RESULT_CHOOSER_KEY) == PLAYER,
+                  FROM_BOXES_KEY: m.get(FROM_BOXES_KEY) is True, "source": m})
    return out
 
 
@@ -767,6 +778,53 @@ class CombineScope:
       return ranges, access
 
 
+class StayScope(CombineScope):
+   """!What a nursery's own expressions read: the held record (STAY_RECORD), the context values and the words as a
+   method over that one record has them, and the stay (nursery.STAY_PARTS)."""
+
+   def __init__(self, combine: Mapping[str, Any], species: Sequence[Mapping[str, Any]],
+                species_fields: Sequence[Mapping[str, Any]], types: Sequence[str], transform: Mapping[str, Any],
+                level_max: int, max_slots: int, where: str) -> None:
+      """!Builds the scope.
+      @param combine         compile_combine() result (its scope: what is read of one record)
+      @param species         compiled species (key order)
+      @param species_fields  compiled species fields
+      @param types           the types' names
+      @param transform       compile_growth_rules() result
+      @param level_max       highest level
+      @param max_slots       most slots a nursery has
+      @param where           location
+      """
+      super().__init__([STAY_RECORD], 1, 1, transform["scope"], species, species_fields, types,
+                       transform["transformation"]["contexts"], level_max, where, combine["scope"])
+      ranges = [(0, level_max), (0, level_max), (1, max_slots), (0, max_slots - 1)]
+      for part, rng in zip(STAY_PARTS, ranges):
+         self.ranges[part] = rng
+         self.access[part] = (STAY, part)
+
+
+def stay_compiler(combine: Mapping[str, Any], species: Sequence[Mapping[str, Any]],
+                  species_fields: Sequence[Mapping[str, Any]], names: Mapping[str, Any], transform: Mapping[str, Any],
+                  rules: Mapping[str, Any], max_slots: int, where: str) -> Callable[[str, str, str], int]:
+   """!Makes what compiles the nurseries' own expressions (after the methods', in the same list).
+   @param combine         compile_combine() result (its "exprs" appended to)
+   @param species         compiled species (key order)
+   @param species_fields  compiled species fields
+   @param names           the battle's names
+   @param transform       compile_growth_rules() result
+   @param rules           compiled rules (level_max)
+   @param max_slots       most slots a nursery has
+   @param where           location
+   @return (expression, owner, location) -> its id
+   """
+   def compile_value(text: str, owner: str, at: str) -> int:
+      """!One expression."""
+      scope = StayScope(combine, species, species_fields, names["types"], transform, rules["level_max"], max_slots,
+                        where)
+      return compile_expr(text, scope, STAY, combine["exprs"], owner, at)
+   return compile_value
+
+
 def cpp_access(acc: tuple[Any, ...]) -> str:
    """!The C++ of one input (inside namespace capsule::rules: `in` is combine::ValueInputs).
    @param acc  CombineScope accessor
@@ -794,8 +852,8 @@ def cpp_access(acc: tuple[Any, ...]) -> str:
       return f"combine::{'candidate' if k == 'cand_type' else 'result'}_has_type(in, {acc[1]})"
    if k == "game":
       return f"rules::field_state({acc[1]})"
-   if k == ENTRY:
-      return f"in.entry.{acc[1]}"
+   if k in (ENTRY, STAY):
+      return f"in.{k}.{acc[1]}"
    if k == "count":
       return "static_cast<int32_t>(in.count)"
    if k in ("agg", "context"):
@@ -1473,15 +1531,21 @@ def compile_combine(b: Mapping[str, Any], layout: Mapping[str, Any], species: Se
       cycle = integer(m.get("cycle_steps", DEFAULT_CYCLE_STEPS), 1, MAX_CYCLE_STEPS, f"{w}.cycle_steps")
       moves = compile_moves(m.get("moves"), layout["move_slots"], f"{w}.moves", rec["roles"], rec["records"])
       lists = compile_lists(m.get(LISTS_KEY), layout, rec, scope, exprs, stats, enc, f"{w}.{LISTS_KEY}")
+      boxes = m.get(FROM_BOXES_KEY, False)
+      if not isinstance(boxes, bool):
+         raise ManifestError(f"{w}.{FROM_BOXES_KEY}: true or false")
+      if boxes and rec["kind"] == KINDS[0]:
+         raise ManifestError(f"{w}.{FROM_BOXES_KEY}: a nursery method takes the records left in its nursery")
       flags = (FLAG_FILL if moves["fill"] else 0) | (FLAG_ALLOW_EGGS if eggs else 0) | \
-         (FLAG_PUSH if moves["push"] else 0)
+         (FLAG_PUSH if moves["push"] else 0) | (FLAG_FROM_BOXES if boxes else 0)
       methods.append({**{k: rec[k] for k in ("name", "label", "kind", "min", "max", "roles", "records")},
                       "label_text": enc.text(rec["label"], f"{w}.label"),
                       "slots": slots, "takes": takes, HELD_KEY: held,
                       "requires": [sl.get("requires") for sl in rec["slots"]], "odds": odds, "fee": fee,
                       "level": level, "tables": tables, "rules": rules_out, "afterwards": after,
                       RESULT_CHOOSER_KEY: chooser,
-                      "delivery": delivery, "allow_eggs": eggs, "moves": moves, LISTS_KEY: lists, "flags": flags,
+                      "delivery": delivery, "allow_eggs": eggs, FROM_BOXES_KEY: boxes, "moves": moves,
+                      LISTS_KEY: lists, "flags": flags,
                       "cycle_steps": cycle if delivery == "egg" else 0,
                       "messages": message_ids(m.get("messages"), messages, f"{w}.messages"),
                       "message_keys": dict(m.get("messages") or {})})
@@ -1681,13 +1745,15 @@ def emit_combine(c: Mapping[str, Any]) -> list[str]:
    # The egg and nursery tables
    egg_lines, eggs = egg_initializer(cb.get("eggs"), cb.get("transfer_flags", 0))
    L += egg_lines
+   nurseries = cb.get("nurseries") or []
+   L += nursery_rows(nurseries)
    L += ["", "} // namespace", ""]
    L += [f"static_assert({len(methods)} <= kMaxMethods, \"more combination methods than the engine holds\");",
          "const CombineData kCombine = {",
          f"    kMethods, kSlots, kRules, kMatchers, kTables, kCells, kMoveFirst, kMoves, kBase, kItems, "
          f"{len(cb['base'])}, {len(methods)},",
          f"    {eggs},",
-         f"    {nursery_initializer(cb.get('nursery'))},",
+         f"    {'kNurseries, kNurseryOwn' if nurseries else 'nullptr, nullptr'}, {len(nurseries)},",
          f"    {'kLists' if rows else 'nullptr'}",
          "};", "", "} // namespace capsule::combine", ""]
    return L

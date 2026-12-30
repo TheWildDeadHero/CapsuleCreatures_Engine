@@ -421,7 +421,8 @@ from battlec.combine import (COMBINE_KEY, KINDS as COMBINE_KINDS, IMMEDIATE as C
                              MAX_COMBINE_MOVES, MAX_LABEL_CHARS as COMBINE_MAX_LABEL,
                              RESERVED_ROLES as COMBINE_RESERVED_ROLES, STATUSES as COMBINE_STATUSES,
                              DEFAULT_LEVEL as COMBINE_DEFAULT_LEVEL, FROM_KEY as COMBINE_FROM_KEY,
-                             PUSH_KEY as COMBINE_PUSH_KEY, compile_combine, method_records,
+                             PUSH_KEY as COMBINE_PUSH_KEY, compile_combine, stay_compiler, method_records,
+                             FROM_BOXES_KEY as COMBINE_FROM_BOXES_KEY,
                              slot_roles as combine_slot_roles, qualified_roles as combine_qualified_roles,
                              item_roles as combine_item_roles,
                              fewest_records as combine_fewest_records,
@@ -448,8 +449,11 @@ from battlec.combine import (COMBINE_KEY, KINDS as COMBINE_KINDS, IMMEDIATE as C
 # B2 (D-28 sections 2 and 3): eggs and the nursery
 from battlec.nursery import (EGGS_KEY, NURSERY_KEY, ALLOW_EGGS, EGG_MEMBER_VAR, DEFAULT_EGG_NAME,
                              MAX_NAME_CHARS as MAX_EGG_NAME_CHARS, DEFAULT_ODDS_SCALE as NURSERY_DEFAULT_ODDS,
-                             DEFAULT_CYCLE_STEPS, NURSERY_KIND, EGG_DELIVERY, compile_eggs, compile_nursery,
-                             check_nursery_methods, nursery_ids,
+                             DEFAULT_CYCLE_STEPS, NURSERY_KIND, EGG_DELIVERY, compile_eggs, compile_nurseries,
+                             NURSERIES_KEY, DEFAULT_NURSERY_NAME, MAX_NURSERY_NAME, NURSERY_NAME,
+                             STAY_PARTS as NURSERY_STAY_PARTS, STAY_RECORD as NURSERY_STAY_RECORD,
+                             NO_EXPR as NURSERY_NO_EXPR,
+                             check_nursery_methods, nursery_ids, nursery_sources, nursery_texts, nursery_of,
                              egg_record, hatch_steps, nursery_fee as nursery_fee_of,
                              nursery_gain as nursery_gain_of,
                              # C9: the transfer rule for eggs and the egg role's transfer key
@@ -733,18 +737,22 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
    # F2: the field actions (one more growth rule each, over a member and the game state)
    field["actions"] = compile_field_actions(b.get(FIELD_ACTIONS_KEY), transform["scope"], transform["rules"],
                                             names["moves"], names["passives"], swhere,
-                                            combine_expression_texts(b.get(COMBINE_KEY)))
+                                            [*combine_expression_texts(b.get(COMBINE_KEY)), *nursery_texts(b)])
    # B1: the combination methods (each slot's requirement and recipe condition one more growth rule, after the field
    # actions')
    combine = compile_combine(b, layout, species, species_fields, names, transform, rules, limits, message_names,
                              enc, swhere, where, field["actions"]["refs"], stats)
-   # B2: eggs (with the systems' refusal flags) and the nursery that runs the nursery method
+   # B2: eggs (with the systems' refusal flags) and the nurseries that run the nursery methods
    combine["eggs"] = compile_eggs(b, layout, species, species_fields, step_effects, combine, enc, swhere)
    # C9: the egg role transfers under the eggs' transfer name; a build without eggs still says what it does with one
    egg_transfer_key(layout, combine["eggs"], swhere)
    combine["transfer_flags"] = transfer_flags(b, swhere)
-   combine["nursery"] = compile_nursery(b, combine, step_effects, limits, swhere)
-   check_nursery_methods(combine, combine["nursery"], swhere)
+   combine["nurseries"] = compile_nurseries(b, combine, step_effects, limits, swhere,
+                                            stay_compiler(combine, species, species_fields, names, transform, rules,
+                                                          limits["max_nursery_slots"], swhere))
+   combine["nurseries_named"] = NURSERIES_KEY in b
+   combine["nursery"] = combine["nurseries"][0] if combine["nurseries"] else None
+   check_nursery_methods(combine, combine["nurseries"], swhere)
    if len(transform["rules"]) > GROWTH_MAX_RULES:
       raise ManifestError(f"{where}: more than {GROWTH_MAX_RULES} growth rules (with the lead rule)")
    pipelines = bind_pipelines(ruleset, rs_path.name, rules, categories, stats, moves, stages, chart, recruit,

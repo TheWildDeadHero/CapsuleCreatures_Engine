@@ -102,3 +102,47 @@ add_test(NAME battle_nursery_tests
 add_executable(capsule_starter_grove_tests tests/starter_grove_tests.cpp)
 target_link_libraries(capsule_starter_grove_tests PRIVATE capsule_starter_data)
 add_test(NAME starter_grove_tests COMMAND capsule_starter_grove_tests)
+
+# Several nurseries and inputs out of the storage boxes (tests/data/combine_nurseries: the combination fixture with
+# three nurseries): each nursery apart, two on one step effect, the default nursery and combine ports. The script VM's
+# variables, the overworld runner and the text box are the test's stand-ins.
+add_custom_command(
+   OUTPUT  ${CAPSULE_GENERATED_DIR}/nurseries_script.cpp ${CAPSULE_GENERATED_DIR}/nurseries_script_ids.h
+   COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/script_compiler.py
+         ${CAPSULE_ROOT}/tests/data/combine_nurseries/scripts.json ${CAPSULE_GENERATED_DIR}/nurseries_script.cpp
+         --ids ${CAPSULE_GENERATED_DIR}/nurseries_script_ids.h
+         --depfile ${CAPSULE_GENERATED_DIR}/nurseries_script.d
+   DEPENDS ${CAPSULE_TEXT_DEPENDS} ${CAPSULE_ROOT}/tools/script_compiler.py ${CAPSULE_ROOT}/tools/save_shape.py
+         ${CAPSULE_BATTLE_COMPILER_DEPENDS} ${CAPSULE_ROOT}/tests/data/combine_nurseries/scripts.json
+   DEPFILE ${CAPSULE_GENERATED_DIR}/nurseries_script.d
+   COMMENT "Compiling the nurseries fixture's scripts")
+capsule_battle_test(nurseries_tests ${CAPSULE_ROOT}/tests/data/combine_nurseries/battle.json
+                    SOURCES tests/nurseries_tests.cpp src/battle/step_effects.cpp src/script/step_effects.cpp
+                            src/script/field_effects.cpp src/script/script_nursery.cpp src/script/script_menu.cpp
+                            src/script/script_combine.cpp
+                            ${CAPSULE_GENERATED_DIR}/nurseries_script.cpp
+                            ${CAPSULE_GENERATED_DIR}/nurseries_script_ids.h
+                    DIR combine_nurseries)
+target_include_directories(capsule_nurseries_tests PRIVATE ${CAPSULE_GENERATED_DIR})
+add_test(NAME battle_nurseries_tests
+         COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_battle_nurseries.py)
+
+# The Nursery section between builds with one nursery and with several: one source built on both fixtures, reading the
+# images tests/nursery_images.py lays out.
+foreach(fixture combine combine_nurseries)
+   set(images ${CAPSULE_GENERATED_DIR}/${fixture}_images.h)
+   set(battle ${CAPSULE_ROOT}/tests/data/${fixture}/battle.json)
+   add_custom_command(
+      OUTPUT  ${images}
+      COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/nursery_images.py ${battle} ${images}
+      DEPENDS ${CAPSULE_ROOT}/tests/nursery_images.py ${CAPSULE_ROOT}/tools/save_layout.py ${battle}
+            ${CAPSULE_ROOT}/tests/data/${fixture}/structure.json ${CAPSULE_BATTLE_COMPILER_DEPENDS}
+            ${CAPSULE_TEXT_DEPENDS}
+      COMMENT "Laying out the ${fixture} fixture's nursery images")
+   set(name ${fixture}_save_tests)
+   capsule_battle_test(${name} ${battle}
+                       SOURCES tests/nursery_save_tests.cpp src/save/save.cpp src/hal/common/save_memory.cpp
+                               src/script/script_empty.cpp ${images}
+                       DIR ${name})
+   target_compile_definitions(capsule_${name} PRIVATE CAPSULE_NURSERY_IMAGES="${images}")
+endforeach()

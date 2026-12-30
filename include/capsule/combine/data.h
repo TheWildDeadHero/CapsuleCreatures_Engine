@@ -35,9 +35,13 @@ inline constexpr int kMaxInputs = 8;
 #if defined(CAPSULE_PLATFORM_GBA)
 /// Most nursery slots (B2; tools/build_settings.py max_nursery_slots).
 inline constexpr int kMaxNurserySlots = 4;
+/// Most nurseries (tools/build_settings.py max_nurseries).
+inline constexpr int kMaxNurseries = 4;
 #else
 /// Most nursery slots (B2; tools/build_settings.py max_nursery_slots).
 inline constexpr int kMaxNurserySlots = 8;
+/// Most nurseries (tools/build_settings.py max_nurseries).
+inline constexpr int kMaxNurseries = 8;
 #endif
 /// Most methods a manifest declares (tools/battlec/combine.py MAX_METHODS).
 inline constexpr int kMaxMethods = 16;
@@ -75,6 +79,7 @@ inline constexpr uint8_t kAllowEggs = 2;   ///< Eggs may be inputs (B2: the stru
 /// C9: the result keeps its own moves first and learns the chosen ones after them in order, each pushing the first
 /// move out when the slots are full (an already known move is skipped); the ordered chooser takes every candidate.
 inline constexpr uint8_t kPushMoves = 4;
+inline constexpr uint8_t kFromBoxes = 8;   ///< The script statements may take inputs out of the storage boxes.
 ///@}
 
 /// @name EggData::flags (the refusal flags of the systems that use records; default refused)
@@ -355,7 +360,7 @@ struct MethodData
    uint8_t max_inputs;                             ///< Most inputs (its slots).
    uint8_t move_limit;                             ///< Most moves the chooser gives.
    uint8_t source_count;                           ///< Its move sources.
-   uint8_t flags;                                  ///< kFillMoves, kAllowEggs, kPushMoves.
+   uint8_t flags;                                  ///< kFillMoves, kAllowEggs, kPushMoves, kFromBoxes.
    HeldItems held_items;                           ///< Where the items consumed records hold go.
    ResultChooser result_chooser;                   ///< Which result it gives when several rules match.
    MoveSourceData sources[kMaxMoveSources];        ///< The move sources, in order.
@@ -380,17 +385,27 @@ struct EggData
    uint8_t flags;              ///< kEggs* bits.
 };
 
-/// The nursery (B2, D-28 section 2; tools/battlec/nursery.py: structure `nursery`).
+/// A nursery (B2, D-28 section 2; tools/battlec/nursery.py: structure `nursery` or an entry of `nurseries`).
 struct NurseryData
 {
    uint16_t odds_scale;   ///< A check's chance is the method's odds in this.
-   uint8_t slots;         ///< Records it holds (0: no nursery).
+   uint8_t slots;         ///< Records it holds.
    uint8_t method;        ///< The combination method it runs (kind Nursery).
    uint8_t check;         ///< The checks' step effect, or kNoStepEffect.
    uint8_t flags;         ///< kNursery* bits.
    uint8_t reserved[kPadAfterTwoBytes];   ///< 0.
 };
 CAPSULE_POD(NurseryData, 8);
+
+/// What a nursery has of its own besides (CombineData::nursery_own, in the nurseries' order).
+struct NurseryOwnData
+{
+   uint32_t key;    ///< The key of its name (what the save image finds it by).
+   uint16_t gain;   ///< kNurseryGain: its own experience per step (rules::combine_value() id, with the stay), or
+                    ///< kNoExpr (the pipeline nursery_gain).
+   uint16_t fee;    ///< kNurseryFee: its own price (the same), or kNoExpr (the pipeline nursery_fee).
+};
+CAPSULE_POD(NurseryOwnData, 8);
 
 /// The game's combination tables.
 struct CombineData
@@ -408,7 +423,9 @@ struct CombineData
    uint16_t species_count;        ///< Entries of base (the battle's species, or 0 without methods).
    uint8_t method_count;          ///< Methods (<= kMaxMethods).
    EggData eggs;                  ///< B2: the egg rules.
-   NurseryData nursery;           ///< B2: the nursery.
+   const NurseryData* nurseries;  ///< B2: nursery_count nurseries (nullptr without one).
+   const NurseryOwnData* nursery_own;   ///< Each one's own key and expressions.
+   uint8_t nursery_count;         ///< Nurseries (<= kMaxNurseries).
    const ListData* lists;         ///< The methods' lists.
 };
 
@@ -444,6 +461,15 @@ struct ListEntry
    int32_t own;     ///< The result's own amount before it inherits.
 };
 
+/// A held record's stay, as its nursery's own gain or fee reads it (nursery.py STAY_PARTS).
+struct Stay
+{
+   int32_t level;           ///< Its level: now (the fee), or when it was left (the experience).
+   int32_t levels_gained;   ///< The levels it gained there (the fee; else 0).
+   int32_t count;           ///< The records held there.
+   int32_t slot;            ///< Its slot.
+};
+
 /// What the generated rules::combine_value() reads.
 struct ValueInputs
 {
@@ -458,6 +484,7 @@ struct ValueInputs
    uint8_t count;                             ///< Records given (what `count` and the aggregates are over).
    uint8_t given;                             ///< Inputs given, the items included.
    ListEntry entry;                           ///< A list's entry (its amount only).
+   Stay stay;                                 ///< A held record's stay (a nursery's own gain and fee only).
 };
 
 /// @name What the generated expressions read (src/combine/combine.cpp)
@@ -558,7 +585,7 @@ namespace capsule::rules
 
 /// A combination expression's value (generated from the manifest's combination methods; B1).
 /// @param expr  expression id (MethodData::odds / fee / level, RuleData::when / expr / chance / weight,
-///              ListData::amount)
+///              ListData::amount, NurseryOwnData::gain / fee)
 /// @param in    the inputs (and a pick's candidate, a fee's result)
 /// @return its value (0 for an unknown id)
 int32_t combine_value(int32_t expr, const combine::ValueInputs& in);

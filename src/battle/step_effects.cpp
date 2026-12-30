@@ -263,7 +263,7 @@ void egg_cycle(const script::StepEffectInfo& info)
    }
 }
 
-/// B2: what a run does after its members besides its script: the nursery's check, the egg cycle.
+/// B2: what a run does after its members besides its script: the nurseries' checks, the egg cycle.
 void after_run()
 {
    const script::StepEffectInfo* info = script::step_effects::info(g_run.effect);
@@ -271,9 +271,12 @@ void after_run()
    {
       return;
    }
-   if (combine::kCombine.nursery.slots != 0 && g_run.effect == combine::kCombine.nursery.check)
+   for (uint8_t k = 0; k < combine::kCombine.nursery_count; ++k)
    {
-      combine::nursery::check(*g_attached.state, *g_attached.party, *g_attached.rng);
+      if (g_run.effect == combine::kCombine.nurseries[k].check)
+      {
+         combine::nursery::check(*g_attached.state, *g_attached.party, *g_attached.rng, k);
+      }
    }
    if (combine::eggs_on() && g_run.effect == combine::kCombine.eggs.step_effect)
    {
@@ -360,7 +363,7 @@ bool step_next(StepEvent& out)
    {
       return false;
    }
-   // B2: the steps walked since the last call count into the nursery's experience
+   // B2: the steps walked since the last call count into the nurseries' experience
    combine::nursery::walked(script::step_effects::take_walked());
    for (;;)
    {

@@ -469,6 +469,11 @@ COMBINE_ITEMS = 0x80
 ## On a combine statement's member count: a result is named, one operand after the members
 ## (capsule::script::kCombineAt).
 COMBINE_AT = 0x40
+## On a combine statement's member count: a mask of the inputs that are storage slots follows it (one byte, input 0 the
+## low bit; capsule::script::kCombineBoxes).
+COMBINE_BOXES = 0x20
+## The word before a combine statement's input that is a storage slot.
+COMBINE_BOX_WORD = "box"
 ## The word before the result a combine statement names.
 COMBINE_AT_WORD = "at"
 ## The combine kinds that may name a result (`option` must).
@@ -483,6 +488,10 @@ NURSERY_WAITING = ("pick", "name")
 NURSERY_ANYWHERE = ("name",)
 ## The statement word of the nursery.
 NURSERY_WORD = "nursery"
+## The word before the nursery a statement names (without it: the first one).
+NURSERY_IN_WORD = "in"
+## On a nursery statement's kind: the nursery's index follows it (capsule::script::kNurseryNamed).
+NURSERY_NAMED = 0x80
 ## The word before a withdraw's money variable.
 PAY_WORD = "pay"
 
@@ -1105,19 +1114,22 @@ def load_eggs(path: str | PathLike[str]) -> dict[str, Any]:
    """!Whether a battle manifest's structure has eggs and a nursery, and the eggs' hatch script (the battle
    compiler checks the rest).
    @param path  the battle manifest
-   @return {"eggs": bool, "nursery": bool, "hatch_script": name or None}
+   @return {"eggs": bool, "nursery": bool, "nurseries": their names in order, "texts": their own expressions,
+           "hatch_script": name or None}
    @throws ScriptError when it cannot be read
    """
    from battlec.common import ManifestError
    from battlec.manifest import read_battle
-   from battlec.nursery import EGGS_KEY, NURSERY_KEY
+   from battlec.nursery import EGGS_KEY, nursery_sources, nursery_texts
    try:
-      b, _st_path = read_battle(Path(path), None, [])
+      b, st_path = read_battle(Path(path), None, [])
+      nurseries = [name for name, _src, _where in nursery_sources(b, st_path.name)]
    except ManifestError as e:
       raise ScriptError(f"cannot read the eggs of {path}: {e}") from None
    eggs = b.get(EGGS_KEY)
    script = eggs.get("hatch_script") if isinstance(eggs, dict) else None
-   return {"eggs": isinstance(eggs, dict), "nursery": isinstance(b.get(NURSERY_KEY), dict),
+   return {"eggs": isinstance(eggs, dict), "nursery": bool(nurseries), "nurseries": nurseries,
+           "texts": nursery_texts(b),
            "hatch_script": script if isinstance(script, str) else None}
 
 
@@ -1988,9 +2000,13 @@ class Parser:
       return n
 
    def combine_input(self) -> Node:
-      """!Parses one input of a combine statement: a party member, or an item slot's item (its name or id).
-      @return an item_name or operand node
+      """!Parses one input of a combine statement: a party member, a storage slot (`box N`), or an item slot's item
+      (its name or id).
+      @return a box_slot, item_name or operand node
       """
+      if self.at(COMBINE_BOX_WORD) and self.peek(1).text not in (",", ")"):   # (else a constant of that name)
+         t = self.take()
+         return Node("box_slot", t, slot=self.operand())
       if self.peek().kind == "string":
          return Node("item_name", self.peek(), name=self.take().text)
       return self.operand()
@@ -2522,10 +2538,13 @@ class Parser:
          self.expect(";")
          return Node("battle", t, kind=kind, args=args, result=result)
       if self.at(NURSERY_WORD) and nxt.text in NURSERY_KINDS:
-         # Nursery KIND [<operand>] [pay var(money)] -> var(v);
+         # Nursery KIND [<operand>] [in NAME] [pay var(money)] -> var(v);
          self.take()
          kind = self.take().text
          arg = self.operand() if kind in NURSERY_OPERAND else None
+         where = None
+         if kind not in NURSERY_WAITING and self.accept(NURSERY_IN_WORD):
+            where = self.name("a nursery name").text
          money = None
          if kind == "withdraw" and self.accept(PAY_WORD):
             money = self.var_ref().text
@@ -2533,7 +2552,7 @@ class Parser:
             raise self.error(f"nursery {kind} needs -> var(v)", t)
          n = self.var_ref()
          self.expect(";")
-         return Node("nursery", t, kind=kind, arg=arg, money=money, result=n.text)
+         return Node("nursery", t, kind=kind, arg=arg, where=where, money=money, result=n.text)
       if self.at(COMBINE_WORD) and nxt.text in COMBINE_WORDS:
          # Combine KIND NAME [(<member>, ...) [at <n>]] -> var(v);
          self.take()
@@ -3329,7 +3348,7 @@ class Compiler:
       ## The battle manifest's step effects (load_step_effects()): empty without a battle.
       self.step_effects = []
       ## The battle manifest's eggs and nursery (load_eggs()).
-      self.eggs = {"eggs": False, "nursery": False, "hatch_script": None}
+      self.eggs = {"eggs": False, "nursery": False, "nurseries": [], "texts": [], "hatch_script": None}
       ## Where their implicit declarations come from (diagnostics).
       self.step_effect_file = ""
       ## Where the field actions implicit declarations come from (diagnostics).
@@ -4748,8 +4767,14 @@ class Compiler:
          # The battle manifest's nursery (capsule/script/nursery_port.h); the nickname prompt anywhere
          if s["kind"] not in NURSERY_ANYWHERE and not self.eggs["nursery"]:
             self.err(f"nursery {s['kind']}: the battle manifest's structure has no nursery", s)
+         nurseries = self.eggs["nurseries"]
+         if s["where"] is not None and s["where"] not in nurseries:
+            self.err(f"nursery {s['kind']} {NURSERY_IN_WORD} {s['where']}: not a nursery of the battle manifest's "
+                     f"structure ({', '.join(nurseries) or 'none'})", s)
          e.op("Nursery")
-         e.u8(NURSERY_KINDS.index(s["kind"]))
+         e.u8(NURSERY_KINDS.index(s["kind"]) | (NURSERY_NAMED if s["where"] is not None else 0))
+         if s["where"] is not None:
+            e.u8(nurseries.index(s["where"]) if s["where"] in nurseries else 0)
          if s["arg"] is not None:
             self.emit_operand(e, s["arg"])
          if s["kind"] == "withdraw":
@@ -4782,9 +4807,20 @@ class Compiler:
          if s["kind"] != "open":
             places = self.combine_methods[index]["records"] if s["name"] in methods else []
             items = [k for k, place in enumerate(places) if place is None]
+            boxes = [k for k, mem in enumerate(s["members"]) if mem["k"] == "box_slot"]
             e.u8(len(s["members"]) | (COMBINE_ITEMS if items else 0) |
-                 (COMBINE_AT if s["chosen"] is not None else 0))
+                 (COMBINE_AT if s["chosen"] is not None else 0) | (COMBINE_BOXES if boxes else 0))
+            if boxes:
+               e.u8(sum(1 << k for k in boxes) & U8_MAX)
+               if s["name"] in methods and not self.combine_methods[index]["from_boxes"]:
+                  self.err(f"combine {s['kind']} {s['name']}: {COMBINE_BOX_WORD}: the method takes nothing out of the "
+                           "storage boxes (from_boxes)", s)
             for k, mem in enumerate(s["members"]):
+               if mem["k"] == "box_slot":
+                  if k in items:
+                     self.err(f"combine {s['kind']} {s['name']}: input {k} is an item, not a storage slot", s)
+                  self.emit_operand(e, mem["slot"])
+                  continue
                if mem["k"] == "item_name" and places and k not in items:
                   self.err(f"combine {s['kind']} {s['name']}: input {k} is a party member, not an item", s)
                self.emit_item(e, mem, s)
@@ -5691,7 +5727,8 @@ class Compiler:
       """
       from battlec.combine import expression_texts
       from battlec.field import game_refs
-      return game_refs(self.field_actions, expression_texts([m["source"] for m in self.combine_methods]))
+      return game_refs(self.field_actions, [*expression_texts([m["source"] for m in self.combine_methods]),
+                                            *self.eggs["texts"]])
 
    def field_action_ref_records(self) -> list[tuple[int, int, str]]:
       """!The flags and variables the battle data's expressions read (capsule::script::FieldActionRef, in

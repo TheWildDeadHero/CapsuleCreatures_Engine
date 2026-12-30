@@ -295,23 +295,28 @@ int16_t poll()
 
 int32_t query(NurseryOp kind, int32_t arg)
 {
+   return query_in(0, kind, arg);
+}
+
+int32_t query_in(uint8_t nursery, NurseryOp kind, int32_t arg)
+{
    const uint8_t at = static_cast<uint8_t>(arg >= 0 && arg <= combine::kNone ? arg : combine::kNone);
    switch (kind)
    {
    case NurseryOp::Deposit:
-      return g.party != nullptr && cn::deposit(*g.party, at) == cn::Result::Ok ? 1 : 0;
+      return g.party != nullptr && cn::deposit(*g.party, at, nullptr, nursery) == cn::Result::Ok ? 1 : 0;
    case NurseryOp::Count:
-      return cn::count();
+      return cn::count(nursery);
    case NurseryOp::Levels:
-      return cn::levels_gained(at);
+      return cn::levels_gained(at, nursery);
    case NurseryOp::Fee:
-      return cn::fee(at);
+      return cn::fee(at, nursery);
    case NurseryOp::Ready:
-      return cn::result_ready() ? 1 : 0;
+      return cn::result_ready(nursery) ? 1 : 0;
    case NurseryOp::Odds:
-      return cn::odds();
+      return cn::odds(nursery);
    case NurseryOp::Take:
-      return g.party != nullptr && cn::take_result(*g.party) == cn::Result::Ok ? 1 : 0;
+      return g.party != nullptr && cn::take_result(*g.party, nursery) == cn::Result::Ok ? 1 : 0;
    default:
       return 0;
    }
@@ -319,18 +324,23 @@ int32_t query(NurseryOp kind, int32_t arg)
 
 int32_t withdraw(int32_t slot, int32_t money, int32_t& paid)
 {
+   return withdraw_in(0, slot, money, paid);
+}
+
+int32_t withdraw_in(uint8_t nursery, int32_t slot, int32_t money, int32_t& paid)
+{
    paid = 0;
-   if (g.party == nullptr || slot < 0 || slot >= cn::slot_count())
+   if (g.party == nullptr || slot < 0 || slot >= cn::slot_count(nursery))
    {
       return 0;
    }
    const auto at = static_cast<uint8_t>(slot);
-   const int32_t cost = money >= 0 ? cn::fee(at) : 0;
-   if (cn::record(at) != nullptr && money >= 0 && money < cost)
+   const int32_t cost = money >= 0 ? cn::fee(at, nursery) : 0;
+   if (cn::record(at, nursery) != nullptr && money >= 0 && money < cost)
    {
       return kNurseryPoor;
    }
-   if (cn::withdraw(*g.party, at) != cn::Result::Ok)
+   if (cn::withdraw(*g.party, at, nursery) != cn::Result::Ok)
    {
       return 0;
    }

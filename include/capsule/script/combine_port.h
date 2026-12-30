@@ -22,6 +22,9 @@
 /// Item slots (capsule/combine/data.h SlotKind::Item) take from the bag given to attach_bag(): `combine open` lists the
 /// bag's items the slot takes (a slot that must be filled and takes only one item is filled without a menu), and the
 /// statements naming the inputs give an item's id (or its name) in the slot's place.
+///
+/// A method with `from_boxes` (kFromBoxes) also takes records out of the boxes given to attach(): `combine open` lists
+/// them after the party's ("NAME, BOX"), and the statements naming the inputs give a storage slot as `box N`.
 #pragma once
 
 #include "capsule/battle/battle.h"
@@ -85,6 +88,28 @@ void run_inputs(uint8_t method, const uint16_t* inputs, uint8_t count);
 /// @param option  the result: a place among the ones the preview lists, from 1 (one that is not there, or whose
 ///                chance does not come true, refuses)
 void run_option(uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option);
+
+/// The inputs of a statement that takes some out of the storage boxes.
+struct Given
+{
+   const uint16_t* inputs;   ///< Per slot, in input order: a party slot, a storage slot or an item id.
+   uint8_t count;            ///< How many.
+   uint8_t boxes;            ///< A bit per input that is a storage slot (input 0 the low bit).
+   bool chosen;              ///< One of its results is named (`at N`).
+   uint8_t option;           ///< Which one: a place among the ones the preview lists, from 1.
+};
+
+/// run_inputs() (or run_option()) with inputs out of the boxes.
+/// @param method  method index (one without kFromBoxes answers kCombineBack)
+/// @param given   the inputs
+void run_given(uint8_t method, const Given& given);
+
+/// query_inputs() (or query_option()) with inputs out of the boxes.
+/// @param kind    Preview, Status, Fee, Options or Option
+/// @param method  method index
+/// @param given   the inputs
+/// @return query()'s (or query_option()'s) answer
+int32_t query_given(CombineOp kind, uint8_t method, const Given& given);
 
 /// Polls the running statement (the VM calls it once per frame while it waits).
 /// @return kCombineRunning, else the result

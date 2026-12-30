@@ -1202,3 +1202,69 @@ next one. A list with no more entries than its limit is not asked about.
 `choose_random()` draws everything that is left, which is what the nursery and a
 game without menus do. `combine open` and `combine run` show a menu per list,
 with the amount after the name.
+
+### Inputs from the boxes
+
+A method with `"from_boxes": true` also takes records out of the storage boxes.
+`combine open` lists them after the party's members, with the name of their
+box. A script names a slot as `box N` (0: the first slot of the first box, then
+box after box):
+
+```
+combine status fusion (0, box 3) -> var(v);
+combine run fusion (box var(slot), box 1) -> var(v);
+```
+
+A consumed one leaves its box. The result goes where it always does: into the
+place of the first consumed party member, else into the party, else into the
+boxes; when both are full it takes the slot of a consumed boxed input. Without
+`from_boxes` the statements refuse `box`, and `combine open` lists the party
+only. A nursery's method does not take the key: a nursery holds its own records.
+
+### Nurseries
+
+A nursery holds records, checks its method while the player walks and keeps the
+result until it is taken. A structure with one writes `"nursery"`; a game with
+several writes `"nurseries"` instead, a list whose entries have a `name`:
+
+```json
+"nurseries": [
+    {"name": "meadow", "slots": 2, "method": "nest", "check": "nest_check", "gain": true, "fee": true},
+    {"name": "farm", "slots": 3, "method": "nest", "check": "farm_check", "odds_scale": 50,
+     "gain": {"value": "held.base_level * count"},
+     "fee": {"value": "100 * levels_gained + if(flag.member_card, 0, 50)"}}
+]
+```
+
+| Key | What it says |
+| --- | --- |
+| `name` | Lower-case letters, digits and `_`, up to 24. The save finds the nursery by it |
+| `slots` | The records it holds: at least what its method takes (at most 4 on the GBA, 8 elsewhere) |
+| `method` | A combination method of kind `nursery`. Several nurseries may run the same one |
+| `check` | The step effect that checks it. Several nurseries may share one: each draws on its own |
+| `odds_scale` | A check succeeds with the method's odds out of this (default 100). A method without `odds` gives 1 |
+| `gain` | The experience a held record gets per step: `false`, `true` (the ruleset's `nursery_gain` pipeline) or its own `value` |
+| `fee` | What taking a record back costs: `false`, `true` (the `nursery_fee` pipeline) or its own `value` |
+
+An own `value` is an expression over the held record (`held.level`,
+`held.race`, ...), `level` (now, for a fee; when it was left, for the
+experience), `levels_gained` (0 for the experience), `count` (the records held
+there), `slot`, and `flag.`, `var.` and the context values. The one `nursery`
+takes the same keys but `name`. A platform holds at most 4 nurseries on the GBA
+and 8 elsewhere.
+
+In C++ every function of `capsule/combine/nursery.h` takes the nursery last
+(`NURSERY_FARM` in `battle_ids.h`; left out: the first one). In scripts a
+statement names it with `in`; without it the first one is meant:
+
+```
+nursery deposit var(member) in farm -> var(ok);
+nursery withdraw 0 in farm pay var(money) -> var(ok);
+nursery take in farm -> var(ok);
+```
+
+A save keeps what each nursery holds under the nursery's name. A game that goes
+from one nursery to several loads its older saves: the one nursery's records are
+the first one's. After a nursery was renamed, removed or made smaller, its
+records move to free slots, the first nursery's first; a save whose records do
+not all fit is refused, and nothing is lost silently.

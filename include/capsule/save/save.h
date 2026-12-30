@@ -31,7 +31,12 @@
 ///     - Nursery (B2): the record hash, the record bytes, the slot count, the used bits, whether a result waits,
 ///       then per used slot its level when left, its gained experience and its record, then the waiting result's
 ///       record. Loading keeps each record's slot when the build has it, else the first free one
-///       (Notes::moved_records); refused for another record layout or more records than the build's slots;
+///       (Notes::moved_records); refused for another record layout or more records than the build's slots. A build
+///       with several nurseries writes version 2: the record hash, the record bytes, the nursery count, per nursery its
+///       key (of its name), slot count, used bits and whether a result waits, then nursery by nursery the used slots
+///       and the result as above. Either build loads either version: a version-1 section is the first nursery's; in
+///       version 2 a nursery is found by its key, and what a nursery the build does not have holds goes into the free
+///       slots of the others (its result to one without; else refused);
 ///     - Script: per non-empty sub-bank (capsule/script/data.h kSaveSubBanks: flags and variables per lifetime,
 ///       name slots) its index, shape hash, bytes and storage: copied when the shape is the build's, moved by the
 ///       build's recorded remap otherwise (tools/save_shape.py), reset for a transient lifetime without one,
@@ -118,6 +123,10 @@ inline constexpr uint32_t kScriptHeadBytes = 1;       ///< Script: the sub-bank 
 inline constexpr uint32_t kSubBankHeadBytes = 7;      ///< Script: per sub-bank its index (1), hash (4), bytes (2).
 inline constexpr uint32_t kNurseryHeadBytes = 9;      ///< Nursery (B2): record hash (4), record bytes (2), slots (1),
                                                       ///< used bits (1), result waiting (1).
+inline constexpr uint32_t kNurseriesHeadBytes = 7;    ///< Several nurseries (version 2): record hash (4), record
+                                                      ///< bytes (2), nurseries (1).
+inline constexpr uint32_t kNurseryEntryBytes = 7;     ///< Version 2: per nursery its key (4), slots (1), used bits
+                                                      ///< (1), result waiting (1), all before the first record.
 inline constexpr uint32_t kNurserySlotBytes = 5;      ///< Nursery: per used slot its level (1) and gained
                                                       ///< experience (4), before its record.
 inline constexpr uint32_t kGameHeadBytes = 6;         ///< Game (N3): the block's version (2) and bytes (4).
@@ -184,7 +193,8 @@ struct Sources
    inventory::Bag* bag;          ///< The bag, or nullptr.
    monster::Party* party;        ///< The party, or nullptr.
    storage::Storage* storage;    ///< The storage boxes (G3), or nullptr.
-   combine::nursery::State* nursery;   ///< The nursery (B2; combine::nursery::state()), or nullptr.
+   combine::nursery::State* nursery;   ///< The first nursery (B2; combine::nursery::state(): the build's others lie
+                                       ///< after it), or nullptr.
    GameBlock game = {};          ///< N3: the game's block, or none.
    clock::Saved* clock = nullptr;   ///< M6a K1: the clock's state (clock::saved(); commit() it first), or nullptr.
    plots::PlotRecord* plots = nullptr;   ///< M6a K2: the plots' records (plots::data()->records), or nullptr.
@@ -214,7 +224,7 @@ struct Notes
 {
    uint16_t dropped_items;    ///< Bag entries dropped: an unknown item, or no room in its pocket.
    uint16_t clamped_items;    ///< Bag entries clamped to their pocket's quantity_max.
-   uint16_t moved_records;    ///< Boxed records put into another slot (their box or place is gone).
+   uint16_t moved_records;    ///< Boxed and nursery records put into another slot (their place is gone).
    uint8_t migrated_banks;    ///< Script sub-banks moved by a recorded remap.
    uint8_t reset_banks;       ///< Transient script sub-banks reset (no remap).
    uint16_t dropped_flags;    ///< Set flags a remap dropped (renamed or removed since; C7).
