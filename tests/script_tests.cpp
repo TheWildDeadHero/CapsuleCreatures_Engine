@@ -1868,6 +1868,7 @@ namespace
 constexpr int kCombinePolls = 1;      ///< poll() calls before the stub answers.
 constexpr int32_t kKindScale = 100;   ///< query(): kind * this + the members' sum + 1.
 uint8_t g_combine_slots[kMaxCombineMembers] = {};   ///< The members run() was given.
+uint16_t g_combine_inputs[kMaxCombineMembers] = {};   ///< The members and items run_inputs() was given.
 uint8_t g_combine_count = 0;         ///< How many.
 uint8_t g_combine_method = 0xFF;     ///< The method open() / run() was given.
 bool g_combine_ran = false;          ///< run() (true) or open() (false) started the running statement.
@@ -1916,6 +1917,25 @@ void run(uint8_t method, const uint8_t* slots, uint8_t count)
    g_combine_polls = 0;
 }
 
+/// @param bag  unused
+void attach_bag(inventory::Bag* bag)
+{
+   (void)bag;
+}
+
+/// @param method  the method
+/// @param inputs  the members and items
+/// @param count   how many
+void run_inputs(uint8_t method, const uint16_t* inputs, uint8_t count)
+{
+   run(method, nullptr, 0);
+   g_combine_count = count;
+   for (uint8_t k = 0; k < count && k < kMaxCombineMembers; ++k)
+   {
+      g_combine_inputs[k] = inputs[k];
+   }
+}
+
 /// @return kCombineRunning for kCombinePolls calls, then kCombineDone (run) or kCombineBack (open)
 int16_t poll()
 {
@@ -1937,6 +1957,21 @@ int32_t query(CombineOp kind, uint8_t method, const uint8_t* slots, uint8_t coun
    for (uint8_t k = 0; k < count; ++k)
    {
       sum += slots[k];
+   }
+   return static_cast<int32_t>(kind) * kKindScale + method + sum + 1;
+}
+
+/// @param kind    the query
+/// @param method  the method
+/// @param inputs  the members and items
+/// @param count   how many
+/// @return query()'s sum over them
+int32_t query_inputs(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count)
+{
+   int32_t sum = 0;
+   for (uint8_t k = 0; k < count; ++k)
+   {
+      sum += inputs[k];
    }
    return static_cast<int32_t>(kind) * kKindScale + method + sum + 1;
 }

@@ -423,6 +423,13 @@ from battlec.combine import (COMBINE_KEY, KINDS as COMBINE_KINDS, IMMEDIATE as C
                              DEFAULT_LEVEL as COMBINE_DEFAULT_LEVEL, FROM_KEY as COMBINE_FROM_KEY,
                              PUSH_KEY as COMBINE_PUSH_KEY, compile_combine, method_records,
                              slot_roles as combine_slot_roles, qualified_roles as combine_qualified_roles,
+                             item_roles as combine_item_roles,
+                             fewest_records as combine_fewest_records,
+                             message_args as combine_message_args, ITEM_KEY as COMBINE_ITEM_KEY,
+                             QUANTITY_KEY as COMBINE_QUANTITY_KEY, HELD_KEY as COMBINE_HELD_KEY,
+                             HELD_ITEMS as COMBINE_HELD_ITEMS, SLOT_AFTERWARDS as COMBINE_SLOT_AFTERWARDS,
+                             CHANGED as COMBINE_CHANGED, DEFAULT_COUNT as COMBINE_DEFAULT_COUNT,
+                             is_item_slot as combine_is_item_slot, record_places as combine_record_places,
                              ANY_MATCHER as COMBINE_ANY_MATCHER, DEFAULT_OUT_OF as COMBINE_DEFAULT_OUT_OF,
                              MAX_OUT_OF as COMBINE_MAX_OUT_OF, has_type_word as combine_has_type_word,
                              preview as combine_preview, expression_texts as combine_expression_texts,
@@ -634,7 +641,9 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
             "combine_methods": [m["name"] for m in combine_records],
             "combine_slots": [{"name": r, "input": k} for r, k in combine_slot_roles(combine_records).items()] +
             # C9: method-qualified roles, `input.METHOD.ROLE`
-            [{"name": r, "input": k} for r, k in combine_qualified_roles(combine_records).items()]}
+            [{"name": r, "input": k} for r, k in combine_qualified_roles(combine_records).items()],
+            # The item slots' roles, plain and method-qualified (`field.combine_item(ROLE)`)
+            "combine_items": [{"name": r, "input": k} for r, k in combine_item_roles(combine_records).items()]}
    ph = PointHandlers(ruleset["points"], catalog(names, n["stages"]))
    handlers = []
    passives = compile_holders(lists["passives"], "passives", f"{where}: passives", enc, handlers, ph, logic_points)
@@ -728,8 +737,12 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
    check_nursery_methods(combine, combine["nursery"], swhere)
    if len(transform["rules"]) > GROWTH_MAX_RULES:
       raise ManifestError(f"{where}: more than {GROWTH_MAX_RULES} growth rules (with the lead rule)")
-   pipelines = bind_pipelines(ruleset, rs_path.name, rules, categories, stats, moves, stages, chart, recruit)
-   messages = compile_messages(b.get("messages", {}), where, enc, recruit_message_args(recruit))
+   pipelines = bind_pipelines(ruleset, rs_path.name, rules, categories, stats, moves, stages, chart, recruit,
+                              combine_fewest_records(combine_records))
+   message_args = combine_message_args(combine_records)
+   for key, names_of in recruit_message_args(recruit).items():
+      message_args[key] = message_args.get(key, set()) | names_of
+   messages = compile_messages(b.get("messages", {}), where, enc, message_args)
    return {"ruleset": ruleset, "layout": layout, "stats": stats, "stages": stages, "resources": resources,
            "passive_slots": passive_slots,
            "resource_formulas": formula_ids(resources, moves),

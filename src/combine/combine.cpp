@@ -28,6 +28,10 @@ constexpr int32_t kValueMax = (int32_t{1} << 24) - 1;
 constexpr uint8_t kResult = 0;
 /// A pick's passes: the members its where holds for, then its fallback over the whole group.
 constexpr int kPickPasses = 2;
+/// The fewest records and the lowest level the odds and fee pipelines are given (a method over items alone has none).
+constexpr int32_t kPipelineLeast = 1;
+/// The most an item slot takes, and the most of an item an ingredient counts.
+constexpr int32_t kMaxQuantity = UINT16_MAX;
 
 /// Which kinds of method an evaluation takes (B2).
 enum class Mode : uint8_t
@@ -88,19 +92,29 @@ int32_t key_of(const TableData& t, uint16_t species)
 
 /// Fills the expressions' inputs.
 /// @param in       written
-/// @param recs     the inputs
+/// @param inputs   the inputs
 /// @param count    how many
 /// @param ctx      the context values (kept: in.contexts points at them)
-void fill(ValueInputs& in, const monster::Record* const* recs, uint8_t count, const growth::Context& ctx)
+void fill(ValueInputs& in, const Ingredient* inputs, uint8_t count, const growth::Context& ctx)
 {
    in = ValueInputs{};
-   in.count = count;
+   in.given = count;
    in.contexts = ctx.values;
    in.candidate = kNoSpecies;
-   for (uint8_t k = 0; k < count && k < kMaxInputs; ++k)
+   for (uint8_t k = 0; k < kMaxInputs; ++k)
    {
-      in.recs[k] = recs[k];
-      in.species[k] = species_of(*recs[k]);
+      in.species[k] = kNoSpecies;
+      if (k >= count)
+      {
+         continue;
+      }
+      in.items[k] = inputs[k].item;
+      in.recs[k] = inputs[k].record;
+      if (in.recs[k] != nullptr)
+      {
+         in.species[k] = species_of(*in.recs[k]);
+         ++in.count;
+      }
    }
 }
 
@@ -129,6 +143,14 @@ bool fits(uint16_t rule, const monster::Record& rec, const growth::Context& ctx)
 /// @return true when it does
 bool takes(const MatcherData& mt, const ValueInputs& in, int k, const growth::Context& ctx)
 {
+   if (mt.kind == MatcherKind::Any)
+   {
+      return true;
+   }
+   if (in.recs[k] == nullptr || mt.kind == MatcherKind::Item)
+   {
+      return mt.kind == MatcherKind::Item && in.items[k] == mt.value;   // an item fits by its id alone
+   }
    const uint16_t species = in.species[k];
    switch (mt.kind)
    {
@@ -136,8 +158,6 @@ bool takes(const MatcherData& mt, const ValueInputs& in, int k, const growth::Co
       return species == mt.value;
    case MatcherKind::Type:
       return battle::kData.species[species].types[0] == mt.value;
-   case MatcherKind::Any:
-      return true;
    case MatcherKind::When:
       return fits(mt.value, *in.recs[k], ctx);
    default:
@@ -174,7 +194,7 @@ bool place_inputs(const uint32_t* fitting, int n, int k, uint32_t used)
 /// @return true when they do
 bool recipe_matches(const RuleData& r, const ValueInputs& in, const growth::Context& ctx)
 {
-   if (r.count != in.count)
+   if (r.count != in.given)
    {
       return false;
    }
@@ -182,7 +202,7 @@ bool recipe_matches(const RuleData& r, const ValueInputs& in, const growth::Cont
    uint32_t fitting[kMaxInputs] = {};
    for (int j = 0; j < r.count; ++j)
    {
-      for (int k = 0; k < in.count; ++k)
+      for (int k = 0; k < in.given; ++k)
       {
          fitting[j] |= takes(kCombine.matchers[r.first + j], in, k, ctx) ? 1u << k : 0u;
       }
@@ -320,7 +340,7 @@ Picked rule_result(const RuleData& r, ValueInputs& in, const growth::Context& ct
       break;
    }
    const TableData& t = kCombine.tables[r.first];
-   if (t.first_input >= in.count || t.second_input >= in.count)
+   if (in.species[t.first_input] == kNoSpecies || in.species[t.second_input] == kNoSpecies)
    {
       return none;
    }
@@ -356,6 +376,24 @@ int32_t value_of(uint16_t expr, const ValueInputs& in)
    return clamp_to<int32_t>(rules::combine_value(expr, in), 0, kValueMax);
 }
 
+/// An aggregate as the pipelines take it (at least 1: a method over items alone has no levels).
+/// @param in  the inputs
+/// @param a   a level aggregate
+/// @return its value
+int32_t pipeline_level(const ValueInputs& in, Aggregate a)
+{
+   const int32_t v = aggregate(in, a);
+   return v > kPipelineLeast ? v : kPipelineLeast;
+}
+
+/// The record count as the pipelines take it (at least 1).
+/// @param in  the inputs
+/// @return the count
+int32_t pipeline_count(const ValueInputs& in)
+{
+   return in.count > kPipelineLeast ? int32_t{in.count} : kPipelineLeast;
+}
+
 /// The fee of a result.
 /// @param method  method index
 /// @param m       the method
@@ -372,9 +410,9 @@ int32_t fee_for(uint8_t method, const MethodData& m, ValueInputs& in, uint16_t s
    in.result_species = static_cast<uint16_t>(species + 1);
    in.result_level = level;
    battle::PipelineCtx c = pipeline_ctx(nullptr);
-   const battle::CombineFeeInputs fi{method, in.count, aggregate(in, Aggregate::LevelMin),
-                                     aggregate(in, Aggregate::LevelMax), aggregate(in, Aggregate::LevelAvg), level,
-                                     value_of(m.fee, in)};
+   const battle::CombineFeeInputs fi{method, pipeline_count(in), pipeline_level(in, Aggregate::LevelMin),
+                                     pipeline_level(in, Aggregate::LevelMax),
+                                     pipeline_level(in, Aggregate::LevelAvg), level, value_of(m.fee, in)};
    return rules::combine_fee(c, fi);
 }
 
@@ -475,15 +513,49 @@ Chance chance_of(const RuleData& r, const ValueInputs& in, uint32_t& value)
    return value >= r.out_of ? Chance::Always : Chance::Uncertain;
 }
 
+/// How many of its item each item slot takes, and whether there are that many (slots taking one item share what there
+/// is of it).
+/// @param m                the method
+/// @param inputs           the inputs
+/// @param in               their values
+/// @param[out] quantities  per input: how many its slot takes (0: a record)
+/// @return the first input there is too little of, or kNone
+uint8_t take_quantities(const MethodData& m, const Ingredient* inputs, const ValueInputs& in, uint16_t* quantities)
+{
+   for (uint8_t k = 0; k < in.given; ++k)
+   {
+      const SlotData& slot = kCombine.slots[m.first_slot + k];
+      quantities[k] = 0;
+      if (slot.kind != SlotKind::Item)
+      {
+         continue;
+      }
+      const int32_t want = slot.quantity == kNoExpr ? 1 : rules::combine_value(slot.quantity, in);
+      quantities[k] = static_cast<uint16_t>(clamp_to<int32_t>(want, 1, kMaxQuantity));
+      uint32_t needed = 0;
+      for (uint8_t j = 0; j <= k; ++j)
+      {
+         needed += in.items[j] == in.items[k] ? quantities[j] : 0u;
+      }
+      if (needed > inputs[k].held)
+      {
+         return k;
+      }
+   }
+   return kNone;
+}
+
 /// Runs a method's checks and result rules. A rule with a chance draws only once it matches, so a refusal the
 /// preview already shows makes no draw.
 /// @param method  method index
-/// @param recs    the inputs
+/// @param inputs  the inputs
 /// @param count   how many
 /// @param rng     the stream (random picks draw from it), or nullptr (a preview)
 /// @param mode    which kinds it takes (B2)
+/// @param[out] quantities  how many each item slot takes (kMaxInputs)
 /// @return what it gives
-Preview evaluate(uint8_t method, const monster::Record* const* recs, uint8_t count, rng::Stream* rng, Mode mode)
+Preview evaluate(uint8_t method, const Ingredient* inputs, uint8_t count, rng::Stream* rng, Mode mode,
+                 uint16_t* quantities)
 {
    Preview out{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false};
    const MethodData* m = method_at(method);
@@ -505,17 +577,21 @@ Preview evaluate(uint8_t method, const monster::Record* const* recs, uint8_t cou
    }
    for (uint8_t k = 0; k < count; ++k)
    {
-      if (recs[k] == nullptr || species_of(*recs[k]) == kNoSpecies)
+      const bool item = kCombine.slots[m->first_slot + k].kind == SlotKind::Item;
+      const monster::Record* rec = inputs[k].record;
+      if (item != (rec == nullptr) || (item ? inputs[k].item == 0 : species_of(*rec) == kNoSpecies))
       {
-         return out;   // BadInput
+         return out;   // BadInput: nothing there, or an item for a record's slot (or a record for an item's)
       }
    }
    const growth::Context ctx = growth::make_context(growth::Trigger::Script);
    for (uint8_t k = 0; k < count; ++k)
    {
+      const SlotData& slot = kCombine.slots[m->first_slot + k];
+      const monster::Record* rec = inputs[k].record;
       // B2: an egg is unfit unless the method takes eggs
-      const bool egg_refused = is_egg(*recs[k]) && (m->flags & kAllowEggs) == 0;
-      if (egg_refused || !fits(kCombine.slots[m->first_slot + k].requirement, *recs[k], ctx))
+      const bool egg_refused = rec != nullptr && is_egg(*rec) && (m->flags & kAllowEggs) == 0;
+      if (egg_refused || (rec != nullptr ? !fits(slot.requirement, *rec, ctx) : !slot_takes(slot, inputs[k].item)))
       {
          out.status = Status::Unfit;
          out.slot = k;
@@ -523,13 +599,20 @@ Preview evaluate(uint8_t method, const monster::Record* const* recs, uint8_t cou
       }
    }
    ValueInputs in{};
-   fill(in, recs, count, ctx);
+   fill(in, inputs, count, ctx);
+   out.slot = take_quantities(*m, inputs, in, quantities);
+   if (out.slot != kNone)
+   {
+      out.status = Status::NotEnough;
+      return out;
+   }
    out.odds = 1;
    if (m->odds != kNoExpr)
    {
       battle::PipelineCtx c = pipeline_ctx(nullptr);
-      const battle::CombineOddsInputs oi{method, count, aggregate(in, Aggregate::LevelMin),
-                                         aggregate(in, Aggregate::LevelMax), aggregate(in, Aggregate::LevelAvg),
+      const battle::CombineOddsInputs oi{method, pipeline_count(in), pipeline_level(in, Aggregate::LevelMin),
+                                         pipeline_level(in, Aggregate::LevelMax),
+                                         pipeline_level(in, Aggregate::LevelAvg),
                                          aggregate(in, Aggregate::SameSpecies), value_of(m->odds, in)};
       out.odds = rules::combine_odds(c, oi);
    }
@@ -645,7 +728,44 @@ int32_t species_has_type(uint16_t species, int32_t type)
 /// @return true when it does
 bool has_input(const ValueInputs& in, int slot)
 {
-   return slot >= 0 && slot < in.count && in.recs[slot] != nullptr && in.species[slot] != kNoSpecies;
+   return slot >= 0 && slot < kMaxInputs && in.recs[slot] != nullptr && in.species[slot] != kNoSpecies;
+}
+
+/// Writes over the record in a used storage slot.
+/// @param boxes  the boxes
+/// @param slot   its slot
+/// @param rec    the record
+void rewrite(storage::Storage& boxes, uint16_t slot, const monster::Record& rec)
+{
+   storage::release(boxes, slot);   // put() takes a free slot only
+   storage::put(boxes, slot, rec);
+}
+
+/// Records as ingredients.
+/// @param inputs    the records
+/// @param count     how many (at most kMaxInputs)
+/// @param[out] out  the ingredients (kMaxInputs)
+void as_ingredients(const monster::Record* const* inputs, uint8_t count, Ingredient* out)
+{
+   for (uint8_t k = 0; k < count; ++k)
+   {
+      out[k] = Ingredient{inputs[k], 0, 0};
+   }
+}
+
+/// The fee of a known result for some ingredients (fee_of()).
+/// @param method   method index
+/// @param inputs   the inputs
+/// @param count    how many (at most kMaxInputs)
+/// @param species  the result's species
+/// @param level    its level
+/// @return the fee (0 without a fee expression)
+int32_t known_fee(uint8_t method, const Ingredient* inputs, uint8_t count, uint16_t species, uint8_t level)
+{
+   const growth::Context ctx = growth::make_context(growth::Trigger::Script);
+   ValueInputs in{};
+   fill(in, inputs, count, ctx);
+   return fee_for(method, *method_at(method), in, species, level);
 }
 
 } // namespace
@@ -654,7 +774,7 @@ bool has_input(const ValueInputs& in, int slot)
 
 uint32_t input_role(const ValueInputs& in, int slot, monster::RoleId role, int element)
 {
-   if (slot < 0 || slot >= in.count || in.recs[slot] == nullptr)
+   if (slot < 0 || slot >= kMaxInputs || in.recs[slot] == nullptr)
    {
       return 0;
    }
@@ -663,7 +783,7 @@ uint32_t input_role(const ValueInputs& in, int slot, monster::RoleId role, int e
 
 int32_t input_part(const ValueInputs& in, int slot, Part part)
 {
-   if (slot < 0 || slot >= in.count || in.species[slot] == kNoSpecies)
+   if (!has_input(in, slot))
    {
       return 0;
    }
@@ -683,7 +803,7 @@ int32_t input_part(const ValueInputs& in, int slot, Part part)
 
 int32_t input_field(const ValueInputs& in, int slot, int field)
 {
-   if (slot < 0 || slot >= in.count || in.species[slot] == kNoSpecies)
+   if (!has_input(in, slot))
    {
       return 0;
    }
@@ -719,6 +839,11 @@ int32_t input_passive(const ValueInputs& in, int slot)
    return rules::member_passive(growth::WhenInputs{in.recs[slot], nullptr, nullptr, in.species[slot]});
 }
 
+int32_t input_item(const ValueInputs& in, int slot)
+{
+   return slot >= 0 && slot < kMaxInputs ? in.items[slot] : 0;
+}
+
 int32_t input_has_type(const ValueInputs& in, int slot, int type)
 {
    return has_input(in, slot) ? species_has_type(in.species[slot], type) : 0;
@@ -740,13 +865,19 @@ int32_t aggregate(const ValueInputs& in, Aggregate a)
    int32_t lo = 0;
    int32_t hi = 0;
    bool same = in.count > 0;
-   for (int k = 0; k < in.count; ++k)
+   int first = kNone;   // the first record's slot (items do not count)
+   for (int k = 0; k < kMaxInputs; ++k)
    {
-      const int32_t lv = in.recs[k] != nullptr ? level_of(*in.recs[k]) : 0;
+      if (in.recs[k] == nullptr)
+      {
+         continue;
+      }
+      first = first == kNone ? k : first;
+      const int32_t lv = level_of(*in.recs[k]);
       sum += lv;
-      lo = k == 0 || lv < lo ? lv : lo;
+      lo = k == first || lv < lo ? lv : lo;
       hi = lv > hi ? lv : hi;
-      same = same && in.species[k] == in.species[0];
+      same = same && in.species[k] == in.species[first];
    }
    switch (a)
    {
@@ -802,89 +933,81 @@ const MethodData* method_at(uint8_t method)
    return method < kCombine.method_count ? &kCombine.methods[method] : nullptr;
 }
 
+const SlotData* slot_at(uint8_t method, uint8_t slot)
+{
+   const MethodData* m = method_at(method);
+   return m != nullptr && slot < m->max_inputs ? &kCombine.slots[m->first_slot + slot] : nullptr;
+}
+
+bool slot_takes(const SlotData& slot, uint16_t item)
+{
+   if (slot.kind != SlotKind::Item || item == 0)
+   {
+      return false;
+   }
+   bool listed = slot.item_count == 0;   // any item
+   for (uint16_t k = 0; k < slot.item_count && !listed; ++k)
+   {
+      listed = kCombine.items[slot.first_item + k] == item;
+   }
+   return listed;
+}
+
+Ingredient ingredient_of(const inventory::Bag* bag, uint16_t item)
+{
+   const uint32_t held = bag != nullptr ? inventory::count(*bag, item) : 0;
+   return Ingredient{nullptr, item, static_cast<uint16_t>(held < kMaxQuantity ? held : kMaxQuantity)};
+}
+
+Preview preview(uint8_t method, const Ingredient* inputs, uint8_t count, uint16_t* quantities)
+{
+   uint16_t own[kMaxInputs] = {};
+   return evaluate(method, inputs, count, nullptr, Mode::Preview, quantities != nullptr ? quantities : own);
+}
+
 Preview preview(uint8_t method, const monster::Record* const* inputs, uint8_t count)
 {
-   return evaluate(method, inputs, count, nullptr, Mode::Preview);
+   Ingredient all[kMaxInputs] = {};
+   as_ingredients(inputs, count < kMaxInputs ? count : static_cast<uint8_t>(kMaxInputs), all);
+   return preview(method, all, count);
 }
 
 int32_t fee_of(uint8_t method, const monster::Record* const* inputs, uint8_t count, uint16_t species, uint8_t level)
 {
-   const MethodData* m = method_at(method);
-   if (m == nullptr || count > kMaxInputs)
+   if (method_at(method) == nullptr || count > kMaxInputs)
    {
       return 0;
    }
-   const growth::Context ctx = growth::make_context(growth::Trigger::Script);
-   ValueInputs in{};
-   fill(in, inputs, count, ctx);
-   return fee_for(method, *m, in, species, level);
+   Ingredient all[kMaxInputs] = {};
+   as_ingredients(inputs, count, all);
+   return known_fee(method, all, count, species, level);
 }
 
 // -- Combination ----------------------------------------------------------------------------------------------
 
 Combination::Combination(battle::State& s, monster::Party& party, storage::Storage* boxes, uint8_t method,
-                         const InputRef* inputs, uint8_t count, rng::Stream& rng)
-   : m_state(s), m_party(party), m_boxes(boxes), m_rng(rng), m_result_party{}, m_inputs{}, m_refs{},
-     m_candidates{}, m_order{}, m_result{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false},
+                         const InputRef* inputs, uint8_t count, rng::Stream& rng, inventory::Bag* bag)
+   : m_state(s), m_party(party), m_boxes(boxes), m_rng(rng), m_result_party{}, m_bag(bag), m_inputs{}, m_refs{},
+     m_quantities{}, m_candidates{}, m_order{},
+     m_result{Status::BadInput, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false},
      m_placed{From::Party, 0, 0}, m_method(method), m_count(0), m_candidate_count(0), m_chosen_count(0),
      m_stage(Stage::Refused)
 {
    const MethodData* m = method_at(method);
-   if (m == nullptr || inputs == nullptr || count > kMaxInputs || count > monster::kMaxPartySize)
+   bool from_nursery = false;
+   if (m == nullptr || inputs == nullptr || count > kMaxInputs || !take_inputs(inputs, count, from_nursery))
    {
       return;
    }
-   // the inputs' copies, each from where it is (one record given twice is refused; B2: nursery records only for
-   // the nursery's method, which takes nothing else)
-   bool from_nursery = false;
+   // the records by their copies, the items by what the bag holds
+   Ingredient given[kMaxInputs] = {};
+   uint8_t records = 0;
    for (uint8_t k = 0; k < count; ++k)
    {
-      const InputRef& ref = inputs[k];
-      for (uint8_t j = 0; j < k; ++j)
-      {
-         if (inputs[j].from == ref.from && inputs[j].index == ref.index)
-         {
-            return;
-         }
-      }
-      const monster::Record* held = ref.from == From::Nursery && ref.index <= kNone ?
-                                       nursery::record(static_cast<uint8_t>(ref.index)) : nullptr;
-      bool ok = false;
-      switch (ref.from)
-      {
-      case From::Party:
-         ok = ref.index < party.count;
-         break;
-      case From::Storage:
-         ok = boxes != nullptr && storage::read(*boxes, ref.index, m_inputs.members[k]);
-         break;
-      default:
-         ok = held != nullptr && (k == 0 || from_nursery);
-         from_nursery = true;
-         break;
-      }
-      if (!ok || (from_nursery && ref.from != From::Nursery))
-      {
-         return;
-      }
-      if (ref.from == From::Party)
-      {
-         m_inputs.members[k] = party.members[ref.index];
-      }
-      else if (held != nullptr)
-      {
-         m_inputs.members[k] = *held;
-      }
-      m_refs[k] = ref;
+      given[k] = m_refs[k].from == From::Bag ? ingredient_of(m_bag, m_refs[k].index)
+                                             : Ingredient{&m_inputs.members[records++], 0, 0};
    }
-   m_inputs.count = count;
-   m_count = count;
-   const monster::Record* recs[kMaxInputs] = {};
-   for (uint8_t k = 0; k < count; ++k)
-   {
-      recs[k] = &m_inputs.members[k];
-   }
-   m_result = evaluate(method, recs, count, &m_rng, from_nursery ? Mode::Nursery : Mode::Combine);
+   m_result = evaluate(method, given, count, &m_rng, from_nursery ? Mode::Nursery : Mode::Combine, m_quantities);
    if (m_result.status != Status::Ok)
    {
       refuse(m_result.status, m_result.slot);
@@ -898,41 +1021,16 @@ Combination::Combination(battle::State& s, monster::Party& party, storage::Stora
       return;
    }
    m_result_party.count = 1;
-   bool refused = false;
-   if (!battle::field_open(m_state, m_result_party, kResult) || !battle::field_add_party(m_state, m_inputs))
+   // the fee is the inputs' as they were given: the logic may change their copies
+   const int32_t fee = known_fee(method, given, count, m_result.species, m_result.level);
+   const Status logic = run_logic();
+   if (logic != Status::Ok)
    {
-      // C9: the `on combine` logic must run: a context that cannot open refuses (it is never skipped)
-      battle::field_detach(m_state);
-      m_result.status = Status::BadInput;
-      m_stage = Stage::Refused;
-      return;
-   }
-   {
-      const battle::CombineScope scope(count);
-      m_state.rng = m_rng;
-      const battle::effect::Bank& bank = battle::kData.effects;
-      for (uint16_t k = 0; k < bank.owner_count && !refused; ++k)
-      {
-         const battle::effect::Owner& o = bank.owners[k];
-         if (o.kind != battle::effect::OwnerKind::Global || !battle::effect::has_hook(o, battle::effect::Hook::Combine))
-         {
-            continue;
-         }
-         const battle::effect::Status st = battle::field_hook(m_state, k, battle::effect::Hook::Combine, method,
-                                                              battle::kBench, count);
-         refused = st == battle::effect::Status::Failed || st == battle::effect::Status::Blocked;
-      }
-      m_rng = m_state.rng;
-      // the hook wrote the result's record (role writes, inherit); the battler's own changes are not kept
-      battle::field_detach(m_state);
-   }
-   if (refused)
-   {
-      refuse(Status::Refused);
+      refuse(logic);
       return;
    }
    battle::fill_resources(result);   // its stats may follow what it inherited
-   m_result.fee = fee_of(method, recs, count, m_result.species, m_result.level);
+   m_result.fee = fee;
    // the moves: the sources' candidates, then the chooser
    gather_moves();
    m_stage = Stage::Ready;
@@ -959,33 +1057,152 @@ Combination::Combination(battle::State& s, monster::Party& party, storage::Stora
    m_stage = Stage::Choosing;   // the player picks (choose() / done_choosing() / choose_random())
 }
 
+bool Combination::take_inputs(const InputRef* inputs, uint8_t count, bool& nursery)
+{
+   // one record given twice is refused (an item may fill several slots); B2: nursery records only for the nursery's
+   // method, which takes nothing else
+   nursery = count > 0 && inputs[0].from == From::Nursery;
+   for (uint8_t k = 0; k < count; ++k)
+   {
+      const InputRef& ref = inputs[k];
+      if (nursery != (ref.from == From::Nursery))
+      {
+         return false;
+      }
+      m_refs[k] = ref;
+      if (ref.from == From::Bag)
+      {
+         continue;
+      }
+      for (uint8_t j = 0; j < k; ++j)
+      {
+         if (inputs[j].from == ref.from && inputs[j].index == ref.index)
+         {
+            return false;
+         }
+      }
+      if (m_inputs.count >= monster::kMaxPartySize)
+      {
+         return false;
+      }
+      monster::Record& copy = m_inputs.members[m_inputs.count];
+      const monster::Record* held = nullptr;
+      if (ref.from == From::Storage)
+      {
+         if (m_boxes == nullptr || !storage::read(*m_boxes, ref.index, copy))
+         {
+            return false;
+         }
+      }
+      else
+      {
+         held = ref.from == From::Party ? (ref.index < m_party.count ? &m_party.members[ref.index] : nullptr)
+              : ref.index <= kNone ? nursery::record(static_cast<uint8_t>(ref.index)) : nullptr;
+         if (held == nullptr)
+         {
+            return false;
+         }
+         copy = *held;
+      }
+      ++m_inputs.count;
+   }
+   m_count = count;
+   return true;
+}
+
+Status Combination::run_logic()
+{
+   if (!battle::field_open(m_state, m_result_party, kResult) || !battle::field_add_party(m_state, m_inputs))
+   {
+      // C9: the `on combine` logic must run: a context that cannot open refuses (it is never skipped)
+      battle::field_detach(m_state);
+      return Status::BadInput;
+   }
+   uint16_t items[kMaxInputs] = {};
+   for (uint8_t k = 0; k < m_count; ++k)
+   {
+      items[k] = m_refs[k].from == From::Bag ? m_refs[k].index : uint16_t{0};
+   }
+   const auto records = static_cast<uint8_t>(m_inputs.count);
+   const battle::CombineScope scope(records, items, m_count);
+   m_state.rng = m_rng;
+   const battle::effect::Bank& bank = battle::kData.effects;
+   bool refused = false;
+   for (uint16_t k = 0; k < bank.owner_count && !refused; ++k)
+   {
+      const battle::effect::Owner& o = bank.owners[k];
+      if (o.kind != battle::effect::OwnerKind::Global || !battle::effect::has_hook(o, battle::effect::Hook::Combine))
+      {
+         continue;
+      }
+      const battle::effect::Status st = battle::field_hook(m_state, k, battle::effect::Hook::Combine, m_method,
+                                                           battle::kBench, records);
+      refused = st == battle::effect::Status::Failed || st == battle::effect::Status::Blocked;
+   }
+   m_rng = m_state.rng;
+   // the hook wrote the records (role writes, inherit); the battlers' own changes are not kept
+   battle::field_detach(m_state);
+   return refused ? Status::Refused : Status::Ok;
+}
+
 void Combination::refuse(Status status, uint8_t slot)
 {
    m_result.status = status;
    m_result.slot = slot;
    m_stage = Stage::Refused;
-   const Moment moment = status == Status::Unfit ? Moment::Unfit
-                       : status == Status::Incompatible ? Moment::Incompatible : Moment::Refused;
-   if (status != Status::Unfit && status != Status::Incompatible && status != Status::Refused)
+   Moment moment = Moment::Refused;
+   switch (status)
    {
+   case Status::Unfit:
+      moment = Moment::Unfit;
+      break;
+   case Status::NotEnough:
+      moment = Moment::NotEnough;
+      break;
+   case Status::Incompatible:
+      moment = Moment::Incompatible;
+      break;
+   case Status::Refused:
+      break;
+   default:
       return;   // a bad call has no message of the method's
    }
-   // the message names the unfit input, else the first one
-   const uint8_t about = slot != kNone && slot < m_count ? slot : 0;
-   if (m_count > 0)
-   {
-      say(moment, m_inputs.members[about]);
-   }
+   // the message names the input it is about, else the first record
+   const monster::Record* about = slot != kNone ? input(slot) : nullptr;
+   const uint16_t item = slot != kNone && about == nullptr ? m_refs[slot].index : uint16_t{0};
+   say(moment, about != nullptr ? about : first_record(), item);
 }
 
-void Combination::say(Moment moment, const monster::Record& about)
+void Combination::say(Moment moment, const monster::Record* about, uint16_t item)
 {
    const MethodData* m = method_at(m_method);
    const uint8_t msg = m != nullptr ? m->messages[static_cast<int>(moment)] : kNoMessage;
-   if (msg != kNoMessage)
+   if (msg == kNoMessage)
    {
-      battle::field_say(m_state, msg, about);
+      return;
    }
+   for (uint8_t k = 0; k < m_count && item == 0; ++k)
+   {
+      item = m_refs[k].from == From::Bag ? m_refs[k].index : uint16_t{0};
+   }
+   battle::field_say(m_state, msg, about, item);
+}
+
+const monster::Record* Combination::input(uint8_t slot) const
+{
+   const SlotData* data = slot < m_count ? slot_at(m_method, slot) : nullptr;
+   return data != nullptr && data->record < m_inputs.count ? &m_inputs.members[data->record] : nullptr;
+}
+
+const monster::Record* Combination::first_record() const
+{
+   return m_inputs.count > 0 ? &m_inputs.members[0] : nullptr;
+}
+
+Afterwards Combination::afterwards(uint8_t slot) const
+{
+   const SlotData* data = slot_at(m_method, slot);
+   return data != nullptr ? data->afterwards : Afterwards::Kept;
 }
 
 uint16_t Combination::candidate(uint8_t k) const
@@ -1269,6 +1486,121 @@ void Combination::push_moves(uint16_t* moves, int& n) const
    }
 }
 
+uint8_t Combination::missing_item() const
+{
+   for (uint8_t k = 0; k < m_count; ++k)
+   {
+      uint32_t needed = 0;
+      for (uint8_t j = 0; j <= k && m_refs[k].from == From::Bag; ++j)
+      {
+         needed += m_refs[j].from == From::Bag && m_refs[j].index == m_refs[k].index ? m_quantities[j] : 0u;
+      }
+      if (needed > 0 && (m_bag == nullptr || inventory::count(*m_bag, m_refs[k].index) < needed))
+      {
+         return k;
+      }
+   }
+   return kNone;
+}
+
+bool Combination::pass_held_items(monster::Record& result)
+{
+   const HeldItems where = method_at(m_method)->held_items;
+   if (where == HeldItems::Lost || !monster::has(Role::HeldItem))
+   {
+      return true;
+   }
+   uint16_t bagged[kMaxInputs] = {};
+   uint8_t count = 0;
+   uint32_t kept = where == HeldItems::Result ? monster::get(result, Role::HeldItem) : 0;
+   bool result_free = where == HeldItems::Result && kept == 0;
+   for (uint8_t k = 0; k < m_count; ++k)
+   {
+      const monster::Record* rec = input(k);
+      const uint32_t item = rec != nullptr && afterwards(k) == Afterwards::Consumed ?
+                               monster::get(*rec, Role::HeldItem) : 0;
+      if (item == 0)
+      {
+         continue;
+      }
+      if (result_free)
+      {
+         kept = item;
+         result_free = false;
+         continue;
+      }
+      if (m_bag == nullptr || !inventory::add(*m_bag, static_cast<uint16_t>(item), 1))
+      {
+         // no room: the ones added already leave again
+         while (count > 0)
+         {
+            inventory::remove(*m_bag, bagged[--count], 1);
+         }
+         return false;
+      }
+      bagged[count++] = static_cast<uint16_t>(item);
+   }
+   if (where == HeldItems::Result)
+   {
+      monster::set(result, Role::HeldItem, kept);
+   }
+   return true;
+}
+
+void Combination::settle_inputs(uint8_t at, InputRef& placed)
+{
+   uint32_t leaving = 0;   // a bit per party slot whose member leaves
+   for (uint8_t k = 0; k < m_count; ++k)
+   {
+      const InputRef& ref = m_refs[k];
+      const Afterwards after = afterwards(k);
+      if (after == Afterwards::Changed && input(k) != nullptr)
+      {
+         if (ref.from == From::Party)
+         {
+            m_party.members[ref.index] = *input(k);
+         }
+         else if (ref.from == From::Storage)
+         {
+            rewrite(*m_boxes, ref.index, *input(k));
+         }
+      }
+      if (after != Afterwards::Consumed)
+      {
+         continue;
+      }
+      if (ref.from == From::Bag)
+      {
+         inventory::remove(*m_bag, ref.index, m_quantities[k]);
+      }
+      else if (ref.from == From::Storage)
+      {
+         storage::release(*m_boxes, ref.index);
+      }
+      else if (ref.from == From::Party && ref.index != at)
+      {
+         leaving |= 1u << ref.index;
+      }
+   }
+   // party slots from the highest down, so the lower ones keep their place
+   for (int idx = m_party.count - 1; idx >= 0; --idx)
+   {
+      if (((leaving >> idx) & 1u) == 0)
+      {
+         continue;
+      }
+      for (int j = idx; j + 1 < m_party.count; ++j)
+      {
+         m_party.members[j] = m_party.members[j + 1];
+      }
+      --m_party.count;
+      if (placed.from == From::Party && placed.index > idx)
+      {
+         --placed.index;   // the result moved down with the members after it
+      }
+   }
+}
+
 Status Combination::place()
 {
    if (m_stage != Stage::Ready)
@@ -1276,78 +1608,57 @@ Status Combination::place()
       return Status::Refused;
    }
    const MethodData& m = *method_at(m_method);
-   const bool consume = m.afterwards == Afterwards::Consumed;
    monster::Record& result = m_result_party.members[kResult];
    if (m.delivery == Delivery::Egg && !is_egg(result))
    {
       make_egg(result, m.cycle_steps);   // B2: it arrives as an egg
    }
+   const uint8_t missing = missing_item();
+   if (missing != kNone)
+   {
+      say(Moment::NotEnough, first_record(), m_refs[missing].index);   // the bag changed since the check
+      return Status::NotEnough;
+   }
    // where it goes: a consumed party input's slot (replaced at once: placed before anything leaves), else the
    // party's end, else the boxes
    uint8_t at = kNone;
-   for (uint8_t k = 0; k < m_count && consume && at == kNone; ++k)
+   for (uint8_t k = 0; k < m_count && at == kNone; ++k)
    {
-      at = m_refs[k].from == From::Party ? static_cast<uint8_t>(m_refs[k].index) : kNone;
+      at = m_refs[k].from == From::Party && afterwards(k) == Afterwards::Consumed ?
+              static_cast<uint8_t>(m_refs[k].index) : kNone;
    }
    const int room = monster::kLayout.party_size < monster::kMaxPartySize ? monster::kLayout.party_size
                                                                         : monster::kMaxPartySize;
-   InputRef placed{From::Party, 0, 0};
-   if (at != kNone)
+   const bool in_party = at != kNone || m_party.count < room;
+   InputRef placed{From::Party, 0, at != kNone ? uint16_t{at} : static_cast<uint16_t>(m_party.count)};
+   if (!in_party)
    {
-      m_party.members[at] = result;
-      placed.index = at;
+      placed = InputRef{From::Storage, 0, m_boxes != nullptr ? storage::deposit(*m_boxes, result) : storage::kNoSlot};
    }
-   else if (m_party.count < room)
+   // nothing changes unless the result and the held items both have a place
+   if (placed.index == storage::kNoSlot || !pass_held_items(result))
    {
-      m_party.members[m_party.count] = result;
-      placed.index = m_party.count;
-      ++m_party.count;
+      if (!in_party && placed.index != storage::kNoSlot)
+      {
+         storage::release(*m_boxes, placed.index);
+      }
+      say(Moment::NoRoom, &result);
+      return Status::NoRoom;
+   }
+   // written now: its held item may have come just before
+   if (in_party)
+   {
+      m_party.members[placed.index] = result;
+      m_party.count += at == kNone ? 1 : 0;
    }
    else
    {
-      const uint16_t slot = m_boxes != nullptr ? storage::deposit(*m_boxes, result) : storage::kNoSlot;
-      if (slot == storage::kNoSlot)
-      {
-         say(Moment::NoRoom, result);
-         return Status::NoRoom;
-      }
-      placed = InputRef{From::Storage, 0, slot};
+      rewrite(*m_boxes, placed.index, result);
    }
-   // then the consumed inputs leave (party slots from the highest down, so the lower ones keep their place)
-   if (consume)
-   {
-      for (uint8_t k = 0; k < m_count; ++k)
-      {
-         if (m_refs[k].from == From::Storage)
-         {
-            storage::release(*m_boxes, m_refs[k].index);
-         }
-      }
-      for (int idx = m_party.count - 1; idx >= 0; --idx)
-      {
-         bool gone = false;
-         for (uint8_t k = 0; k < m_count; ++k)
-         {
-            gone = gone || (m_refs[k].from == From::Party && m_refs[k].index == idx && idx != at);
-         }
-         if (!gone)
-         {
-            continue;
-         }
-         for (int j = idx; j + 1 < m_party.count; ++j)
-         {
-            m_party.members[j] = m_party.members[j + 1];
-         }
-         --m_party.count;
-         if (placed.from == From::Party && placed.index > idx)
-         {
-            --placed.index;   // the result moved down with the members after it
-         }
-      }
-   }
+   settle_inputs(at, placed);
    m_placed = placed;
    m_stage = Stage::Placed;
-   say(Moment::Combined, result);
+   say(Moment::Combined, &result);
    return Status::Ok;
 }
 
@@ -1362,6 +1673,7 @@ int32_t member_part(const growth::WhenInputs& in, combine::Part part)
    one.recs[0] = in.rec;
    one.species[0] = in.species;
    one.count = 1;
+   one.given = 1;
    return combine::input_part(one, 0, part);
 }
 

@@ -293,6 +293,7 @@ DIAGNOSTICS = [
    ("encounter-target", 'passive "Quick Paddle" { on encounter { target.role(score) = 1; } }'),   # field effects
    # The combine hook's reads, subjects and primitives outside it; an input that is not one; an unstored role
    ("combine-context", 'passive "Quick Paddle" { on switch_in { inherit score from input.0; } }'),
+   ("unknown-item-slot", 'global "g" { on combine { let x = field.combine_item(nobody); } }'),
    ("unknown-input", 'global "g" { on combine { let x = input.nobody.level; } }'),
    ("inherit-role", 'global "g" { on combine { inherit marked from input.0; } }'),
    ("point-subject", 'passive "Quick Paddle" { point speed { let a = 1; modify set a.hp; } }'),
@@ -571,12 +572,14 @@ class BattleFormTests(unittest.TestCase):
    def test_new_refs(self) -> None:
       """`acted` and `locked` are host reads after the VM's own refs (player_side; F1: the field effect refs
       appended last)."""
-      self.assertEqual(ec.REFS[-20:-6], ["acted", "locked", "resource", "resource_max", "move_cost", "targeted_by",
+      self.assertEqual(ec.REFS[-21:-7], ["acted", "locked", "resource", "resource_max", "move_cost", "targeted_by",
                                           "delayed_turns", "human", "unowned", "gene", "player_side", "absorbed",
                                           "field_effect_active", "field_effect_remaining"])
       # D-51: what the battle is about, the clock, the dex and a base stat, appended last
-      self.assertEqual(ec.REFS[-6:], ["encounter_method", "map_kind", "battle_kind", "time_of_day", "caught",
+      self.assertEqual(ec.REFS[-7:-1], ["encounter_method", "map_kind", "battle_kind", "time_of_day", "caught",
                                       "base_stat"])
+      # The item given to a combination's item slot, appended last
+      self.assertEqual(ec.REFS[-1], "combine_item")
       unit = compile_text('move "Everything" { use { if user.acted or user.locked { fail; } } }', VM)
       self.assertTrue(unit.ok(), unit.diagnostics)
 

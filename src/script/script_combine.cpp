@@ -5,6 +5,8 @@
 /// attached State, lets the player pick the moves when the method's chooser is the player's (the candidates and
 /// "Done"), places the result and shows the State's queued texts (the logic's, the method's messages) one by one.
 /// `combine run` skips the input menu and the question. A game replaces this file's functions by defining them.
+/// An item slot lists the attached bag's items it takes; one that must be filled and takes a single item is filled
+/// without a menu. The question shows an item with its quantity ("A + 3 B -> C?").
 /// C9: the draws come only after yes (no reroll by declining); eggs show the eggs' name in the menu and question.
 #include "capsule/script/combine_port.h"
 
@@ -36,12 +38,18 @@ constexpr uint8_t kCombineEntry = 0xFE;
 constexpr uint8_t kDoneEntry = 0xFD;
 /// Most entries of a menu (the party and Combine, the move candidates and Done).
 constexpr int kMaxEntries = cb::kMaxCandidates + 1;
+/// The base of a written quantity, and the digits of the highest one (16 bits).
+constexpr uint32_t kDecimal = 10;
+/// See kDecimal.
+constexpr int kQuantityDigits = 5;
 /// The joiners of the question and the menus' own options (the engine port's ASCII page, like menu::kMoreText).
 constexpr auto kPlus = text::encode(" + ");
 /// " -> ".
 constexpr auto kArrow = text::encode(" -> ");
 /// The question mark.
 constexpr auto kAsk = text::encode("?");
+/// Between a quantity and its item.
+constexpr auto kSpace = text::encode(" ");
 /// The option that ends the picks.
 constexpr auto kCombineText = text::encode("Combine");
 /// The option that ends the move picks.
@@ -54,6 +62,7 @@ enum class Step : uint8_t
 {
    Idle,       ///< Nothing runs.
    Pick,       ///< The input menu is open.
+   PickItem,   ///< The menu of an item slot is open.
    Ask,        ///< The question is typing.
    Answer,     ///< The yes / no is open.
    Moves,      ///< The move menu is open.
@@ -68,12 +77,14 @@ struct Port
    monster::Party* party;                                            ///< The party.
    storage::Storage* boxes;                                          ///< The boxes.
    rng::Stream* rng;                                                 ///< The stream.
+   inventory::Bag* bag;                                              ///< attach_bag()'s bag.
    alignas(cb::Combination) unsigned char combo[sizeof(cb::Combination)];   ///< The running Combination.
    menu::Paged menu;                                                 ///< The open menu.
    text::Code line[kLineCodes];                                      ///< The question / the text shown.
    uint8_t entries[kMaxEntries];                                     ///< Menu entry -> party slot / candidate.
-   uint8_t picked[cb::kMaxInputs];                                   ///< The inputs picked (party slots).
-   uint8_t entry_count;                                              ///< Menu entries.
+   uint16_t picked[cb::kMaxInputs];                                  ///< The inputs picked (party slots, item ids).
+   uint8_t entry_count;                                              ///< Menu entries (an item menu: unused).
+   int item_entries;                                                 ///< An item menu's items (0: another menu).
    uint8_t count;                                                    ///< Inputs picked.
    uint8_t method;                                                   ///< The method.
    Step step;                                                        ///< Where it stands.
@@ -201,6 +212,84 @@ void option(const text::Code* name, text::Code* out)
    out[k] = text::kCodeEnd;
 }
 
+/// Whether an input slot of a method takes an item.
+/// @param method  method index
+/// @param slot    input slot
+/// @return false for a record's slot
+bool item_slot(uint8_t method, uint8_t slot)
+{
+   const cb::SlotData* data = cb::slot_at(method, slot);
+   return data != nullptr && data->kind == cb::SlotKind::Item;
+}
+
+/// An item's name.
+/// @param item  item id
+/// @return its name, or nullptr
+const text::Code* item_name(uint16_t item)
+{
+   return item < battle::kData.item_count ? battle::kData.items[item].name : nullptr;
+}
+
+/// The bag's items the slot being picked takes, in pocket order (each once).
+/// @param index  which one
+/// @param total  receives how many there are, or nullptr
+/// @return its id (0 past the last)
+uint16_t bag_item(int index, int* total)
+{
+   const cb::SlotData* slot = cb::slot_at(g.method, g.count);
+   uint16_t found = 0;
+   int seen = 0;
+   for (uint8_t p = 0; g.bag != nullptr && p < inventory::kInventory.pocket_count; ++p)
+   {
+      int used = 0;
+      const inventory::BagSlot* slots = inventory::pocket_slots(*g.bag, p, used);
+      for (int k = 0; k < used; ++k)
+      {
+         const uint16_t item = slots[k].item;
+         // a store is not the bag, and a pocket of many stacks names an item once
+         bool listed = inventory::item_pocket(item) == p && cb::slot_takes(*slot, item);
+         for (int j = 0; j < k && listed; ++j)
+         {
+            listed = slots[j].item != item;
+         }
+         if (listed && seen++ == index)
+         {
+            found = item;
+         }
+      }
+   }
+   if (total != nullptr)
+   {
+      *total = seen;
+   }
+   return found;
+}
+
+/// The item menu's entry texts.
+/// @param index  entry
+/// @param out    its option text
+void fill_items(int index, text::Code* out)
+{
+   option(index < g.item_entries ? item_name(bag_item(index, nullptr)) : kCombineText.codes, out);
+}
+
+/// Appends a number to the line.
+/// @param at     where the line ends now (moved)
+/// @param value  the number (16 bits)
+void append_number(int& at, uint32_t value)
+{
+   // the digits from the last one, written into the buffer's end
+   text::Code digits[kQuantityDigits + 1] = {};
+   int first = kQuantityDigits;
+   digits[first] = text::kCodeEnd;
+   do
+   {
+      digits[--first] = static_cast<text::Code>('0' + value % kDecimal);
+      value /= kDecimal;
+   } while (value > 0 && first > 0);
+   append(at, digits + first);
+}
+
 /// The input menu's entry texts.
 /// @param index  entry
 /// @param out    its option text
@@ -279,9 +368,10 @@ void build_combination()
    cb::InputRef refs[cb::kMaxInputs] = {};
    for (uint8_t k = 0; k < g.count; ++k)
    {
-      refs[k] = cb::InputRef{cb::From::Party, 0, g.picked[k]};
+      refs[k] = cb::InputRef{item_slot(g.method, k) ? cb::From::Bag : cb::From::Party, 0, g.picked[k]};
    }
-   ::new (static_cast<void*>(g.combo)) cb::Combination(*g.lent, *g.party, g.boxes, g.method, refs, g.count, *g.rng);
+   ::new (static_cast<void*>(g.combo)) cb::Combination(*g.lent, *g.party, g.boxes, g.method, refs, g.count, *g.rng,
+                                                       g.bag);
    g.live = true;
    if (running().stage() == cb::Stage::Refused)
    {
@@ -289,6 +379,32 @@ void build_combination()
       return;
    }
    go_on();
+}
+
+/// The inputs as a preview takes them.
+/// @param method    method index
+/// @param picked    party slots and item ids, in input order
+/// @param count     how many (at most kMaxInputs)
+/// @param[out] out  the ingredients (kMaxInputs)
+/// @return false for a party slot without a member
+bool gather(uint8_t method, const uint16_t* picked, uint8_t count, cb::Ingredient* out)
+{
+   for (uint8_t k = 0; k < count; ++k)
+   {
+      if (item_slot(method, k))
+      {
+         out[k] = cb::ingredient_of(g.bag, picked[k]);
+      }
+      else if (picked[k] < g.party->count)
+      {
+         out[k] = cb::Ingredient{&g.party->members[picked[k]], 0, 0};
+      }
+      else
+      {
+         return false;
+      }
+   }
+   return true;
 }
 
 /// The picked inputs: the question first (open), else the Combination at once.
@@ -299,12 +415,10 @@ void build_combination()
 /// does not combine builds the Combination at once for its refusal texts (no draw is made before a refusal).
 void start_combination()
 {
-   const monster::Record* recs[cb::kMaxInputs] = {};
-   for (uint8_t k = 0; k < g.count; ++k)
-   {
-      recs[k] = &g.party->members[g.picked[k]];
-   }
-   const cb::Preview p = cb::preview(g.method, recs, g.count);
+   cb::Ingredient given[cb::kMaxInputs] = {};
+   uint16_t quantities[cb::kMaxInputs] = {};
+   const bool there = gather(g.method, g.picked, g.count, given);
+   const cb::Preview p = cb::preview(g.method, given, there ? g.count : uint8_t{0}, quantities);
    if (!g.ask || p.status != cb::Status::Ok)
    {
       build_combination();
@@ -319,7 +433,12 @@ void start_combination()
       {
          append(at, kPlus.codes);
       }
-      append(at, species_name(g.party->members[g.picked[k]]));
+      if (item_slot(g.method, k) && quantities[k] > 1)
+      {
+         append_number(at, quantities[k]);
+         append(at, kSpace.codes);
+      }
+      append(at, item_slot(g.method, k) ? item_name(g.picked[k]) : species_name(g.party->members[g.picked[k]]));
    }
    append(at, kArrow.codes);
    append(at, result_name(p));
@@ -329,17 +448,52 @@ void start_combination()
    g.step = Step::Ask;
 }
 
+/// Opens the item menu of the slot being picked: the bag's items it takes, and Combine once the method has enough.
+/// @param optional  the method has enough inputs already
+/// @return false when there is nothing to show
+bool open_items(bool optional)
+{
+   bag_item(0, &g.item_entries);
+   const int total = g.item_entries + (optional ? 1 : 0);
+   if (total == 0)
+   {
+      return false;
+   }
+   menu::open(g.menu, total, fill_items);
+   g.step = Step::PickItem;
+   return true;
+}
+
 /// Opens the input menu: the members not picked yet, and Combine once the method has enough.
 void open_pick()
 {
    const cb::MethodData* m = cb::method_at(g.method);
+   while (item_slot(g.method, g.count) && g.count < m->min_inputs && cb::slot_at(g.method, g.count)->item_count == 1)
+   {
+      // it takes this one item only: nothing to choose (too few of it: the method's message says so)
+      g.picked[g.count] = cb::kCombine.items[cb::slot_at(g.method, g.count)->first_item];
+      ++g.count;
+   }
+   if (g.count >= m->max_inputs)
+   {
+      start_combination();
+      return;
+   }
+   if (item_slot(g.method, g.count))
+   {
+      if (!open_items(g.count >= m->min_inputs))
+      {
+         finish(kCombineBack);   // the bag has nothing the slot takes
+      }
+      return;
+   }
    g.entry_count = 0;
    for (uint8_t s = 0; s < g.party->count && g.entry_count < kMaxEntries - 1; ++s)
    {
       bool taken = false;
       for (uint8_t k = 0; k < g.count; ++k)
       {
-         taken = taken || g.picked[k] == s;
+         taken = taken || (!item_slot(g.method, k) && g.picked[k] == s);
       }
       if (!taken)
       {
@@ -357,6 +511,20 @@ void open_pick()
    }
    menu::open(g.menu, g.entry_count, fill_pick);
    g.step = Step::Pick;
+}
+
+/// After a pick: the next slot's menu, else the question.
+/// @param done  the player ended the picks
+void go_on_picking(bool done)
+{
+   if (done)
+   {
+      start_combination();
+   }
+   else
+   {
+      open_pick();   // a method with every input goes on by itself
+   }
 }
 
 /// Shows the next queued text, or ends.
@@ -414,6 +582,11 @@ void attach(battle::State* lent, monster::Party* party, storage::Storage* boxes,
    g.rng = rng;
 }
 
+void attach_bag(inventory::Bag* bag)
+{
+   g.bag = bag;
+}
+
 void set_menus(bool on)
 {
    g.menus_off = !on;
@@ -430,14 +603,24 @@ void open(uint8_t method)
 
 void run(uint8_t method, const uint8_t* slots, uint8_t count)
 {
+   uint16_t inputs[cb::kMaxInputs] = {};
+   for (uint8_t k = 0; slots != nullptr && k < count && k < cb::kMaxInputs; ++k)
+   {
+      inputs[k] = slots[k];
+   }
+   run_inputs(method, slots != nullptr ? inputs : nullptr, count);
+}
+
+void run_inputs(uint8_t method, const uint16_t* inputs, uint8_t count)
+{
    begin(method, false);
-   if (!usable(method) || slots == nullptr || count > cb::kMaxInputs)
+   if (!usable(method) || inputs == nullptr || count > cb::kMaxInputs)
    {
       return;
    }
    for (uint8_t k = 0; k < count; ++k)
    {
-      g.picked[k] = slots[k];
+      g.picked[k] = inputs[k];
    }
    g.count = count;
    start_combination();
@@ -447,6 +630,27 @@ int16_t poll()
 {
    switch (g.step)
    {
+   case Step::PickItem:
+   {
+      const int32_t a = menu::poll(g.menu);
+      if (a == menu::kWaiting)
+      {
+         return kCombineRunning;
+      }
+      if (a == menu::kBack)
+      {
+         finish(kCombineBack);
+         break;
+      }
+      const bool combine_now = a >= g.item_entries;
+      if (!combine_now)
+      {
+         g.picked[g.count] = bag_item(a, nullptr);
+         ++g.count;
+      }
+      go_on_picking(combine_now);
+      return g.step == Step::Finished ? g.result : kCombineRunning;
+   }
    case Step::Pick:
    {
       const int32_t a = menu::poll(g.menu);
@@ -464,15 +668,7 @@ int16_t poll()
       {
          g.picked[g.count++] = e;
       }
-      const cb::MethodData* m = cb::method_at(g.method);
-      if (e == kCombineEntry || g.count >= m->max_inputs)
-      {
-         start_combination();
-      }
-      else
-      {
-         open_pick();
-      }
+      go_on_picking(e == kCombineEntry);
       return g.step == Step::Finished ? g.result : kCombineRunning;
    }
    case Step::Ask:
@@ -549,20 +745,26 @@ int16_t poll()
 
 int32_t query(CombineOp kind, uint8_t method, const uint8_t* slots, uint8_t count)
 {
-   if (g.party == nullptr || slots == nullptr || count > cb::kMaxInputs)
+   uint16_t inputs[cb::kMaxInputs] = {};
+   for (uint8_t k = 0; slots != nullptr && k < count && k < cb::kMaxInputs; ++k)
+   {
+      inputs[k] = slots[k];
+   }
+   return query_inputs(kind, method, slots != nullptr ? inputs : nullptr, count);
+}
+
+int32_t query_inputs(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count)
+{
+   if (g.party == nullptr || inputs == nullptr || count > cb::kMaxInputs)
    {
       return 0;
    }
-   const monster::Record* recs[cb::kMaxInputs] = {};
-   for (uint8_t k = 0; k < count; ++k)
+   cb::Ingredient given[cb::kMaxInputs] = {};
+   if (!gather(method, inputs, count, given))
    {
-      if (slots[k] >= g.party->count)
-      {
-         return kind == CombineOp::Status ? static_cast<int32_t>(cb::Status::BadInput) : 0;
-      }
-      recs[k] = &g.party->members[slots[k]];
+      return kind == CombineOp::Status ? static_cast<int32_t>(cb::Status::BadInput) : 0;
    }
-   const cb::Preview p = cb::preview(method, recs, count);
+   const cb::Preview p = cb::preview(method, given, count);
    switch (kind)
    {
    case CombineOp::Status:

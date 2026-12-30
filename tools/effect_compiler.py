@@ -286,7 +286,9 @@ REFS = ["hp", "max_hp", "level", "stat", "stage", "status", "status_counter", "s
         # F1: a timed field effect's state (capsule/script/field_effects.h)
         "field_effect_active", "field_effect_remaining",
         # D-51: what the battle is about (Setup::context), the clock's time of day, the dex, a species' base stat
-        "encounter_method", "map_kind", "battle_kind", "time_of_day", "caught", "base_stat"]
+        "encounter_method", "map_kind", "battle_kind", "time_of_day", "caught", "base_stat",
+        # The item given to an input slot of the running combination
+        "combine_item"]
 ## Has kinds (HasKind order).
 HAS_KINDS = ["status", "volatile", "tag", "type", "move_flag", "side_cond", "field_cond"]
 ## Battler sets (BattlerSet order).
@@ -336,6 +338,10 @@ MAX_COMBINE_INPUTS = 8
 COMBINE_METHOD_REF = "combine_method"
 ## The input count's field read.
 COMBINE_INPUTS_REF = "combine_inputs"
+## The field read of the item given to an item slot (`field.combine_item(ROLE)`).
+COMBINE_ITEM_REF = "combine_item"
+## The structure list of the item slots' roles.
+COMBINE_ITEMS_LIST = "combine_items"
 ## The hatch hook (an egg cycle's steps off each egg; capsule/combine/eggs.h).
 HATCH_HOOK = "hatch"
 ## Owner kinds of the hatch hook: the game's global rules and a member's passive and held item.
@@ -462,7 +468,9 @@ HOOKS = [
    # = the result, made at its level; input.0 .. input.N-1 / input.ROLE are the inputs' records, read only)
    _hook(COMBINE_HOOK, COMBINE_OWNERS, "out of battle, a combination: holder = user = target = the result (a field "
          "context; its record as a battler), input.0 / input.ROLE = the inputs (read only), value = the method "
-         "(`field.combine_method == NAME`), field.combine_inputs = their count; role writes and the inherit "
+         "(`field.combine_method == NAME`), field.combine_inputs = their count, field.combine_item(ROLE) = the item "
+         "given to an item slot (none: left empty); a role write on an input lasts when its slot's afterwards is "
+         "`changed`; role writes and the inherit "
          "primitives write the result's record (inherit ROLE from input.X, inherit_pick ROLE N, inherit_odds ROLE "
          "from input.X N D, inherit_add ROLE AMOUNT); fail / block refuse the combination",
          value=(0, MAX_COMBINE_METHOD), results=["block"]),
@@ -599,6 +607,8 @@ FIELD_REFS = {
    # The combination method a combine handler runs for (the hook's value) and its input count
    COMBINE_METHOD_REF: _ref("value", "combine_method", rng=(0, MAX_COMBINE_METHOD)),
    COMBINE_INPUTS_REF: _ref("dealt", rng=(0, MAX_COMBINE_INPUTS)),
+   # The item given to one of its item slots (none: left empty)
+   COMBINE_ITEM_REF: _ref("combine_item", "item", arg=COMBINE_ITEMS_LIST),
    # D-51: what the battle is about (the game's battle::Setup::context; none out of battle) and the clock's time of
    # day, named by the structure's battle_context lists (`field.map_kind == underwater`)
    "encounter_method": _ref("encounter_method", "encounter_method", rng=BYTE_RANGE),
@@ -932,6 +942,7 @@ MESSAGES = {
    # The combine hook's reads, subjects and primitives
    "combine-context": "{what} only in a combine handler (a combination out of battle)",
    "unknown-input": "unknown input {name!r} (input.N with N below {limit}, or a slot role of the methods: {roles})",
+   "unknown-item-slot": "unknown item slot {name!r} (one of the methods' item slots, or METHOD.ROLE: {roles})",
    "inherit-role": "{what}: role {name!r} cannot be inherited ({why})",
    "reroll-context": "encounter_reroll only in an encounter_made handler (after the pick)",
    "encounter-target": ("on encounter has no creature yet: target is the holder itself, so {ref} is not written "
@@ -2108,6 +2119,8 @@ LIST_KEYS = ["types", "categories", "statuses", "volatiles", "weathers", "side_c
              # The combination methods (`field.combine_method == NAME`) and their slot roles (`input.ROLE`:
              # entries {"name", "input": index or None when two methods disagree})
              "combine_methods", "combine_slots",
+             # The item slots' roles (`field.combine_item(ROLE)`; entries as the slot roles')
+             COMBINE_ITEMS_LIST,
              # D-51: the battle context's names (structure battle_context; `field.map_kind == NAME`, ...)
              "encounter_methods", "map_kinds", "battle_kinds", "times_of_day"]
 
@@ -3268,6 +3281,23 @@ class Compiler:
          return SUBJ_BATTLER + FIRST_INPUT_BATTLER
       return SUBJ_BATTLER + FIRST_INPUT_BATTLER + index
 
+   def item_slot(self, name: str, node: Any) -> int:
+      """!The input slot of `field.combine_item(ROLE)` (or METHOD.ROLE), only in a combine handler.
+      @param name  the role
+      @param node  node (position)
+      @return the slot
+      """
+      if self.context.get("hook") != COMBINE_HOOK:
+         self.err("combine-context", node, what=f"field.{COMBINE_ITEM_REF}")
+      slots = {e["name"]: e.get("input") for e in self.catalog.entries.get(COMBINE_ITEMS_LIST, [])
+               if isinstance(e, dict)}
+      index = slots.get(name)
+      if index is None:
+         self.err("unknown-item-slot", node, name=name,
+                  roles=", ".join(sorted(n for n, i in slots.items() if i is not None)) or "none")
+         return 0
+      return index
+
    def ref_head(self, parts: Sequence[str]) -> tuple[str, list[str]]:
       """!A ref's base and fields (`input.X` is one base; `input.METHOD.ROLE` too, when the catalog names
       that method's role: it wins over a role X's field ROLE).
@@ -3377,6 +3407,8 @@ class Compiler:
       if not isinstance(arg, str):
          self.err("ref-arg", e, ref=e["ref"], need=f"takes a name ({want})")
          return (form, spec, subj, 0)
+      if want == COMBINE_ITEMS_LIST:
+         return (form, spec, subj, self.item_slot(arg, e))
       if want in ("counters", "words"):
          slots = self.catalog.counters if want == "counters" else self.catalog.words
          if arg not in slots:

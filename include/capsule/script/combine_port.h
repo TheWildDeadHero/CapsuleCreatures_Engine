@@ -13,10 +13,15 @@
 /// delivery the eggs' name; egg inputs show the eggs' name): declining changes nothing, the stream included, so the
 /// player cannot reroll a random pick by declining and opening again. The Fee query of a random pick is the highest
 /// fee over its candidates (combine::Preview::fee).
+///
+/// Item slots (capsule/combine/data.h SlotKind::Item) take from the bag given to attach_bag(): `combine open` lists the
+/// bag's items the slot takes (a slot that must be filled and takes only one item is filled without a menu), and the
+/// statements naming the inputs give an item's id (or its name) in the slot's place.
 #pragma once
 
 #include "capsule/battle/battle.h"
 #include "capsule/core/random.h"
+#include "capsule/inventory/bag.h"
 #include "capsule/monster/monster.h"
 #include "capsule/script/data.h"
 #include "capsule/storage/storage.h"
@@ -42,6 +47,10 @@ inline constexpr int16_t kCombineRefused = 2;    ///< The method refused (or the
 /// @param rng    the draws' stream (rng::gameplay)
 void attach(battle::State* lent, monster::Party* party, storage::Storage* boxes, rng::Stream* rng);
 
+/// Gives the defaults the bag the item slots take from (and consumed records' held items go into).
+/// @param bag  the bag, or nullptr (it holds nothing)
+void attach_bag(inventory::Bag* bag);
+
 /// Whether the player picks moves through the menu (default true); false: a player chooser picks at random (the
 /// fallback of a game without a menu).
 /// @param on  menus on
@@ -58,6 +67,12 @@ void open(uint8_t method);
 /// @param count   how many
 void run(uint8_t method, const uint8_t* slots, uint8_t count);
 
+/// run() for a method with item slots.
+/// @param method  method index
+/// @param inputs  per slot, in input order: a party slot, or an item slot's item id
+/// @param count   how many
+void run_inputs(uint8_t method, const uint16_t* inputs, uint8_t count);
+
 /// Polls the running statement (the VM calls it once per frame while it waits).
 /// @return kCombineRunning, else the result
 int16_t poll();
@@ -69,5 +84,13 @@ int16_t poll();
 /// @param count   how many
 /// @return Preview: the species + 1 (0: none, kCombineRandom: a random pick); Status: combine::Status; Fee: the fee
 int32_t query(CombineOp kind, uint8_t method, const uint8_t* slots, uint8_t count);
+
+/// query() for a method with item slots.
+/// @param kind    Preview, Status or Fee
+/// @param method  method index
+/// @param inputs  per slot, in input order: a party slot, or an item slot's item id
+/// @param count   how many
+/// @return query()'s answer
+int32_t query_inputs(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count);
 
 } // namespace capsule::script::combine

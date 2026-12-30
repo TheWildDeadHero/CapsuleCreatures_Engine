@@ -167,7 +167,7 @@ bool field_add_party(State& s, monster::Party& others)
    return true;
 }
 
-void field_say(State& s, uint8_t message, const monster::Record& about)
+void field_say(State& s, uint8_t message, const monster::Record* about, uint16_t item)
 {
    if (message >= data().message_count)
    {
@@ -175,7 +175,11 @@ void field_say(State& s, uint8_t message, const monster::Record& about)
    }
    // the record as battler 0 for its name only: no records attached, so nothing is written back
    Battler& b = s.battlers[kFieldBattler];
-   if (!from_record(b, about))
+   if (about == nullptr)
+   {
+      b = Battler{};   // nobody to name
+   }
+   else if (!from_record(b, *about))
    {
       return;
    }
@@ -184,7 +188,7 @@ void field_say(State& s, uint8_t message, const monster::Record& about)
    {
       s.battler_count = 1;
    }
-   say(s, static_cast<Msg>(message), kFieldBattler);
+   say(s, static_cast<Msg>(message), kFieldBattler, kFieldBattler, item);
 }
 
 bool field_add_other(State& s, monster::Party& other)
