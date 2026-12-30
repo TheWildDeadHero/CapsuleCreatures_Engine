@@ -25,6 +25,11 @@
 /// go into the bag or are held by the result (MethodData::held_items). A method may take one record, or items alone.
 /// place() changes the party, the boxes and the bag together or not at all.
 ///
+/// Results: a method gives its first match, or (MethodData::result_chooser) offers every match: the player picks one
+/// (Stage::Offered waits for choose_result()), a draw by the rules' weights does, or the highest weight wins. A species
+/// is offered once. preview() lists them (Option) without a draw: a rule with a chance is marked, a random pick is its
+/// group. The Combination makes the draws first, so its options are what the player really can have.
+///
 /// B2: a method delivering eggs places its result as an egg (capsule/combine/eggs.h make_egg()); a nursery method
 /// runs only over the nursery's records (inputs From::Nursery: capsule/combine/nursery.h, which keeps the result
 /// instead of placing it), an immediate one only over party and storage records (else Status::NotImmediate).
@@ -64,20 +69,34 @@ inline constexpr uint8_t kNone = 0xFF;
 /// No group (a pick that is not random).
 inline constexpr uint16_t kNoGroup = 0xFFFF;
 
+/// One result a combination may give.
+struct Option
+{
+   uint16_t species;   ///< Its species, or kNoSpecies (a random pick that is not drawn yet).
+   uint16_t group;     ///< The random pick's group (its table's cell), else kNoGroup.
+   uint16_t weight;    ///< Its weight (1 without one; for a random pick worked out without a result).
+   uint8_t rule;       ///< The rule that gives it.
+   uint8_t level;      ///< Its level.
+   bool chance;        ///< A preview: its rule has a chance, so it may not come.
+   int32_t fee;        ///< Its fee (a random pick's: the highest over its candidates).
+};
+
 /// What a method would give.
 struct Preview
 {
    Status status;      ///< Ok, or why not.
    uint8_t slot;       ///< Unfit, NotEnough: the input slot, else kNone.
-   uint8_t rule;       ///< The rule that matched, or kNone.
+   uint8_t rule;       ///< The rule that matched, or kNone (or several results stand to choose from).
    uint8_t level;      ///< The result's level (Ok).
-   uint16_t species;   ///< The result's species, or kNoSpecies (a random pick, only rules with a chance, or not Ok).
+   uint16_t species;   ///< The result's species, or kNoSpecies (a random pick, only rules with a chance, several
+                       ///< results nobody chose from yet, or not Ok).
    uint16_t group;     ///< A random pick's group (its table's cell), else kNoGroup.
    int32_t odds;       ///< The odds (1 without an odds expression).
    int32_t fee;        ///< The fee (0 without a fee expression; C9: before a draw the most it can cost: the highest
-                       ///< over a random pick's candidates and the rules a chance could give instead).
+                       ///< over a random pick's candidates, the rules a chance could give instead and the options).
    bool chance;        ///< A preview: a matching rule before this result has a chance, so the draw may give that
                        ///< rule's result instead (Ok without a rule: only such rules match, and it may be refused).
+   uint8_t options;    ///< How many results it may give (the Option list; 0 when not Ok).
 };
 
 /// Where an input record is.
@@ -128,8 +147,11 @@ Preview preview(uint8_t method, const monster::Record* const* inputs, uint8_t co
 /// @param inputs  the ingredients, in slot order
 /// @param count   how many
 /// @param[out] quantities  how many each item slot takes (kMaxInputs; 0: a record), or nullptr
+/// @param[out] options     the results it may give in the order they are offered (kMaxOptions; Preview::options of
+///                         them), or nullptr
 /// @return the preview
-Preview preview(uint8_t method, const Ingredient* inputs, uint8_t count, uint16_t* quantities = nullptr);
+Preview preview(uint8_t method, const Ingredient* inputs, uint8_t count, uint16_t* quantities = nullptr,
+                Option* options = nullptr);
 
 /// An item of the bag as an ingredient.
 /// @param bag   the bag, or nullptr (none held)
@@ -165,6 +187,7 @@ enum class Stage : uint8_t
    Choosing,   ///< The result is built; the player picks its moves (choose(), done_choosing()).
    Ready,      ///< The result is built; place() delivers it.
    Placed,     ///< Delivered (and the consumed inputs removed).
+   Offered,    ///< Several results: the player picks one (choose_result()), which builds it.
    NUM_STAGES  ///< Number of stages.
 };
 
@@ -173,7 +196,7 @@ class Combination
 {
 public:
    /// Checks the inputs, picks the result, builds its record and runs the `on combine` logic (see the file
-   /// comment); Choosing or Ready when it combines, else Refused.
+   /// comment); Offered, Choosing or Ready when it combines, else Refused.
    /// @param s       a State the game lends (its texts queue there)
    /// @param party   the player's party
    /// @param boxes   the storage boxes, or nullptr
@@ -196,6 +219,29 @@ public:
    /// What it gives: the status, the rule, the species (a random pick's draw included), the level, odds and fee.
    /// @return the preview of this combination
    const Preview& result() const { return m_result; }
+
+   /// The results it offers, after its draws (Offered: the menu's entries).
+   /// @return how many
+   uint8_t result_count() const { return m_result.options; }
+
+   /// One result it offers.
+   /// @param k  0 to result_count() - 1
+   /// @return it (the last one past the end)
+   const Option& result_at(uint8_t k) const;
+
+   /// Where a result a preview listed is among the ones offered now (a random pick is found by its rule).
+   /// @param seen  the preview's option
+   /// @return 0 to result_count() - 1, or kNone (its chance did not come true)
+   uint8_t find_result(const Option& seen) const;
+
+   /// The player takes a result (Offered): its record is built and the logic runs, then it is Choosing or Ready, or
+   /// Refused by the logic.
+   /// @param k  0 to result_count() - 1
+   /// @return false when it is not Offered or k is out of range
+   bool choose_result(uint8_t k);
+
+   /// Takes a result by a weighted draw (the fallback of a game without a menu; Offered only).
+   void choose_result_random();
 
    /// The result record (Choosing / Ready / Placed).
    /// @return it
@@ -245,6 +291,11 @@ public:
    InputRef placed() const { return m_placed; }
 
 private:
+   /// Builds the result m_result names: its record, the `on combine` logic, the moves.
+   void build();
+   /// The inputs as the rules take them: the records' copies and what the bag holds of the items.
+   /// @param[out] given  the ingredients (kMaxInputs)
+   void ingredients(Ingredient* given) const;
    /// Refuses with a status (and the method's message for it).
    /// @param status  why
    /// @param slot    Unfit: the slot
@@ -311,6 +362,7 @@ private:
    uint16_t m_candidates[kMaxCandidates];        ///< The gathered moves.
    uint8_t m_order[kMaxCandidates];              ///< The chosen candidates, in pick order.
    Preview m_result;                             ///< What it gives.
+   Option m_options[kMaxOptions];                ///< The results it offers.
    InputRef m_placed;                            ///< Where the result went.
    uint8_t m_method;                             ///< The method.
    uint8_t m_count;                              ///< Inputs, the items included.

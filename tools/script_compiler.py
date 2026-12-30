@@ -209,7 +209,12 @@ no question; waits), `combine preview NAME (<a>, ...) -> var(v);` (v = the
 result species + 1, 0 none, 65535 a random pick), `combine status NAME
 (<a>, ...) -> var(v);` (capsule::combine::Status) and `combine fee NAME
 (<a>, ...) -> var(v);` (its fee). In the place of an item slot stands the
-item: its name in quotes or its id.
+item: its name in quotes or its id. A method that offers several results
+(`result_chooser`): `combine options NAME (<a>, ...) -> var(v);` (how many),
+`combine option NAME (<a>, ...) at <n> -> var(v);` (result n, from 1: its
+species + 1, 0 past the last, 65535 a random pick), `combine fee NAME
+(<a>, ...) at <n> -> var(v);` (its fee) and `combine run NAME (<a>, ...) at
+<n> -> var(v);` (takes it without a menu; v = 2 when it is not there).
 Combination sections 2 and 3, capsule/script/nursery_port.h: the battle manifest's
 nursery and eggs: `nursery pick -> var(v);` (the party menu; waits; v = the
 member + 1, 0 backed out), `nursery deposit <member> -> var(v);` (v = 1 when
@@ -448,7 +453,11 @@ FIELD_ACTION_KINDS = VM.words("FieldActionOp")
 FIELD_ACTION_WORD = "field_action"
 ## `combine KIND NAME ...` kinds in capsule::script::CombineOp order (open: the menu flow; run: given members;
 ## preview / status / fee: queries).
-COMBINE_KINDS = VM.words("CombineOp")
+COMBINE_WORDS = VM.words("CombineOp")
+## The combine kinds about the results a combination offers.
+COMBINE_RESULT_KINDS = ("options", "option")
+## The combine kinds about the combination itself.
+COMBINE_KINDS = [w for w in COMBINE_WORDS if w not in COMBINE_RESULT_KINDS]
 ## The combine kinds that wait.
 COMBINE_WAITING = ("open", "run")
 ## The statement word of the combination methods.
@@ -457,6 +466,13 @@ COMBINE_WORD = "combine"
 MAX_COMBINE_MEMBERS = 8
 ## On a combine statement's member count: the method has item slots (capsule::script::kCombineItems).
 COMBINE_ITEMS = 0x80
+## On a combine statement's member count: a result is named, one operand after the members
+## (capsule::script::kCombineAt).
+COMBINE_AT = 0x40
+## The word before the result a combine statement names.
+COMBINE_AT_WORD = "at"
+## The combine kinds that may name a result (`option` must).
+COMBINE_CHOOSING = ("run", "fee", "option")
 ## `nursery KIND ...` kinds in capsule::script::NurseryOp order.
 NURSERY_KINDS = VM.words("NurseryOp")
 ## The nursery kinds with an operand (a party member or a nursery slot).
@@ -2518,23 +2534,29 @@ class Parser:
          n = self.var_ref()
          self.expect(";")
          return Node("nursery", t, kind=kind, arg=arg, money=money, result=n.text)
-      if self.at(COMBINE_WORD) and nxt.text in COMBINE_KINDS:
-         # Combine KIND NAME [(<member>, ...)] -> var(v);
+      if self.at(COMBINE_WORD) and nxt.text in COMBINE_WORDS:
+         # Combine KIND NAME [(<member>, ...) [at <n>]] -> var(v);
          self.take()
          kind = self.take().text
          name = self.name("a combination method name").text
          members: list[Node] = []
+         chosen = None
          if kind != "open":
             self.expect("(")
             members.append(self.combine_input())
             while self.accept(","):
                members.append(self.combine_input())
             self.expect(")")
+            if kind in COMBINE_CHOOSING and self.accept(COMBINE_AT_WORD):
+               chosen = self.operand()
+            elif kind == "option":
+               raise self.error(f"combine option needs {COMBINE_AT_WORD} <n> (which of its results, from 1)", t)
          if not self.accept("->"):
             raise self.error(f"combine {kind} needs -> var(v)", t)
          n = self.var_ref()
          self.expect(";")
-         return Node("combine", t, kind=kind, name=name, members=members, result=n.text)
+         return Node("combine", t, kind=kind, name=name, members=members, chosen=chosen,
+                     result=n.text)
       return None
 
    def statement(self) -> Node:
@@ -4749,19 +4771,25 @@ class Compiler:
             if s["kind"] != "open" and not m["min"] <= len(s["members"]) <= m["max"]:
                self.err(f"combine {s['kind']} {s['name']}: {len(s['members'])} members (the method takes "
                         f"{m['min']} to {m['max']})", s)
+            if s["kind"] == "run" and s["chosen"] is not None and not m["offers"]:
+               self.err(f"combine run {s['name']} {COMBINE_AT_WORD}: the method does not let the player pick its "
+                        f"result (result_chooser)", s)
          if len(s["members"]) > MAX_COMBINE_MEMBERS:
             self.err(f"combine: at most {MAX_COMBINE_MEMBERS} members", s)
          e.op("Combine")
-         e.u8(COMBINE_KINDS.index(s["kind"]))
+         e.u8(COMBINE_WORDS.index(s["kind"]))
          e.u8(index)
          if s["kind"] != "open":
             places = self.combine_methods[index]["records"] if s["name"] in methods else []
             items = [k for k, place in enumerate(places) if place is None]
-            e.u8(len(s["members"]) | (COMBINE_ITEMS if items else 0))
+            e.u8(len(s["members"]) | (COMBINE_ITEMS if items else 0) |
+                 (COMBINE_AT if s["chosen"] is not None else 0))
             for k, mem in enumerate(s["members"]):
                if mem["k"] == "item_name" and places and k not in items:
                   self.err(f"combine {s['kind']} {s['name']}: input {k} is a party member, not an item", s)
                self.emit_item(e, mem, s)
+            if s["chosen"] is not None:
+               self.emit_operand(e, s["chosen"])
          e.u16(self.var_id(s["result"], s))
          if s["kind"] in COMBINE_WAITING:
             ctx["waits"] = True

@@ -47,6 +47,14 @@ CAPSULE_WEAK void run_inputs(uint8_t method, const uint16_t* inputs, uint8_t cou
    (void)count;
 }
 
+CAPSULE_WEAK void run_option(uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option)
+{
+   (void)method;
+   (void)inputs;
+   (void)count;
+   (void)option;
+}
+
 CAPSULE_WEAK int16_t poll()
 {
    return kCombineBack;
@@ -67,6 +75,16 @@ CAPSULE_WEAK int32_t query_inputs(CombineOp kind, uint8_t method, const uint16_t
    (void)method;
    (void)inputs;
    (void)count;
+   return 0;
+}
+
+CAPSULE_WEAK int32_t query_option(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option)
+{
+   (void)kind;
+   (void)method;
+   (void)inputs;
+   (void)count;
+   (void)option;
    return 0;
 }
 

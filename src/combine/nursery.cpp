@@ -193,7 +193,7 @@ bool fitting_order(uint8_t* order, uint8_t& count, Preview& out)
    uint8_t slots[kMaxNurserySlots] = {};
    const uint8_t held_count = held_slots(slots);
    count = 0;
-   out = Preview{Status::WrongCount, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false};
+   out = Preview{Status::WrongCount, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false, 0};
    if (m == nullptr || held_count < m->min_inputs)
    {
       return false;
@@ -500,9 +500,10 @@ bool check(battle::State& lent, monster::Party& party, rng::Stream& rng)
    // the combination in its own static room (two parties: too large for the GBA's stack), ended in scope
    const CombinationRoom room(lent, party, rules_of().method, refs, n, rng);
    Combination& combo = room.get();
+   combo.choose_result_random();   // nothing asks while walking
    if (combo.stage() == Stage::Choosing)
    {
-      combo.choose_random();   // nothing asks while walking
+      combo.choose_random();
    }
    if (combo.stage() != Stage::Ready)
    {

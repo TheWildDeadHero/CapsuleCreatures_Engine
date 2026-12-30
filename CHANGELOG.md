@@ -5,6 +5,15 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Several combination results** ([Battle](docs/BATTLE.md#several-results)): `"result_chooser"` on a combination
+  method offers every result rule that matches instead of the first: `player` (a menu), `random` (a draw by the rules'
+  `"weight"`) or `best` (the highest weight). A table's pick may give `"every"` member. `combine::preview()` lists the
+  results (`Option`, `Preview::options`); a `Combination` of the player's waits at the new `Stage::Offered` for
+  `choose_result()`, before the record is built. `combine open` shows the results before its question when nothing is
+  left to draw. Scripts: `combine options`, `combine option NAME (...) at N`, `combine fee ... at N` and
+  `combine run ... at N`. Existing data gives the same results and draws. `combine::MethodData` gains
+  `result_chooser`, `RuleData` a `weight` in its former padding. A game that defines its own script combination port
+  adds `run_option()` and `query_option()`. ctest `combine_result_tests`, `battle_combine_result_tests`.
 - **Combination ingredients** ([Battle](docs/BATTLE.md#ingredients)): a slot of a combination method takes a record
   or a quantity of an item from the bag (`"item"`, `"quantity"`), a method may take one input only, each slot may say
   what happens to its input (`"afterwards"`: `kept`, `consumed` or the new `changed`, which keeps the record with the

@@ -5,6 +5,8 @@
 /// attached State, lets the player pick the moves when the method's chooser is the player's (the candidates and
 /// "Done"), places the result and shows the State's queued texts (the logic's, the method's messages) one by one.
 /// `combine run` skips the input menu and the question. A game replaces this file's functions by defining them.
+/// A method whose results the player picks lists them in a menu ("?" for a random pick): before the question when the
+/// preview leaves nothing to draw, else after yes, once the Combination made its draws.
 /// An item slot lists the attached bag's items it takes; one that must be filled and takes a single item is filled
 /// without a menu. The question shows an item with its quantity ("A + 3 B -> C?").
 /// C9: the draws come only after yes (no reroll by declining); eggs show the eggs' name in the menu and question.
@@ -65,6 +67,7 @@ enum class Step : uint8_t
    PickItem,   ///< The menu of an item slot is open.
    Ask,        ///< The question is typing.
    Answer,     ///< The yes / no is open.
+   Results,    ///< The menu of the results is open.
    Moves,      ///< The move menu is open.
    Texts,      ///< The queued texts are shown.
    Finished,   ///< Over: the next poll answers the result.
@@ -81,16 +84,20 @@ struct Port
    alignas(cb::Combination) unsigned char combo[sizeof(cb::Combination)];   ///< The running Combination.
    menu::Paged menu;                                                 ///< The open menu.
    text::Code line[kLineCodes];                                      ///< The question / the text shown.
+   cb::Option options[cb::kMaxOptions];                              ///< The results to choose from.
    uint8_t entries[kMaxEntries];                                     ///< Menu entry -> party slot / candidate.
    uint16_t picked[cb::kMaxInputs];                                  ///< The inputs picked (party slots, item ids).
    uint8_t entry_count;                                              ///< Menu entries (an item menu: unused).
    int item_entries;                                                 ///< An item menu's items (0: another menu).
    uint8_t count;                                                    ///< Inputs picked.
    uint8_t method;                                                   ///< The method.
+   uint8_t option_count;                                             ///< Results to choose from (0: none asked yet).
+   uint8_t wanted;                                                   ///< The one chosen, from 1 (0: none yet).
    Step step;                                                        ///< Where it stands.
    bool live;                                                        ///< A Combination lives in combo.
    bool ask;                                                         ///< Open: ask before combining.
    bool menus_off;                                                   ///< set_menus(false).
+   bool named;                                                       ///< The statement named the result (`at N`).
    bool shown;                                                       ///< Texts: a text is in the box.
    int16_t result;                                                   ///< The result once Finished.
    int16_t after_texts;                                              ///< Texts: the result after them.
@@ -181,8 +188,16 @@ const text::Code* species_name(const monster::Record& rec)
    return sp < battle::kData.species_count ? battle::kData.species[sp].name : nullptr;
 }
 
+/// A species' name.
+/// @param species  species index, or combine::kNoSpecies (not drawn yet)
+/// @return its name, or "?"
+const text::Code* name_or_unknown(uint16_t species)
+{
+   return species < battle::kData.species_count ? battle::kData.species[species].name : kUnknownText.codes;
+}
+
 /// What the question names as the result (C9): the eggs' name for a method delivering eggs, "?" for a random pick
-/// (its draw comes after yes), else the species the preview gives.
+/// (its draw comes after yes), else the species the player chose or the preview gives.
 /// @param p  the preview of the picked inputs
 /// @return the name, or nullptr
 const text::Code* result_name(const cb::Preview& p)
@@ -192,11 +207,7 @@ const text::Code* result_name(const cb::Preview& p)
    {
       return cb::egg_name();
    }
-   if (p.species >= battle::kData.species_count)
-   {
-      return kUnknownText.codes;
-   }
-   return battle::kData.species[p.species].name;
+   return name_or_unknown(g.wanted != 0 ? g.options[g.wanted - 1].species : p.species);
 }
 
 /// Copies a name into a menu option.
@@ -310,6 +321,23 @@ void fill_moves(int index, text::Code* out)
           out);
 }
 
+/// The result menu's entry texts.
+/// @param index  entry
+/// @param out    its option text
+void fill_results(int index, text::Code* out)
+{
+   option(name_or_unknown(g.options[index].species), out);
+}
+
+/// Opens the menu of g.options.
+/// @param count  how many there are
+void open_results(uint8_t count)
+{
+   g.option_count = count;
+   menu::open(g.menu, count, fill_results);
+   g.step = Step::Results;
+}
+
 /// Shows the State's queued texts, then ends with a result.
 /// @param result  the result after them
 void texts_then(int16_t result)
@@ -343,10 +371,46 @@ void open_moves()
    g.step = Step::Moves;
 }
 
-/// After the player said yes (or without a question): the move picks, else the placement.
+/// The results after the draws: the one chosen already, else the menu (a weighted draw without menus).
+/// @return false while the menu is open, or when the chosen one did not come (refused)
+bool settle_result()
+{
+   cb::Combination& c = running();
+   if (g.wanted != 0)
+   {
+      if (!c.choose_result(c.find_result(g.options[g.wanted - 1])))
+      {
+         texts_then(kCombineRefused);
+         return false;
+      }
+      return true;
+   }
+   if (g.menus_off)
+   {
+      c.choose_result_random();
+      return true;
+   }
+   for (uint8_t k = 0; k < c.result_count(); ++k)
+   {
+      g.options[k] = c.result_at(k);
+   }
+   open_results(c.result_count());
+   return false;
+}
+
+/// After the player said yes (or without a question): the choice of the result, the move picks, else the placement.
 void go_on()
 {
    cb::Combination& c = running();
+   if (c.stage() == cb::Stage::Offered && !settle_result())
+   {
+      return;
+   }
+   if (c.stage() == cb::Stage::Refused)
+   {
+      texts_then(kCombineRefused);   // the logic refused the chosen result
+      return;
+   }
    if (c.stage() == cb::Stage::Choosing)
    {
       if (g.menus_off)
@@ -407,7 +471,22 @@ bool gather(uint8_t method, const uint16_t* picked, uint8_t count, cb::Ingredien
    return true;
 }
 
-/// The picked inputs: the question first (open), else the Combination at once.
+/// Whether the player picks among results that need no draw (the menu may come before anything happens).
+/// @param p  the preview, its results in g.options
+/// @return true when they do
+bool settled_choice(const cb::Preview& p)
+{
+   const cb::MethodData* m = cb::method_at(g.method);
+   bool settled = m != nullptr && m->result_chooser == cb::ResultChooser::Player && p.options > 1;
+   for (uint8_t k = 0; k < p.options; ++k)
+   {
+      settled = settled && !g.options[k].chance && g.options[k].species != cb::kNoSpecies;
+   }
+   return settled;
+}
+
+/// The picked inputs: the menu of the results (the player's, nothing left to draw) and the question first (open),
+/// else the Combination at once.
 ///
 /// C9: the question comes from the preview (no draw): a random pick reads "?", an egg delivery the eggs' name, and
 /// the Combination with its draws is built only after yes. Declining leaves the stream as it was, so opening the
@@ -418,7 +497,17 @@ void start_combination()
    cb::Ingredient given[cb::kMaxInputs] = {};
    uint16_t quantities[cb::kMaxInputs] = {};
    const bool there = gather(g.method, g.picked, g.count, given);
-   const cb::Preview p = cb::preview(g.method, given, there ? g.count : uint8_t{0}, quantities);
+   const cb::Preview p = cb::preview(g.method, given, there ? g.count : uint8_t{0}, quantities, g.options);
+   if (g.named && p.status == cb::Status::Ok && (g.wanted == 0 || g.wanted > p.options))
+   {
+      texts_then(kCombineRefused);   // no such result
+      return;
+   }
+   if (g.wanted == 0 && !g.menus_off && p.status == cb::Status::Ok && settled_choice(p))
+   {
+      open_results(p.options);
+      return;
+   }
    if (!g.ask || p.status != cb::Status::Ok)
    {
       build_combination();
@@ -568,8 +657,28 @@ void begin(uint8_t method, bool ask)
    g.method = method;
    g.ask = ask;
    g.count = 0;
+   g.wanted = 0;
+   g.named = false;
    g.result = kCombineBack;
    g.step = Step::Finished;
+}
+
+/// Combines the inputs a statement gives (after begin()).
+/// @param method  method index
+/// @param inputs  per slot, in input order: a party slot, or an item slot's item id
+/// @param count   how many
+void run_picked(uint8_t method, const uint16_t* inputs, uint8_t count)
+{
+   if (!usable(method) || inputs == nullptr || count > cb::kMaxInputs)
+   {
+      return;
+   }
+   for (uint8_t k = 0; k < count; ++k)
+   {
+      g.picked[k] = inputs[k];
+   }
+   g.count = count;
+   start_combination();
 }
 
 } // namespace
@@ -614,16 +723,15 @@ void run(uint8_t method, const uint8_t* slots, uint8_t count)
 void run_inputs(uint8_t method, const uint16_t* inputs, uint8_t count)
 {
    begin(method, false);
-   if (!usable(method) || inputs == nullptr || count > cb::kMaxInputs)
-   {
-      return;
-   }
-   for (uint8_t k = 0; k < count; ++k)
-   {
-      g.picked[k] = inputs[k];
-   }
-   g.count = count;
-   start_combination();
+   run_picked(method, inputs, count);
+}
+
+void run_option(uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option)
+{
+   begin(method, false);
+   g.named = true;
+   g.wanted = option;
+   run_picked(method, inputs, count);
 }
 
 int16_t poll()
@@ -692,6 +800,34 @@ int16_t poll()
          break;
       }
       build_combination();   // C9: its draws only now
+      return kCombineRunning;
+   }
+   case Step::Results:
+   {
+      const int32_t a = menu::poll(g.menu);
+      if (a == menu::kWaiting)
+      {
+         return kCombineRunning;
+      }
+      if (a == menu::kBack)
+      {
+         if (!g.live)
+         {
+            finish(kCombineBack);   // nothing happened yet
+            break;
+         }
+         open_results(g.option_count);   // the draws are made: backing out would be a way to draw again
+         return kCombineRunning;
+      }
+      g.wanted = static_cast<uint8_t>(a + 1);
+      if (g.live)
+      {
+         go_on();
+      }
+      else
+      {
+         start_combination();
+      }
       return kCombineRunning;
    }
    case Step::Moves:
@@ -767,6 +903,8 @@ int32_t query_inputs(CombineOp kind, uint8_t method, const uint16_t* inputs, uin
    const cb::Preview p = cb::preview(method, given, count);
    switch (kind)
    {
+   case CombineOp::Options:
+      return p.options;
    case CombineOp::Status:
       return static_cast<int32_t>(p.status);
    case CombineOp::Fee:
@@ -778,6 +916,27 @@ int32_t query_inputs(CombineOp kind, uint8_t method, const uint16_t* inputs, uin
       }
       return p.species != cb::kNoSpecies ? int32_t{p.species} + 1 : kCombineRandom;
    }
+}
+
+int32_t query_option(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option)
+{
+   cb::Ingredient given[cb::kMaxInputs] = {};
+   if (g.party == nullptr || inputs == nullptr || count > cb::kMaxInputs || !gather(method, inputs, count, given))
+   {
+      return 0;
+   }
+   cb::Option options[cb::kMaxOptions] = {};
+   const cb::Preview p = cb::preview(method, given, count, nullptr, options);
+   if (option == 0 || option > p.options)
+   {
+      return 0;
+   }
+   const cb::Option& o = options[option - 1];
+   if (kind == CombineOp::Fee)
+   {
+      return o.fee;
+   }
+   return o.species != cb::kNoSpecies ? int32_t{o.species} + 1 : kCombineRandom;
 }
 
 } // namespace capsule::script::combine

@@ -66,7 +66,7 @@
 /// | Escape | transition8, var16 (or kNoVar) | warps to the escape point when one is recorded (world::escape(); waits); var = 1 when it warped |
 /// | FieldAction | kind8 (FieldActionOp), action8, var16 | Available: var = the first party member the action's requirement holds for, plus 1 (0: none; actions::available()) |
 /// | ObjectMoveChecked | operand (object), dir8, operand (steps), var16 (or kNoVar) | C8: as ObjectMove when every step of the walk is allowed by the field's movement rules (world::path_clear(): terrain, elevation, vehicle class, objects); else nothing moves; var = 1 when it walks (waits until it stands), 0 when blocked |
-/// | Combine | kind8 (CombineOp), method8, [Run / Preview / Status / Fee: count8, count operands (party slots)], var16 | B1: a combination method (capsule/script/combine_port.h): Open picks the inputs through the menu, previews, asks and combines, Run combines the given members (both wait; var = 0 backed out, 1 combined, 2 refused); Preview: var = the result species + 1 (0: none, kCombineRandom: a random pick), Status: the combine::Status, Fee: the fee |
+/// | Combine | kind8 (CombineOp), method8, [all but Open: count8, count operands (party slots; kCombineAt in count8: then the place of one result)], var16 | B1: a combination method (capsule/script/combine_port.h): Open picks the inputs through the menu, previews, asks and combines, Run combines the given members (both wait; var = 0 backed out, 1 combined, 2 refused); Preview: var = the result species + 1 (0: none, kCombineRandom: a random pick), Status: the combine::Status, Fee: the fee, Options: how many results it may give, Option: the one named |
 /// | Nursery | kind8 (NurseryOp), [Deposit / Withdraw / Levels / Fee / Name: operand], [Withdraw: var16 money (or kNoVar)], var16 | B2: the nursery (capsule/script/nursery_port.h): Pick opens the party menu (waits; var = member + 1, 0 backed out), Deposit (var = 1 when it went), Withdraw with the fee taken from the money variable (var = 1 done, 0 refused, kNurseryPoor too poor), Count, Levels (gained), Fee, Ready (var = 1 when a result waits), Odds, Take (var = 1 when it joined the party), Name (the nickname prompt; waits; var = 1 named) |
 /// | Jump | id16 | I4: goes on in another script in the same frame (nothing returns here; a `goto` naming a script) |
 /// | Lock / Release | kind8 (kLockSelf, kLockAll) | I4: stops / lets go the objects' own movement (world::lock() / release()) |
@@ -432,7 +432,9 @@ enum class CombineOp : uint8_t
    Run,   ///< Combine the given party members (waits: the move picks).
    Preview,   ///< var = the result species + 1 (0: it does not combine; kCombineRandom: a random pick).
    Status,   ///< var = what a combination would say (capsule::combine::Status).
-   Fee,   ///< var = its fee (0 when it does not combine or the result is a random pick).
+   Fee,   ///< var = its fee (0 when it does not combine; of a result named with `at`: that one's).
+   Options,   ///< var = how many results it may give (capsule::combine::Preview::options).
+   Option,   ///< var = one of them (`at N`): its species + 1 (0 past the last; kCombineRandom: a random pick).
    NUM_COMBINE_OPS   ///< Number of kinds.
 };
 

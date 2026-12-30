@@ -1100,3 +1100,55 @@ the rule and sets `Preview::chance`, so a menu can say that the result may
 differ. When only a chance could give a result the preview is Ok without a
 species. Chances belong to result rules alone: odds, fees and requirements
 stay the same however often they are previewed.
+
+### Several results
+
+By default the first result rule that matches gives the result. With
+`result_chooser` a method offers every rule that matches, and one is picked:
+
+```json
+{"name": "litter", "result_chooser": "player",
+ "tables": {"kin": {"key": "family", "cells": [["slime", "beast", "bird"]]}},
+ "results": [{"recipe": ["Pixlet", "any"], "result": "Owlseer"},
+             {"table": "kin", "pick": {"where": "cand.base_level <= level_sum", "order": "base_level",
+                                       "choose": "every"}},
+             {"expression": "a.species", "weight": "if(a.level >= 10, 1, 0)"}]}
+```
+
+| `result_chooser` | Who picks |
+| --- | --- |
+| `first` | Nobody: the first rule that matches (the default) |
+| `player` | The player, in a menu |
+| `random` | A draw, each result as often as its weight |
+| `best` | The highest weight; the first of equal ones |
+
+A pick that chooses `every` gives all members its `where` holds for, in its
+`order`. A species is offered once, by the first rule that gives it, and at
+most 16 results are (`combine::kMaxOptions`; the ones after them are left out).
+
+`weight` (default 1) is a number or an expression that also reads the result
+(`result.FIELD`, `result.level`). 0 or less leaves the result out, whoever
+picks. A random pick is weighed before its draw, so its `result.*` reads 0.
+
+`combine::preview()` lists the results (`Option`: species, level, fee, weight,
+rule) without a draw: one whose rule has a chance is marked (`chance`), a random
+pick shows its group. With several results left to choose from, the preview has no
+species of its own and its fee is the highest one. A method that gives its first
+match lists what it may give too.
+
+A `Combination` makes its draws first. One of the player's then waits at
+`Stage::Offered` (`result_count()`, `result_at()`, `choose_result()`), and only
+the chosen result is built and given to the `on combine` logic. The nursery and a
+game without menus use `choose_result_random()`, the weighted draw.
+
+`combine open` shows the menu of the results before its question when nothing is
+left to draw, so the player sees them before anything happens. When a chance or a
+random pick is open it asks first, as the draws are made after yes; backing out of
+the menu then only opens it again. In scripts:
+
+| Statement | `v` |
+| --- | --- |
+| `combine options NAME (0, 1) -> var(v);` | How many results there are |
+| `combine option NAME (0, 1) at 2 -> var(v);` | The second one's species + 1 (0: there is none; 65535: a random pick) |
+| `combine fee NAME (0, 1) at 2 -> var(v);` | Its fee |
+| `combine run NAME (0, 1) at 2 -> var(v);` | Combines for it without a menu (2: it is not there, or its chance failed) |

@@ -396,6 +396,8 @@ inline constexpr int32_t kCombineRandom = 0xFFFF;
 inline constexpr int kMaxCombineMembers = 8;
 /// On a Combine op's member count: the method has item slots, so the inputs are party slots and item ids.
 inline constexpr uint8_t kCombineItems = 0x80;
+/// On its member count: one of its results is named (`at N`): one more operand after the members.
+inline constexpr uint8_t kCombineAt = 0x40;
 
 /// Withdraw's value when the money variable holds less than the fee (nothing changes).
 inline constexpr int32_t kNurseryPoor = 2;

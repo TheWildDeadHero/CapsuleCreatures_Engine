@@ -1873,6 +1873,7 @@ uint8_t g_combine_count = 0;         ///< How many.
 uint8_t g_combine_method = 0xFF;     ///< The method open() / run() was given.
 bool g_combine_ran = false;          ///< run() (true) or open() (false) started the running statement.
 int g_combine_polls = 0;             ///< poll() calls since it started.
+uint8_t g_combine_option = 0;        ///< The result run_option() was given.
 
 } // namespace
 
@@ -1936,6 +1937,16 @@ void run_inputs(uint8_t method, const uint16_t* inputs, uint8_t count)
    }
 }
 
+/// @param method  the method
+/// @param inputs  the members and items
+/// @param count   how many
+/// @param option  the result named
+void run_option(uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option)
+{
+   run_inputs(method, inputs, count);
+   g_combine_option = option;
+}
+
 /// @return kCombineRunning for kCombinePolls calls, then kCombineDone (run) or kCombineBack (open)
 int16_t poll()
 {
@@ -1974,6 +1985,19 @@ int32_t query_inputs(CombineOp kind, uint8_t method, const uint16_t* inputs, uin
       sum += inputs[k];
    }
    return static_cast<int32_t>(kind) * kKindScale + method + sum + 1;
+}
+
+/// @param kind    the query
+/// @param method  unused
+/// @param inputs  unused
+/// @param count   how many
+/// @param option  the result named
+/// @return kind * kKindScale + the members' count + the result
+int32_t query_option(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option)
+{
+   (void)method;
+   (void)inputs;
+   return static_cast<int32_t>(kind) * kKindScale + count + option;
 }
 
 } // namespace capsule::script::combine
@@ -2496,6 +2520,24 @@ void test_combine()
    CHECK(cp::g_combine_method == 0 && cp::g_combine_count == 2 && cp::g_combine_slots[0] == 1);
    CHECK(cp::g_combine_slots[1] == script::var(VAR_V8) || cp::g_combine_slots[1] == monster::kMaxPartySize);
    CHECK(script::var(VAR_ANSWER) == cp::kCombineDone && script::var(VAR_OUT) == cp::kCombineBack);
+}
+
+/// The combine statements about one of several results: how many, `at` a constant and `at` a variable.
+void test_combine_results()
+{
+   namespace cp = script::combine;
+   script::clear_all();
+   script::Context c{};
+   script::start(c, SCRIPT_MIX_RESULTS);
+   CHECK(run(c) == cp::kCombinePolls + 1);
+   constexpr int32_t kMembers = 2;
+   constexpr int32_t kNamed = 2;   // at 2
+   CHECK(script::var(VAR_V16) == static_cast<int32_t>(script::CombineOp::Options) * cp::kKindScale + kMembers);
+   const int32_t option = static_cast<int32_t>(script::CombineOp::Option) * cp::kKindScale + kMembers + kNamed;
+   CHECK(script::var(VAR_V8) == (option < UINT8_MAX ? option : UINT8_MAX));
+   CHECK(cp::g_combine_option == script::var(VAR_V8) && cp::g_combine_count == kMembers);
+   CHECK(cp::g_combine_inputs[0] == 1 && cp::g_combine_inputs[1] == 0);
+   CHECK(script::var(VAR_ANSWER) == cp::kCombineDone);
 }
 
 /// D-36 package 2 C1: an encounter (sides A and B, their texts, the encounter music, the player facing the side's
@@ -3215,6 +3257,7 @@ int main()
    test_boxes();
    test_transform();
    test_combine();
+   test_combine_results();
    test_encounter();
    test_spotter_group();
    test_counters();

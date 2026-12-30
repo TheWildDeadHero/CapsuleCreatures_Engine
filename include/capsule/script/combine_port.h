@@ -14,6 +14,11 @@
 /// player cannot reroll a random pick by declining and opening again. The Fee query of a random pick is the highest
 /// fee over its candidates (combine::Preview::fee).
 ///
+/// Several results (capsule/combine/data.h ResultChooser): the player's come as a menu of the species ("?" for a random
+/// pick). It comes before the question when nothing is left to draw (Back ends the statement), else after yes: the
+/// draws are made then, so Back opens it again. `at N` names one of the results the preview lists (from 1), without a
+/// menu: `combine run NAME (...) at N`, `combine option|fee NAME (...) at N`.
+///
 /// Item slots (capsule/combine/data.h SlotKind::Item) take from the bag given to attach_bag(): `combine open` lists the
 /// bag's items the slot takes (a slot that must be filled and takes only one item is filled without a menu), and the
 /// statements naming the inputs give an item's id (or its name) in the slot's place.
@@ -73,24 +78,42 @@ void run(uint8_t method, const uint8_t* slots, uint8_t count);
 /// @param count   how many
 void run_inputs(uint8_t method, const uint16_t* inputs, uint8_t count);
 
+/// run_inputs() with a result chosen already (`at N`; no menu for it).
+/// @param method  method index
+/// @param inputs  per slot, in input order: a party slot, or an item slot's item id
+/// @param count   how many
+/// @param option  the result: a place among the ones the preview lists, from 1 (one that is not there, or whose
+///                chance does not come true, refuses)
+void run_option(uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option);
+
 /// Polls the running statement (the VM calls it once per frame while it waits).
 /// @return kCombineRunning, else the result
 int16_t poll();
 
 /// A query about given party members (no change, no draw).
-/// @param kind    Preview, Status or Fee
+/// @param kind    Preview, Status, Fee or Options
 /// @param method  method index
 /// @param slots   party slots, in input order
 /// @param count   how many
-/// @return Preview: the species + 1 (0: none, kCombineRandom: a random pick); Status: combine::Status; Fee: the fee
+/// @return Preview: the species + 1 (0: none, kCombineRandom: a random pick, or several to choose from); Status:
+///         combine::Status; Fee: the fee; Options: how many results it may give
 int32_t query(CombineOp kind, uint8_t method, const uint8_t* slots, uint8_t count);
 
 /// query() for a method with item slots.
-/// @param kind    Preview, Status or Fee
+/// @param kind    Preview, Status, Fee or Options
 /// @param method  method index
 /// @param inputs  per slot, in input order: a party slot, or an item slot's item id
 /// @param count   how many
 /// @return query()'s answer
 int32_t query_inputs(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count);
+
+/// A query about one of the results a combination may give (no change, no draw).
+/// @param kind    Option or Fee
+/// @param method  method index
+/// @param inputs  per slot, in input order: a party slot, or an item slot's item id
+/// @param count   how many
+/// @param option  the result: a place among the ones the preview lists, from 1
+/// @return Option: its species + 1 (kCombineRandom: a random pick); Fee: its fee; 0 when it is not there
+int32_t query_option(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option);
 
 } // namespace capsule::script::combine
