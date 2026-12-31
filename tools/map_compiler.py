@@ -50,6 +50,11 @@ World (`capsule.world/1`):
     priorities, one per level, for the default rule.
   - tilesets / maps: name -> file (relative to the world file).
   - start: {"map", "x", "y", "facing"}.
+  - worlds (optional): worlds, regions and subregions over the maps and the rules each level gives its
+    maps (field rules, encounters, battle rules, presentation), resolved at build time: see tools/world_tree.py.
+    Every map is in exactly one subregion; without it the world builds as before.
+  - advanced (optional): settings most games never need (tools/display_names.py): "duplicate_display_names"
+    (default false) lets two locations, or two levels of one kind, show the same name; internal names stay unique.
   - map_groups (optional): how the maps are organised, a tree of groups
     {"name", "maps": [map names], "groups": [subgroups]}. Each map is in at
     most one group (maps in none are ungrouped); group names are unique among
@@ -211,6 +216,11 @@ Map (`capsule.map/2`, C-01b):
   - escape_point (optional, default false): the map is outdoors: a warp
     from it to a map without escape_point records the escape point (where
     the walker stood before the warp; scripts' `escape;` returns there).
+  - With the world's worlds tree (tools/world_tree.py) the map's subregion, region and world may give it can_run,
+    darkness, tags, escape_point, encounters, location and kind (its own value wins; "tags" may then also be
+    {"replace": [...]}), and the map may name its own "rule_modules" (joined after its levels') and, as advanced
+    configuration, its own "flight_menu", "transition" and "fade_rules" (tried before its levels' for warps
+    leaving it). Those four keys need the tree: without one a map giving them is refused.
   - object_view (optional): [left, right, up, down] cells around the
     walker its objects spawn in (they go when both their cell and their
     template cell are outside); with it a map may list up to 64 objects,
@@ -248,6 +258,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asset_compiler as ac  # noqa: E402
 import bitmap  # noqa: E402
 import connectors  # noqa: E402
+import display_names  # noqa: E402
 import manifest_paths  # noqa: E402
 import encounter_compiler as ec  # noqa: E402
 import event_compiler as evc  # noqa: E402
@@ -255,6 +266,7 @@ import object_compiler as obc  # noqa: E402
 import location_compiler as lc  # noqa: E402
 import text_encoder  # noqa: E402
 import usage  # noqa: E402
+import world_tree as wt  # noqa: E402
 from sequence_compiler import ManifestError as SequenceManifestError  # noqa: E402
 from sequence_compiler import asset_key  # noqa: E402
 from sequence_compiler import BLUE_SHIFT as SEQUENCE_BLUE_SHIFT, GREEN_SHIFT as SEQUENCE_GREEN_SHIFT  # noqa: E402
@@ -553,7 +565,7 @@ KEYS = {
              "map_groups", "battle", "encounter_methods", "encounter_conditions", "encounter_tables", "scripts",
              "step_hooks", "transition", "banner_styles", "locations", "object_kinds", "map_tags", "flight_points",
              "darkness_levels", "draw_order", "doors", "interactions", "spotters", "clock", "plots",
-             "map_kinds", "fade_rules"},
+             "map_kinds", "fade_rules", "worlds", "advanced"},
    "spotters": {"script", "positions", "order"},
    "clock": {"periods", "start", "wait", "seasons"},
    "clock_start": {"hour", "weekday"},
@@ -586,7 +598,8 @@ KEYS = {
    "fixed_anim_target": {"at", "offset", "phase"},
    "map": {"schema", "id", "tilesets", "layers", "metatiles", "behaviors", "chunks", "border", "backdrop",
            "encounters", "area", "events", "objects", "location", "can_run", "darkness", "tags", "kind", "escape_point",
-           "object_view", "stacked_objects", "unpainted_events", "override_sets"},
+           "object_view", "stacked_objects", "unpainted_events", "override_sets", "rule_modules", "flight_menu",
+           "transition", "fade_rules"},
    "override_set": {"name", "persist", "cells"},
    "persist": {"flag", "var", "value"},
    "override_cell": {"cell", "layer", "metatile", "entries"},
@@ -1124,6 +1137,9 @@ def compile_map(name: str, path: str | Path, tilesets: Mapping[str, Tileset], be
    behaviors = behaviors or ["normal"]
    # connector blocks (D-10 §4) are tools/connectors.py's: off before the key checks
    m = connectors.without_ext(load_json(path, where, sources), "map")
+   for key in wt.TREE_ONLY_MAP_KEYS:   # a worlds tree resolves these before the map compiler (tools/world_tree.py)
+      if key in m:
+         raise ManifestError(f"{where}: {key} needs the world's worlds tree")
    check_keys(m, "map", where)
    if m.get("schema") != MAP_SCHEMA:
       raise ManifestError(f"{where}: schema must be '{MAP_SCHEMA}'")
@@ -2110,6 +2126,25 @@ def compile_world(path: str | Path, deps: list[Path] | None = None, sources: Sou
    if w.get("schema") != "capsule.world/1":
       raise ManifestError("world: schema must be 'capsule.world/1'")
    base = path.parent
+   try:   # the advanced configuration (shown names that may repeat: tools/display_names.py)
+      display_names.advanced(w)
+   except display_names.AdvancedError as e:
+      raise ManifestError(str(e)) from None
+   # The worlds tree: every compiler below reads the maps with the values their levels give them
+   tree_paths = {n: (base / rel).resolve() for n, rel in (w.get("maps") or {}).items()}
+   given = sources
+   masks: list[int] = []
+   tree_flights: dict[str, int] | None = None
+   tree_fades: dict[str, list[dict[str, Any]]] = {}
+   try:
+      tree, sources = wt.resolved_sources(w, path, tree_paths, sources, load_json)
+      if tree is not None:   # the maps' own tree-only keys, as read (the resolved copies no longer hold them)
+         as_read = {n: load_json(p, f"map {n!r}", given) for n, p in tree_paths.items()}
+         masks = wt.map_module_masks(tree, as_read)
+         tree_flights = wt.map_flight_menus(tree, as_read)
+         tree_fades = wt.map_fades(tree, as_read)
+   except wt.TreeError as e:
+      raise ManifestError(str(e)) from None
    vehicles = compile_vehicle_classes(w)
    classes = [v["name"] for v in vehicles]
    behs, by_name, walls = [], {}, []
@@ -2235,7 +2270,9 @@ def compile_world(path: str | Path, deps: list[Path] | None = None, sources: Sou
            "tilesets": tilesets, "encounters": encounters, "events": world_events,
            "map_names": list(map_paths), "locations": locations, "draw_order": draw_order, "doors": doors,
            "override_sets": sets, "interactions": interactions, "spotters": spotters, "clock": clock,
-           "plots": plots, "target_saved": sum(ts.target_saved for ts in tilesets.values())}
+           "plots": plots, "target_saved": sum(ts.target_saved for ts in tilesets.values()),
+           "tree": tree, "tree_modules": dict(zip(tree_paths, masks)), "tree_flights": tree_flights,
+           "tree_fades": tree_fades}
 
 
 def compile_interactions(w: Mapping[str, Any], behaviors: Mapping[str, int], classes: Sequence[str],
@@ -2829,6 +2866,12 @@ def emit(src_name: str, world: Mapping[str, Any], debug_names: bool = False) -> 
    L.extend(emit_clock(world.get("clock")))   # M6a K1
    L.extend(emit_plots(world.get("plots")))   # M6a K2
    L.extend(lc.emit(world["locations"], ac.words_4bpp))
+   tree = world.get("tree")
+   if tree is not None:   # the worlds tree's tables (only with one: a world without it is the same text as before)
+      L.insert(L.index('#include "capsule/plots/plots.h"') + 1, '#include "capsule/map/world_tree.h"')
+      names = [mp["name"] for mp in maps]
+      L.extend(wt.emit(tree, names, [world["tree_modules"].get(n, 0) for n in names], debug_names,
+                       world.get("tree_flights"), world.get("tree_fades")))
    return "\n".join(L)
 
 
@@ -3074,6 +3117,9 @@ def main(argv: Sequence[str]) -> int:
                                 {n: o["names"] for n, o in world["events"]["objects"].items()},
                                 [s["name"] for s in world.get("override_sets", [])]) \
           if world_ids is not None else None
+      if world_text is not None and world.get("tree") is not None:   # WORLD_, REGION_, SUBREGION_, RULE_MODULE_
+         closing = "} // namespace world_ids"
+         world_text = world_text.replace(closing, "\n".join(wt.emit_ids(world["tree"])[1:]) + "\n\n" + closing)
    except (ec.ManifestError, evc.EventError) as e:
       print(f"{src}: error: {e}", file=sys.stderr)
       return 1

@@ -19,6 +19,7 @@
 #include "capsule/hal/input.h"
 #include "capsule/hal/video.h"
 #include "capsule/map/map.h"
+#include "capsule/map/world_tree.h"
 #include "capsule/overworld/fade.h"
 #include "capsule/overworld/locations.h"
 #include "capsule/overworld/stages.h"
@@ -1228,8 +1229,14 @@ void begin(uint16_t map, int x, int y, uint8_t facing, uint8_t transition, int16
    t.white_in = white;
    t.in_kind = t.kind;
    const uint16_t from = shown_map();
-   const map::FadeRule* rule = map::fade_rule(from == kNoMap ? map::kNoMapKind : map::kWorld.maps[from].kind,
-                                              map::kWorld.maps[map].kind);
+   const uint8_t from_kind = from == kNoMap ? map::kNoMapKind : map::kWorld.maps[from].kind;
+   // the world tree's levels scope fade rules to the warps leaving their maps (nearest level first); then the world's
+   const map::FadeRule* rule = from == kNoMap ? nullptr
+                             : world_tree::fade_rule(from, from_kind, map::kWorld.maps[map].kind);
+   if (rule == nullptr)
+   {
+      rule = map::fade_rule(from_kind, map::kWorld.maps[map].kind);
+   }
    if (start == Start::Covered)
    {
       t.kind = Transition::Fade;
@@ -2184,6 +2191,12 @@ int32_t query(Query q, uint8_t obj)
       return warp_map(WarpSlot::Dynamic);
    case Query::PlayerId:   // C30: the game's player id number, through its port
       return player_id();
+   case Query::WorldIndex:   // the shown map's world, region and subregion (capsule/map/world_tree.h; 255: none)
+      return world_tree::current_world();
+   case Query::RegionIndex:
+      return world_tree::current_region();
+   case Query::SubregionIndex:
+      return world_tree::current_subregion();
    case Query::NUM_QUERIES:
       break;
    }
@@ -2437,3 +2450,21 @@ void encounters(bool on)
 }
 
 }   // namespace capsule::script::world
+
+namespace capsule::script::actions
+{
+
+// Strong over field_actions.cpp's weak default: the shown map's flight menu scope (the world tree's flight_menu
+// rule; every point without a tree, or for a point whose map is not in the world)
+bool flight_listed(const FlightPointInfo& point)
+{
+   const map::Map* target = map::find(point.map);
+   const map::Map* here = map::current();
+   if (target == nullptr || here == nullptr)
+   {
+      return true;
+   }
+   return world_tree::flight_listed(map::index_of(*here), map::index_of(*target));
+}
+
+} // namespace capsule::script::actions

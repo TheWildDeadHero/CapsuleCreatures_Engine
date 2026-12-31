@@ -543,6 +543,13 @@ DEX_HELD_WORD, DEX_HELD_PARTS = "held", ("item", "chance")
 ## D-52: `dex raise <entry> <param> [<amount>] [-> var(v)];` (a save parameter of the entry, kept in its range; the
 ## amount 1 by default) and `dex research points|level <entry> -> var(v);`: their words, the default amount.
 DEX_RAISE, DEX_RAISE_AMOUNT = "raise", 1
+## The operands naming a level of the world manifest's worlds tree (`world(Name)`, `region(Name)`,
+## `subregion(Name)`: its index, the numbering the world_index / region_index / subregion_index queries answer).
+LEVEL_REF_WORDS = ("world", "region", "subregion")
+## The first word of the dex kinds that read the habitat by a level of the worlds tree (`dex in subregion|region|world
+## <entry> <level> -> var(v);`: the level as `subregion(Name)`, `region(Name)`, `world(Name)` or a number), and their
+## second words.
+DEX_IN_WORD, DEX_IN_PARTS = "in", LEVEL_REF_WORDS
 ## D-52: the first word of the research kinds and their second words.
 DEX_RESEARCH_WORD, DEX_RESEARCH_PARTS = "research", ("points", "level")
 ## D-52: what each bestiary operand of a dex kind names (script_names() of tools/bestiary_compiler.py: a name there, or
@@ -551,7 +558,8 @@ DEX_NAME_SPACES = {"param": ("entries", "params"), "area": ("entries", "areas"),
                    "tier": ("entries", "areas", None), "shown": ("entries", "subjects"),
                    "held item": ("entries", None), "held chance": ("entries", None),
                    "raise": ("entries", "save_params", None), "research points": ("entries",),
-                   "research level": ("entries",)}
+                   "research level": ("entries",), "in subregion": ("entries", None), "in region": ("entries", None),
+                   "in world": ("entries", None)}
 ## D-52: what a name space's names are, in messages.
 DEX_SPACE_WORDS = {"entries": "entry", "params": "parameter", "areas": "area", "dexes": "dex",
                    "subjects": "parameter or function", "save_params": "save parameter"}
@@ -1202,7 +1210,8 @@ def load_world_field(path: str | PathLike[str]) -> dict[str, Any]:
            darkest level), "dark" (bool: a map starts dark), the doors: "override_sets" (every map's set names in the
            world's order: `override` statements' set ids), "override_persist" ([("flag" | "var", name)] the sets persist
            through: used names), M6a K2: "plots" ({"places": place names, "crops": crop ids}: `plot` statements'
-           names)}
+           names), "tree" (tools/world_tree.py script_names(): the worlds tree's level names; a level's escape_point
+           or darkness counts for "escape" and "dark")}
    @throws ScriptError for a world whose lists are invalid
    """
    import map_compiler as mc
@@ -1239,6 +1248,17 @@ def load_world_field(path: str | PathLike[str]) -> dict[str, Any]:
          out["escape"] = True
       if isinstance(m, dict) and isinstance(m.get("darkness"), int) and m["darkness"] > 0:
          out["dark"] = True   # a dark map: the darkness variable is declared
+   import world_tree as wt
+   out["tree"] = wt.script_names(w)   # `world(Name)`, `region(Name)`, `subregion(Name)`
+   # a level of the worlds tree may give its maps an escape point or darkness (tools/world_tree.py)
+   for level in wt.tree_levels(w):
+      field = level.get("rules", {}).get("field", {}) if isinstance(level.get("rules"), dict) else {}
+      if not isinstance(field, dict):
+         continue
+      if field.get("escape_point") is True:
+         out["escape"] = True
+      if isinstance(field.get("darkness"), int) and not isinstance(field["darkness"], bool) and field["darkness"] > 0:
+         out["dark"] = True
    return out
 
 
@@ -1989,6 +2009,13 @@ class Parser:
          n = self.name("a map name")
          self.expect(")")
          return Node("mapref", t, name=n.text)
+      if t.text in LEVEL_REF_WORDS and self.peek(1).text == "(":
+         # a world, region or subregion of the worlds tree, by name
+         self.take()
+         self.expect("(")
+         n = self.name(f"a {t.text} name")
+         self.expect(")")
+         return Node("levelref", t, level=t.text, name=n.text)
       if self.at("script") and self.peek(1).text == "(":
          # A script's ID as a constant (a native's callback)
          self.take()
@@ -2224,6 +2251,12 @@ class Parser:
             result = self.var_ref().text
          self.expect(";")
          return Node("dex", t, kind=DEX_RAISE, regional=False, species=None, result=result, operands=operands)
+      elif first == DEX_IN_WORD:   # the habitat by a level of the worlds tree: an entry and the level's index
+         part = self.take().text
+         if part not in DEX_IN_PARTS:
+            raise self.error(f"dex in: {', '.join(DEX_IN_PARTS)}, got {part!r}")
+         kind = f"{first} {part}"
+         operands = [self.dex_operand(), self.operand()]
       elif first == DEX_RESEARCH_WORD:   # D-52: an entry's research points or level
          part = self.take().text
          if part not in DEX_RESEARCH_PARTS:
@@ -3645,6 +3678,16 @@ class Compiler:
             self.err(f"unknown map {node['name']!r}", node)
             return 0
          return names.index(node["name"])
+      if k == "levelref":   # the level's index in the worlds tree (tools/world_tree.py)
+         if self.world_field is None:
+            self.err(f"{node['level']}(...) needs the world manifest (its worlds tree)", node)
+            return 0
+         names = (self.world_field.get("tree") or {}).get(node["level"], {})
+         if node["name"] not in names:
+            self.err(f"unknown {node['level']} {node['name']!r} (the world's worlds tree names "
+                     f"{', '.join(names) or 'none'})", node)
+            return 0
+         return names[node["name"]]
       if k == "scriptref":
          if node["name"] not in self.scripts:
             self.err(f"unknown script {node['name']!r}", node)

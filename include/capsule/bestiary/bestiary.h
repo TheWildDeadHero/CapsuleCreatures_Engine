@@ -29,6 +29,7 @@
 #pragma once
 
 #include "capsule/core/endian.h"
+#include "capsule/core/pod.h"
 #include "capsule/dex/dex.h"
 #include "capsule/text/encode.h"
 
@@ -62,6 +63,7 @@ inline constexpr uint32_t kMethodBits = 16;        ///< D-51: Record::methods' b
 inline constexpr uint16_t kAnyMove = 0xFFFF;       ///< D-52: a research task raised by every move (and no move).
 inline constexpr uint32_t kTaskReserved = 1;       ///< D-52: ResearchTask's reserved bytes (it is 12 bytes).
 inline constexpr uint8_t kNoTask = 0xFF;           ///< D-52: a task index that names none.
+inline constexpr uint8_t kNoLevel = 0xFF;          ///< A world, region or subregion index that names none.
 ///@}
 
 /// A parameter's kind (tools/bestiary_compiler.py KINDS, in this order).
@@ -240,6 +242,42 @@ struct Research
    uint16_t reserved;           ///< 0.
 };
 
+/// A level of the world's worlds tree (tools/world_tree.py; capsule/map/world_tree.h numbers them the same).
+enum class Level : uint8_t
+{
+   World,       ///< A world (world_ids.h WORLD_...).
+   Region,      ///< A region (REGION_...).
+   Subregion,   ///< A subregion (SUBREGION_...).
+};
+
+/// Where an area sits in the worlds tree (ROM): under the nearest level holding all its maps. An area within one
+/// subregion has all three; one spanning subregions of a region has kNoLevel as its subregion; one spanning regions
+/// of a world only its world; an area without maps none.
+struct AreaPlace
+{
+   uint8_t subregion;   ///< Its subregion, or kNoLevel.
+   uint8_t region;      ///< Its region, or kNoLevel.
+   uint8_t world;       ///< Its world, or kNoLevel.
+};
+CAPSULE_POD(AreaPlace, 3);
+
+/// A dex's scope (ROM): the level whose dex it is (a regional dex), or none.
+struct DexScope
+{
+   uint8_t level;   ///< Level, or kNoLevel (the whole bestiary).
+   uint8_t index;   ///< That level's index.
+};
+CAPSULE_POD(DexScope, 2);
+
+/// The areas' and dexes' places in the worlds tree (only with one: places_data()).
+struct Places
+{
+   const AreaPlace* areas;   ///< area_count places, area a's at [a].
+   const DexScope* dexes;    ///< dex_count scopes.
+   uint16_t area_count;      ///< Entries of areas.
+   uint8_t dex_count;        ///< Entries of dexes.
+};
+
 /// Names for debugging (project.json "debug_names"; else Data::names is nullptr).
 struct Names
 {
@@ -283,6 +321,11 @@ const HeldItems* held_items_data();
 /// source; the engine's weak default, src/save/save.cpp, answers nullptr).
 /// @return it, or nullptr (no bestiary, or it declares no research function)
 const Research* research_data();
+
+/// Where the areas and dexes sit in the world's worlds tree (link time: a bestiary over a world with a tree defines
+/// it in its generated source; the engine's weak default, src/save/save.cpp, answers nullptr).
+/// @return it, or nullptr (no bestiary, or no tree)
+const Places* places_data();
 
 /// @name Entries
 ///@{
@@ -647,6 +690,93 @@ inline const Record* record_in(uint16_t entry, uint16_t area)
 inline bool in_area(uint16_t entry, uint16_t area)
 {
    return record_in(entry, area) != nullptr;
+}
+
+/// Where an area sits in the worlds tree.
+/// @param area  the area (bestiary_ids.h BESTIARY_AREA_...)
+/// @return its place, or nullptr (no tree, or no such area)
+inline const AreaPlace* area_place(uint16_t area)
+{
+   const Places* p = places_data();
+   return p != nullptr && area < p->area_count ? &p->areas[area] : nullptr;
+}
+
+/// Whether an area sits under a level (that level or one below it).
+/// @param area   the area
+/// @param level  the kind of level
+/// @param index  its index (world_ids.h WORLD_... / REGION_... / SUBREGION_...)
+/// @return true when it does
+inline bool area_in(uint16_t area, Level level, uint8_t index)
+{
+   const AreaPlace* a = area_place(area);
+   if (a == nullptr || index == kNoLevel)
+   {
+      return false;
+   }
+   switch (level)
+   {
+   case Level::World:
+      return a->world == index;
+   case Level::Region:
+      return a->region == index;
+   case Level::Subregion:
+      return a->subregion == index;
+   }
+   return false;
+}
+
+/// Whether an entry's habitat lists an area under a level (the habitat rolled up by level).
+/// @param entry  1 to entries()
+/// @param level  the kind of level
+/// @param index  its index
+/// @return true when one of its records' areas sits under it
+inline bool in_level(uint16_t entry, Level level, uint8_t index)
+{
+   const Span s = habitat(entry);
+   for (uint16_t i = 0; i < s.count; ++i)
+   {
+      if (area_in(s.records[i].area, level, index))
+      {
+         return true;
+      }
+   }
+   return false;
+}
+
+/// Whether an entry lives in a subregion (an area of its habitat sits in it).
+/// @param entry      1 to entries()
+/// @param subregion  world_ids.h SUBREGION_...
+/// @return true when it does
+inline bool in_subregion(uint16_t entry, uint8_t subregion)
+{
+   return in_level(entry, Level::Subregion, subregion);
+}
+
+/// Whether an entry lives in a region (an area of its habitat sits in it or in one of its subregions).
+/// @param entry   1 to entries()
+/// @param region  world_ids.h REGION_...
+/// @return true when it does
+inline bool in_region(uint16_t entry, uint8_t region)
+{
+   return in_level(entry, Level::Region, region);
+}
+
+/// Whether an entry lives in a world.
+/// @param entry  1 to entries()
+/// @param world  world_ids.h WORLD_...
+/// @return true when it does
+inline bool in_world(uint16_t entry, uint8_t world)
+{
+   return in_level(entry, Level::World, world);
+}
+
+/// A dex's scope (a regional dex's level).
+/// @param dex  0 to dex_count() - 1
+/// @return its scope ({kNoLevel, kNoLevel}: the whole bestiary, no tree or no such dex)
+inline DexScope dex_scope(uint8_t dex)
+{
+   const Places* p = places_data();
+   return p != nullptr && dex < p->dex_count ? p->dexes[dex] : DexScope{kNoLevel, kNoLevel};
 }
 
 /// D-51: the habitat's tiers.

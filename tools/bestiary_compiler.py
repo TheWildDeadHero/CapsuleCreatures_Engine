@@ -19,7 +19,10 @@ Manifest keys:
     over them): {"key": a unique name (bestiary_ids.h BESTIARY_ENTRY_<KEY>), "species": a species of the battle
     manifest (optional; one species may fill several entries, e.g. forms)}.
   - dexes: 1 to 32 numberings over the entries, each {"name", "entries": "all" (every entry in order) or a list of
-    entry keys (number 1 first; an entry at most once)}. Default: one dex "all" of every entry.
+    entry keys (number 1 first; an entry at most once), "scope" (optional, with the world's worlds tree): {"world" |
+    "region" | "subregion": a level's name}: the dex is that level's (capsule::bestiary::dex_scope()); with it,
+    "entries": "habitat" numbers, in entry order, every entry whose habitat lists an area under that level}. Default:
+    one dex "all" of every entry.
   - parameters: up to 64 fields every entry has, each {"name", "kind", "storage": "rom" (default) | "save",
     "default", ...} by kind:
       number   "bits" 1-32 (default from the range, else 16), "min", "max" (default 0 and 2^bits - 1; a negative min
@@ -34,7 +37,10 @@ Manifest keys:
     A save parameter (number, choice, flags, species or area) starts each new game at its default and is kept in the
     save image's Bestiary section; its values are play's, so the manifest gives none.
   - areas: named groups of maps (e.g. a region map's sections; a map may be in several), each {"name", "maps":
-    [map names of the world]}. Up to 65534.
+    [map names of the world]}. Up to 65534. With the world's worlds tree (tools/world_tree.py) each area sits under
+    the nearest level holding all its maps: its subregion, else their region, else their world (an area spanning two
+    worlds is refused); capsule::bestiary::area_place() and the habitat queries in_subregion() / in_region() /
+    in_world() read it.
   - ext: connector blocks (tools/connectors.py: the bestiary's own, the "bestiary" attach point, and each area's,
     "area"); load() takes them off.
   - functions: named results the engine computes, each of a function kind (at most one of each kind):
@@ -103,6 +109,7 @@ import connectors  # noqa: E402
 import encounter_compiler as ec  # noqa: E402
 import text_encoder  # noqa: E402
 import usage  # noqa: E402
+import world_tree as wt  # noqa: E402
 
 ## The manifest's schema.
 SCHEMA = "capsule.bestiary/1"
@@ -288,11 +295,17 @@ Json = Any
 ## In-memory manifests replacing files (resolved Path -> parsed JSON), as editors pass them.
 Sources = Mapping[Path, Json]
 
+## The worlds tree's levels a dex may be scoped to (capsule::bestiary::Level order).
+SCOPE_LEVELS = ("world", "region", "subregion")
+## A scoped dex's "entries" word: every entry whose habitat lists an area under its level.
+SCOPE_ENTRIES = "habitat"
+## A level index that names none (capsule::bestiary::kNoLevel).
+NO_LEVEL = 0xFF
 ## Allowed keys per object.
 KEYS = {
    "file": {"schema", "id", "entries", "dexes", "parameters", "areas", "functions", "values"},
    "entry": {"key", "species"},
-   "dex": {"name", "entries"},
+   "dex": {"name", "entries", "scope"},
    "area": {"name", "maps"},
    "function": {"name", "kind"},
    "held_items": {"name", "kind"},
@@ -474,9 +487,20 @@ def compile_dexes(raw: Json, entries: Sequence[Mapping[str, Any]], where: str) -
       w = f"{where}: dexes[{i}]"
       check_keys(d, "dex", w)
       n = name_of(d, "name", w, names)
+      scope = d.get("scope")
+      if scope is not None and (not isinstance(scope, dict) or len(scope) != 1 or
+                                next(iter(scope)) not in SCOPE_LEVELS or
+                                not isinstance(next(iter(scope.values())), str)):
+         raise ManifestError(f"{w} ({n}): scope is {{\"world\" | \"region\" | \"subregion\": a level's name}}")
+      scope = None if scope is None else next(iter(scope.items()))
       listed = d.get("entries", ALL_ENTRIES)
       if listed == ALL_ENTRIES:
-         out.append({"name": n, "entries": None})
+         out.append({"name": n, "entries": None, "scope": scope})
+         continue
+      if listed == SCOPE_ENTRIES:
+         if scope is None:
+            raise ManifestError(f"{w} ({n}): entries \"{SCOPE_ENTRIES}\" needs a scope")
+         out.append({"name": n, "entries": SCOPE_ENTRIES, "scope": scope})   # filled from the habitat
          continue
       if not isinstance(listed, list) or not listed:
          raise ManifestError(f"{w} ({n}): entries is \"all\" or a list of entry keys")
@@ -488,7 +512,7 @@ def compile_dexes(raw: Json, entries: Sequence[Mapping[str, Any]], where: str) -
             raise ManifestError(f"{w} ({n}): entry {k!r} listed twice")
          seen.add(k)
          nums.append(number[k])
-      out.append({"name": n, "entries": nums})
+      out.append({"name": n, "entries": nums, "scope": scope})
    return out
 
 
@@ -1122,8 +1146,10 @@ def habitat_from_tables(world_path: Path, areas: Sequence[Mapping[str, Any]], de
    import map_compiler as mc
    try:
       w, _behaviors, classes, _tilesets, maps = mc.load_world(world_path, sources)
-      enc = ec.compile_encounters(w, world_path, classes, maps, deps, sources)
-   except (ec.ManifestError, mc.ManifestError) as e:
+      # the worlds tree's levels may give maps their encounter tables: read the maps as resolved
+      _tree, resolved = wt.resolved_sources(w, world_path, maps, sources, mc.load_json)
+      enc = ec.compile_encounters(w, world_path, classes, maps, deps, resolved)
+   except (ec.ManifestError, mc.ManifestError, wt.TreeError) as e:
       raise ManifestError(f"world {world_path.name}: {e}") from None
    if deps is not None:
       deps.append(world_path)
@@ -1182,6 +1208,68 @@ def table_shares(table_entries: Sequence[tuple[Any, ...]]) -> dict[int, Fraction
          if sp not in out or share > out[sp]:
             out[sp] = share
    return out
+
+
+def compile_places(world_path: Path, areas: Sequence[Mapping[str, Any]], dexes: list[dict[str, Any]],
+                   habitat: Mapping[str, Any] | None, entry_count: int, where: str,
+                   sources: Sources | None) -> dict[str, Any] | None:
+   """!Where the areas and the scoped dexes sit in the world's worlds tree; fills the dexes whose entries are
+   "habitat" (every entry with a record under the dex's level, in entry order).
+   @param world_path   the world manifest (resolved)
+   @param areas        compile_areas() result
+   @param dexes        compile_dexes() result (scoped "habitat" entries filled in place)
+   @param habitat      the habitat result, or None
+   @param entry_count  the entries
+   @param where        the file's name
+   @param sources      in-memory manifests, or None
+   @return None without a tree (a scope is refused then), else {"areas": per area {"subregion", "region", "world"
+           (indices or NO_LEVEL), "label"} or None (no maps), "dexes": per dex (level index in SCOPE_LEVELS, its
+           index) or None, "names": {level: [names]}}
+   """
+   import map_compiler as mc
+   try:
+      w, _behaviors, _classes, _tilesets, maps = mc.load_world(world_path, sources)
+      tree = wt.load_tree(w, list(maps))
+   except (mc.ManifestError, wt.TreeError) as e:
+      raise ManifestError(f"world {world_path.name}: {e}") from None
+   if tree is None:
+      scoped = [d["name"] for d in dexes if d["scope"] is not None]
+      if scoped:
+         raise ManifestError(f"{where}: dex {scoped[0]!r} has a scope, but the world has no worlds tree")
+      return None
+   out_areas: list[dict[str, Any] | None] = []
+   for a in areas:
+      try:
+         level = wt.place(tree, a["maps"], f"{where}: area {a['name']!r}")
+      except wt.TreeError as e:
+         raise ManifestError(str(e)) from None
+      if level is None:
+         out_areas.append(None)
+         continue
+      chain = {lv.kind: lv.index for lv in level.chain()}
+      out_areas.append({"subregion": chain.get("subregion", NO_LEVEL), "region": chain.get("region", NO_LEVEL),
+                        "world": chain["world"], "label": level.label()})
+   out_dexes: list[tuple[int, int] | None] = []
+   for d in dexes:
+      if d["scope"] is None:
+         out_dexes.append(None)
+         continue
+      kind, name = d["scope"]
+      level = tree.level(kind, name)
+      if level is None:
+         raise ManifestError(f"{where}: dex {d['name']!r} scope: no {kind} {name!r} in the world's worlds tree")
+      out_dexes.append((SCOPE_LEVELS.index(kind), level.index))
+      if d["entries"] == SCOPE_ENTRIES:
+         if habitat is None:
+            raise ManifestError(f"{where}: dex {d['name']!r}: entries \"{SCOPE_ENTRIES}\" needs the habitat function")
+         d["entries"] = [k + 1 for k in range(entry_count)
+                         if any(out_areas[a] is not None and out_areas[a][kind] == level.index
+                                for a, _m, _c in habitat["records"][k])]
+         if not d["entries"]:
+            raise ManifestError(f"{where}: dex {d['name']!r}: no entry's habitat lists an area under {kind} {name!r}")
+   return {"areas": out_areas, "dexes": out_dexes,
+           "names": {"world": [lv.name for lv in tree.worlds], "region": [lv.name for lv in tree.regions],
+                     "subregion": [lv.name for lv in tree.subregions]}}
 
 
 def world_map_names(world_path: Path, sources: Sources | None) -> list[str]:
@@ -1420,10 +1508,13 @@ def compile_bestiary(path: str | Path, world: str | Path | None = None, battle: 
          for x in (research_fn["tasks"] if isinstance(research_fn["tasks"], list) else [])) else None
       research = compile_research(research_fn, params, entries, moves, where)
 
+   places = compile_places(world_path, areas, dexes, habitat, len(entries), where, sources) \
+      if world_path is not None else None
+
    result = {"file": where, "entries": entries, "dexes": dexes, "params": params, "areas": areas,
              "functions": functions, "species": entry_species, "values": values, "habitat": habitat,
              "reveal": reveal, "held_items": held, "research": research, "warnings": warnings,
-             "species_names": species.names if species is not None else []}
+             "species_names": species.names if species is not None else [], "places": places}
    result["save_bytes"] = save_bytes(result)
    return result
 
@@ -1769,7 +1860,39 @@ def emit_cpp(b: Mapping[str, Any], debug_names: bool = False) -> str:
    if research is not None:
       L += ["const capsule::bestiary::Research* capsule::bestiary::research_data()", "{",
             "   return &kResearch;", "}", ""]
+   places = b.get("places")
+   if places is not None:   # only with the world's worlds tree: a bestiary without one is the same text as before
+      L += emit_places(places)
    return "\n".join(L)
+
+
+def emit_places(places: Mapping[str, Any]) -> list[str]:
+   """!Where the areas and dexes sit in the worlds tree (capsule::bestiary::places_data(), after data()).
+   @param places  compile_bestiary()'s "places"
+   @return lines
+   """
+   L = ["namespace", "{", "",
+        "/// Each area's subregion, region and world (0xFF: none; an area spanning levels sits under the nearest one "
+        "holding all its maps).", "constexpr AreaPlace kAreaPlaces[] = {"]
+   for a in places["areas"]:
+      if a is None:
+         L.append(f"    {{{NO_LEVEL}, {NO_LEVEL}, {NO_LEVEL}}},   // no maps")
+      else:
+         L.append(f"    {{{a['subregion']}, {a['region']}, {a['world']}}},   // {a['label']}")
+   if not places["areas"]:
+      L.append(f"    {{{NO_LEVEL}, {NO_LEVEL}, {NO_LEVEL}}},")
+   L.append("};")
+   L.append("/// Each dex's scope ({level, index}; kNoLevel: the whole bestiary).")
+   L.append("constexpr DexScope kDexScopes[] = {")
+   L.extend(f"    {{{NO_LEVEL}, {NO_LEVEL}}}," if sc is None else
+            f"    {{{sc[0]}, {sc[1]}}},   // {SCOPE_LEVELS[sc[0]]} {places['names'][SCOPE_LEVELS[sc[0]]][sc[1]]}"
+            for sc in places["dexes"])
+   L.append("};")
+   L.append("/// The places.")
+   L.append(f"constexpr Places kPlaces = {{kAreaPlaces, kDexScopes, {len(places['areas'])}, {len(places['dexes'])}}};")
+   L += ["", "} // namespace", "", "const capsule::bestiary::Places* capsule::bestiary::places_data()", "{",
+         "   return &kPlaces;", "}", ""]
+   return L
 
 
 def emit_held_items(held: Mapping[str, Any]) -> list[str]:

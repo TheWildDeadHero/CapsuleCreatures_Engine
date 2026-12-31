@@ -76,6 +76,18 @@ CAPSULE_WEAK int32_t in_area(int32_t entry, int32_t area)
    return capsule::bestiary::in_area(id16(entry), id16(area)) ? 1 : 0;
 }
 
+CAPSULE_WEAK int32_t in_level(int32_t entry, int32_t level, int32_t index)
+{
+   static_assert(kLevelWorld == static_cast<int32_t>(capsule::bestiary::Level::World) &&
+                 kLevelRegion == static_cast<int32_t>(capsule::bestiary::Level::Region) &&
+                 kLevelSubregion == static_cast<int32_t>(capsule::bestiary::Level::Subregion));
+   if (level < 0 || level >= kLevelKinds)
+   {
+      return 0;
+   }
+   return capsule::bestiary::in_level(id16(entry), static_cast<capsule::bestiary::Level>(level), id8(index)) ? 1 : 0;
+}
+
 CAPSULE_WEAK int32_t number(int32_t dex, int32_t entry)
 {
    return capsule::bestiary::number_in(id8(dex), id16(entry));

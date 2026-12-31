@@ -364,7 +364,7 @@ class NameTests(unittest.TestCase):
       d = fixture()
       del d["dexes"]
       b = compile_variant(d)
-      self.assertEqual(b["dexes"], [{"name": "all", "entries": None}])
+      self.assertEqual(b["dexes"], [{"name": "all", "entries": None, "scope": None}])
 
    def test_dex_count_agreement(self) -> None:
       """!The project's dex count must equal the entries."""
@@ -961,6 +961,91 @@ class HeldItemTests(unittest.TestCase):
       b = bc.compile_bestiary(VARIANT, world=WORLD, sources=sources)
       self.assertEqual(b["held_items"]["out_of"], 1)
       self.assertTrue(all(r == [] for r in b["held_items"]["records"]))
+
+
+def world_with_tree(spanning: bool = False) -> JsonDict:
+   """!The fixture's world with a worlds tree: the lowlands (the two meadows apart, the pond with the house) and the
+   caves; spanning: the cave in a second world.
+   @param spanning  put the cave in another world
+   @return the world manifest
+   """
+   w = json.loads(WORLD.read_text(encoding="utf-8"))
+   lowlands = {"name": "lowlands", "subregions": [{"name": "meadows", "maps": ["meadow_east"]},
+                                                  {"name": "west", "maps": ["meadow_west"]},
+                                                  {"name": "waters", "maps": ["pond", "house"]}]}
+   under = {"name": "under", "subregions": [{"name": "caves", "maps": ["cave"]}]}
+   w["worlds"] = [{"name": "valley", "regions": [lowlands] + ([] if spanning else [under])}]
+   if spanning:
+      w["worlds"].append({"name": "deep", "regions": [under]})
+   return w
+
+
+class PlacesTests(unittest.TestCase):
+   """!Areas under the world's worlds tree; scoped dexes."""
+
+   def compiled(self, data: JsonDict, world: JsonDict) -> dict[str, Any]:
+      """!Compiles a manifest over an edited world.
+      @param data   the manifest
+      @param world  the world manifest
+      @return the result
+      """
+      return bc.compile_bestiary(VARIANT, world=WORLD, sources={VARIANT.resolve(): data, WORLD.resolve(): world})
+
+   def test_no_tree_no_places(self) -> None:
+      """!Without a tree: no places, and the emitted text names none."""
+      b = compile_variant(fixture())
+      self.assertIsNone(b["places"])
+      self.assertNotIn("places_data", bc.emit_cpp(b))
+
+   def test_area_places(self) -> None:
+      """!An area in one subregion sits under it; across two subregions under their region; no maps: nowhere."""
+      b = self.compiled(fixture(), world_with_tree())
+      places = b["places"]["areas"]
+      self.assertEqual([p["label"] if p else None for p in places],
+                       ["region 'lowlands'", "subregion 'waters'", None, "subregion 'caves'"])
+      self.assertEqual((places[0]["subregion"], places[0]["region"], places[0]["world"]), (bc.NO_LEVEL, 0, 0))
+      self.assertEqual((places[3]["subregion"], places[3]["region"], places[3]["world"]), (3, 1, 0))
+      text = bc.emit_cpp(b)
+      self.assertIn("{255, 0, 0},   // region 'lowlands'", text)
+      self.assertIn("const capsule::bestiary::Places* capsule::bestiary::places_data()", text)
+
+   def test_spanning_worlds(self) -> None:
+      """!An area whose maps are in two worlds is refused."""
+      data = fixture()
+      data["areas"].append({"name": "everywhere", "maps": ["pond", "cave"]})
+      with self.assertRaisesRegex(bc.ManifestError, "span the worlds"):
+         self.compiled(data, world_with_tree(spanning=True))
+
+   def test_scoped_dex(self) -> None:
+      """!A dex scoped to a region; "habitat" numbers the entries found under it, in entry order."""
+      data = fixture()
+      data["dexes"].append({"name": "lowland", "scope": {"region": "lowlands"}, "entries": "habitat"})
+      b = self.compiled(data, world_with_tree())
+      self.assertEqual(b["places"]["dexes"], [None, None, (bc.SCOPE_LEVELS.index("region"), 0)])
+      lowland = b["dexes"][-1]["entries"]
+      under = [k + 1 for k, recs in enumerate(b["habitat"]["records"])
+               if any(b["places"]["areas"][a] is not None and b["places"]["areas"][a]["region"] == 0
+                      for a, _m, _c in recs)]
+      self.assertEqual(lowland, under)
+      self.assertTrue(lowland)
+      self.assertIn("{1, 0},   // region lowlands", bc.emit_cpp(b))
+
+   def test_scope_refusals(self) -> None:
+      """!A scope naming no level, a scope without a tree, "habitat" without a scope."""
+      data = fixture()
+      data["dexes"].append({"name": "x", "scope": {"region": "moon"}, "entries": "all"})
+      with self.assertRaisesRegex(bc.ManifestError, "no region 'moon'"):
+         self.compiled(data, world_with_tree())
+      with self.assertRaisesRegex(bc.ManifestError, "no worlds tree"):
+         compile_variant(data)
+      data = fixture()
+      data["dexes"].append({"name": "x", "entries": "habitat"})
+      with self.assertRaisesRegex(bc.ManifestError, "needs a scope"):
+         compile_variant(data)
+      data = fixture()
+      data["dexes"].append({"name": "x", "scope": "lowlands"})
+      with self.assertRaisesRegex(bc.ManifestError, "scope is"):
+         compile_variant(data)
 
 
 if __name__ == "__main__":

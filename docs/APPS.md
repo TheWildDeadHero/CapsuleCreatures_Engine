@@ -82,6 +82,11 @@ behind, an animated pond and river with bridges, ledges, an ice patch with a
 rock to stop on, push arrows, a raised plateau with cliffs and stairs
 (elevation 4 over ground at 3), an unpainted patch and a left-out chunk
 (both show the border), and an L-shaped cave at negative coordinates.
+Its [worlds tree](DATA_FORMATS.md#worlds-regions-and-subregions) puts the maps in one world of two regions: the
+surface (the park, the hut and the meadow: outdoors, the hut's subregion not) and the underground (the cave: dark,
+with the dark tag). The levels give the same locations, escape points, darkness and tags the maps set themselves
+(a map's own value wins: `tools/world_tree.py --explain` shows both), and the HUD's row 15 names the shown map's
+world, region and subregion.
 
 It starts on the **showcase** map, which shows every map feature at once
 (built with capsule-studio's core functions, the ones its editor and command
@@ -187,6 +192,9 @@ once caught, the sizes once caught and met twice, the color at research level 1 
 always shown); the entry's marks are the last cells of row 1 (`s`, `c`). D-52: row 16 shows the research: the met
 and defeated counters, the research points (`res`) and level (`L`). The research function counts sightings on met
 (steps 1, 2, 5: 10 points each) and defeats on defeated (steps 1 and 3: 10 and 20 points); levels at 20, 40 and 60.
+The world's worlds tree (one world, the valley: the lowlands with the two meadows and the waters, the highlands with
+the cave) places the areas (the meadow across the lowlands' two meadow subregions sits under the region), and the
+save row ends with the first region the entry lives in (`+` for more).
 
 - Up / Down: the previous / next number of the dex (wrapping); L / R: the other dex (the entry stays when it has
   it).

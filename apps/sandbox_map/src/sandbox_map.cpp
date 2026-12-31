@@ -114,6 +114,11 @@
 /// + Duskowl": the first one's base stage is the egg's species); the party rows (9-11) each member, an egg with the
 /// steps it still needs.
 ///
+/// Worlds tree: data/world.json puts the maps in one world of two regions (the surface: the park, the hut and the
+/// meadow, outdoors but for the hut; the underground: the cave, dark with the dark tag); the levels give the same
+/// locations, escape points, darkness and tags the maps set themselves (a map's own value wins). The HUD's tree row
+/// (15) names the shown map's world, region and subregion.
+///
 /// Collision view: red = blocked (collision or border), blue = not passable
 /// on foot, yellow = moves the walker (ice, ledge, push), green = encounter;
 /// the hex digit is the cell's elevation.
@@ -135,6 +140,7 @@
 #include "capsule/inventory/bag.h"
 #include "capsule/inventory/use.h"
 #include "capsule/map/map.h"
+#include "capsule/map/world_tree.h"
 #include "capsule/overworld/overworld.h"
 #include "capsule/combine/eggs.h"
 #include "capsule/combine/nursery.h"
@@ -203,6 +209,7 @@ constexpr int kCellDigits = 7;       ///< Hex digits of the cell value shown (bi
 constexpr int kHudLeadRow = 2;       ///< Row of the lead (F1).
 constexpr int kHudWardRow = 3;       ///< Row of the Ward's steps and the roll's skip level (F1).
 constexpr int kHudRollRow = 16;      ///< Row of the last roll's debug line (F1).
+constexpr int kHudTreeRow = 15;      ///< Row of the shown map's world, region and subregion (the worlds tree).
 constexpr int kHudStepRow = 5;       ///< Row of the step effects (F3).
 constexpr int kHudStepTextRow = 6;   ///< First row of the last step message (F3).
 constexpr int kStepTextRows = 2;     ///< Rows the step message may take.
@@ -782,6 +789,16 @@ void draw_position_rows()
    x = put_uint(INK_ON, x, 1, w.steps);
    x = put_ascii(INK_DIM, x + 1, 1, "enc");
    put_uint(INK_ON, x, 1, w.encounter_steps);
+
+   // the worlds tree (data/world.json "worlds": two regions over the sandbox's maps)
+   namespace wt = world_tree;
+   clear_rows(kHudTreeRow, kHudTreeRow);
+   x = put_ascii(INK_DIM, 0, kHudTreeRow, "in");
+   x = put_ascii(INK_ON, x + 1, kHudTreeRow, wt::name_of(wt::Level::World, wt::current_world()));
+   x = put_ascii(INK_DIM, x, kHudTreeRow, "/");
+   x = put_ascii(INK_ON, x, kHudTreeRow, wt::name_of(wt::Level::Region, wt::current_region()));
+   x = put_ascii(INK_DIM, x, kHudTreeRow, "/");
+   put_ascii(INK_TITLE, x, kHudTreeRow, wt::name_of(wt::Level::Subregion, wt::current_subregion()));
 }
 
 /// The event, note and encounter rows.

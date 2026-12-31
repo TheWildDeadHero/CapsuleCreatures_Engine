@@ -132,6 +132,96 @@ editing a tileset, map or sheet image rebuilds the tables.
 The world may also organise its maps in `"map_groups"`, a tree of groups
 (`{"name", "maps", "groups"}`, each map in at most one group) that editors
 show as folders. The compiler checks it; the runtime does not use it yet.
+The worlds tree below replaces it for games that want rules per level
+(the studio converts one into the other).
+
+### Worlds, regions and subregions
+
+`"worlds"` (optional, `tools/world_tree.py`) puts every map of the world
+in exactly one **subregion**, every subregion in one **region**, every
+region in one **world**, and lets each level give its maps **rules** in
+four groups. A map's own value wins, then its subregion's, its region's,
+its world's:
+
+```json
+"worlds": [
+  {"name": "mainland",
+   "rules": {"field": {"tags": ["quiet"]}, "battle": {"rule_modules": ["standard"]}},
+   "regions": [
+     {"name": "north",
+      "rules": {"field": {"can_run": false, "flight_menu": "region"}},
+      "subregions": [
+        {"name": "village", "rules": {"presentation": {"kind": "town", "location": "village"}},
+         "maps": ["village", "village_shop"]},
+        {"name": "fields", "rules": {"field": {"tags": ["wet"]}, "encounters": {"encounters": "encounters/fields.json"}},
+         "maps": ["meadow", "lake"]}]},
+     {"name": "south",
+      "rules": {"field": {"darkness": 2, "tags": {"replace": ["dark"]}},
+                "presentation": {"kind": "cave", "fade_rules": [{"to": "town", "out": "white"}]}},
+      "subregions": [{"name": "cavern", "maps": ["cavern"]}]}]}]
+```
+
+| Group | Rule | Map key it fills | Combines |
+| --- | --- | --- | --- |
+| field | `can_run` | `can_run` | nearest wins |
+| field | `darkness` | `darkness` | nearest wins |
+| field | `tags` | `tags` | joined, world first; `{"replace": [...]}` drops what the levels above gave (a map's own `tags` may use it too) |
+| field | `escape_point` | `escape_point` | nearest wins |
+| field | `flight_menu` | `flight_menu` (advanced) | nearest wins: `all` (default), `world`, `region`, `subregion`: which recorded flight points the flight menu lists when opened on the maps |
+| encounters | `encounters` | `encounters` | nearest wins (the file is relative to the world file) |
+| battle | `rule_modules` | `rule_modules` | ordered world -> map, each module once; `{"replace": [...]}` starts over |
+| presentation | `location` | `location` | nearest wins |
+| presentation | `kind` | `kind` | nearest wins (warp fades and battles' `field.map_kind`) |
+| presentation | `transition` | `transition` (advanced) | nearest wins: the transition of the maps' warps that name none |
+| presentation | `fade_rules` | `fade_rules` (advanced) | the map's own, then the subregion's, the region's, the world level's, then the world manifest's; each for warps leaving the map (the level's maps) |
+
+A map's `rule_modules`, `flight_menu`, `transition` and `fade_rules` need
+the tree (a world without one refuses them). The last three are
+**advanced configuration**: most games set them on levels, and the studio
+shows a map's own only in its collapsed "Advanced configuration" section.
+Fade rules always belong to the map being left.
+
+**Shown names.** A level may have a `"label"`: the name a player sees
+(`{"name": "north", "label": "North Shore", ...}`). Names stay internal and
+unique; labels, like the locations' banner names, may not repeat within a
+kind unless the world's **advanced configuration** allows it:
+
+```json
+"advanced": {"duplicate_display_names": true}
+```
+
+(`tools/display_names.py`). Without it a repeated label or location name is
+a build error naming both.
+
+Resolution happens at build time: every compiler reads the maps as
+resolved, so an inherited value is the same bytes as a map's own (a world
+whose maps hold the values themselves builds the same tables). Without
+`"worlds"` the world builds exactly as before. With it the generated world
+also holds `capsule::world_tree::data()` (`include/capsule/map/world_tree.h`):
+the per-map subregion index, the subregion -> region -> world tables, the
+scoped fade rules, the per-map rule module masks and, only when maps give
+their own, the per-map flight menu scopes and fade rules; `world_ids.h` gains
+`WORLD_<NAME>`, `REGION_<NAME>`, `SUBREGION_<NAME>`, `RULE_MODULE_<NAME>`
+and their counts. At run time `world_tree::subregion_of()`, `region_of()`,
+`world_of()`, `current_subregion()` / `current_region()` / `current_world()`
+(the shown map's) and `module_on()` answer; scripts read the shown map's
+levels with the `world_index`, `region_index` and `subregion_index` queries
+and name levels as `world(Name)`, `region(Name)`, `subregion(Name)`.
+Names are letters, digits and underscores, unique per kind of level.
+
+Checks (build errors): a map in no subregion or in two, unknown maps,
+groups, rule keys and level keys, values outside the world's lists
+(tags, kinds, locations, transitions) or ranges, repeated names, repeated
+labels (unless allowed), more than 255 levels of a kind or more rule
+modules than the cap, a map's tree-only keys without a tree.
+`tools/world_tree.py world.json --explain` prints every map's place, its
+levels' labels and each resolved value with where it comes from.
+
+**The rule module cap** is 32, set once by `kRuleModuleBits` in
+`include/capsule/map/world_tree.h`: it picks the mask type
+(`RuleModuleMask`), `tools/world_tree.py` reads it for its check, and the
+generated tables `static_assert` against it. To raise it, change that one
+value to 64 (or lower it to 8 or 16) and rebuild.
 
 Tilesets (`capsule.tileset/2`) have sheets of 8x8 tiles (drawn from shapes,
 or PNG images with their palette picked automatically and an optional
@@ -328,7 +418,8 @@ generic mechanisms, every rule and name is manifest data and script.
   map, x, y, facing}] each get an implicit permanent flag `flight_<name>`
   (so a save keeps them); scripts `flight record NAME;`, `flight visit NAME
   [transition];`, `flight menu -> var(v);` (the port's paged menu of the
-  recorded ones; v = 1 when it flew).
+  recorded ones; v = 1 when it flew; with the worlds tree, only those its
+  map's `flight_menu` rule keeps: the same world, region or subregion).
 - **The escape point** (new): a map with `"escape_point": true` is
   outdoors; a warp from it to a map without records where the walker stood
   (one step back, facing away) in the implicit permanent variables
@@ -491,7 +582,9 @@ RPG Maker XP's eventing, on top of the classic handheld games' scripts (design: 
 - **Commands:** `input_number N -> var(v);` (N digits in the text box: Left /
   Right pick a digit, Up / Down change it, A enters, B gives 0), `wait_key -> var(v);`, `msg_pos bottom|middle|top;`,
   variable `*=`, `/=` and `%=`, conditions on `pos_x(obj)`, `pos_y(obj)`,
-  `facing(obj)`, `map_index`, `steps` and `timer`, `warp MAP x y [dir]
+  `facing(obj)`, `map_index`, `steps` and `timer` (and, with the world's worlds tree, `world_index`,
+  `region_index` and `subregion_index`, compared with `world(Name)`, `region(Name)`, `subregion(Name)`; 255 when
+  the shown map is in none), `warp MAP x y [dir]
   [transition];`, `place <obj> x y [dir];`, `scroll <dir> N [speed S];` /
   `scroll back;` (pans the camera), `tint r g b strength [frames];` / `tint
   off [frames];`, `flash r g b frames;`, `shake power frames;`, `timer
@@ -691,7 +784,10 @@ but its weak `data()` (nullptr) and the save image's few lines for an absent sec
   fill several entries (forms), and an entry may have none. The project's `"dex"` may leave its count out (the
   bestiary gives it); a different count is a configure error (`capsule_game()`).
 - **Dexes:** 1 to 32, each `{"name", "entries": "all" | [entry keys]}`, its own numbering 1 to M (an entry at most
-  once). Default: one dex `all`. `"all"` stores no table.
+  once). Default: one dex `all`. `"all"` stores no table. With the world's [worlds tree](#worlds-regions-and-subregions)
+  a dex may be a level's (a regional dex): `"scope": {"region": "north"}` (or `"world"`, `"subregion"`;
+  `bestiary::dex_scope()`), and then `"entries": "habitat"` numbers, in entry order, every entry whose habitat lists
+  an area under that level.
 - **Parameters** (up to 64) by kind:
 
   | Kind | Keys | Value | Read as |
@@ -824,8 +920,17 @@ entry or parameter the build lacks is dropped (`Notes::dropped_bestiary` counts 
 build's range is kept within it, and what the image lacks starts at its default; a width other than 1, 2 or 4 is
 refused (`OtherShape`). The GBA reads it through the 2 KB built-in stage with the other small sections.
 
+**Areas in the worlds tree.** With the world's [worlds tree](#worlds-regions-and-subregions) each area sits under
+the nearest level holding all its maps: its subregion, else (maps in several subregions of one region) the region,
+else the world; an area whose maps span two worlds is refused, one without maps sits nowhere. The bestiary then also
+emits `places_data()` (`Places`: each area's `AreaPlace {subregion, region, world}`, 0xFF for none, and each dex's
+`DexScope`; the weak default answers nullptr), and the habitat rolls up by level: `area_place(area)`,
+`area_in(area, level, index)`, `in_level(entry, level, index)`, `in_subregion(entry, s)`, `in_region(entry, r)`,
+`in_world(entry, w)` (an area under a subregion counts for its region and world). Without a tree nothing changes.
+
 **Scripts** (through the Dex statement's port, `capsule::script::dex`, defaults over the bestiary in
-`src/script/script_dex.cpp`): `dex param <entry> <param> -> var(v);` (a number, choice, flags, species or area
+`src/script/script_dex.cpp`): `dex in subregion|region|world <entry> <level> -> var(v);` (1 when the entry's habitat
+lists an area under that level; the level as `region(north)` or a number; port `in_level()`); `dex param <entry> <param> -> var(v);` (a number, choice, flags, species or area
 value), `dex area <entry> <area> -> var(v);` (1 when the habitat lists the area), `dex number <dex> <entry> ->
 var(v);` (0 when absent), `dex held item <entry> <k> -> var(v);` (the entry's k-th unowned held item, from 0; 0: none)
 and `dex held chance <entry> <k> -> var(v);` (its chance in hundredths of a percent); D-51 `dex tier <entry> <area>

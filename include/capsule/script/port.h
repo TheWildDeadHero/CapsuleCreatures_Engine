@@ -887,6 +887,20 @@ int32_t param(int32_t entry, int32_t id);
 /// @return 1 or 0
 int32_t in_area(int32_t entry, int32_t area);
 
+/// in_level()'s kinds of level (capsule::bestiary::Level's numbers).
+inline constexpr int32_t kLevelWorld = 0;       ///< A world.
+inline constexpr int32_t kLevelRegion = 1;      ///< A region.
+inline constexpr int32_t kLevelSubregion = 2;   ///< A subregion.
+inline constexpr int32_t kLevelKinds = 3;       ///< Kinds of level.
+
+/// Whether a bestiary entry's habitat lists an area under a level of the worlds tree (`dex in subregion|region|world`;
+/// default: capsule::bestiary::in_level()).
+/// @param entry  the bestiary entry
+/// @param level  the kind of level (kLevelWorld, kLevelRegion, kLevelSubregion)
+/// @param index  its index (world_ids.h WORLD_... / REGION_... / SUBREGION_...)
+/// @return 1 or 0
+int32_t in_level(int32_t entry, int32_t level, int32_t index);
+
 /// One of a bestiary entry's unowned held items (`dex held item`; default: capsule::bestiary::held_item()).
 /// @param entry  the bestiary entry
 /// @param k      the item's index in its list (0 first)

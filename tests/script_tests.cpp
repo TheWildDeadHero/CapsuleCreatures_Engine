@@ -455,6 +455,19 @@ int32_t in_area(int32_t entry, int32_t area)
    return entry == kAreaEntry && area == kAreaArea ? 1 : 0;
 }
 
+/// in_level()'s stub answer: entry * kLevelEntryScale + level * kLevelKindScale + index.
+constexpr int32_t kLevelEntryScale = 16;
+constexpr int32_t kLevelKindScale = 4;
+
+/// @param entry  the entry
+/// @param level  the kind of level
+/// @param index  the level's index
+/// @return entry * kLevelEntryScale + level * kLevelKindScale + index
+int32_t in_level(int32_t entry, int32_t level, int32_t index)
+{
+   return entry * kLevelEntryScale + level * kLevelKindScale + index;
+}
+
 /// @param dex    the dex
 /// @param entry  the entry
 /// @return dex + entry
@@ -2827,6 +2840,9 @@ void test_bestiary_queries()
    CHECK(script::var(VAR_NUM) == 3);                                 // dex number 1 2
    CHECK(script::var(VAR_V8) == (2 * script::dex::kParamScale + 1) * script::dex::kParamScale + 3);   // dex tier 2 1 3
    CHECK(script::var(VAR_OUT) == 4 + 5);                             // dex shown 4 5
+   constexpr int32_t kRegionAnswer = 3 * script::dex::kLevelEntryScale +   // dex in region 3 1
+                                     script::dex::kLevelRegion * script::dex::kLevelKindScale + 1;
+   CHECK(script::var(VAR_MET) == kRegionAnswer);
 }
 
 /// D-52: `dex raise` passes its three operands (the amount 1 when left out) and stores the new value when it has a

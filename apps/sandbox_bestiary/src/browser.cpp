@@ -115,6 +115,11 @@ bool lit(const Browser& b, uint16_t area)
    return bs::in_area(entry(b), area);
 }
 
+bool lives_in(const Browser& b, capsule::bestiary::Level level, uint8_t index)   // the header's spelling (Doxygen)
+{
+   return bs::in_level(entry(b), level, index);
+}
+
 uint8_t tier(const Browser& b, uint16_t area)
 {
    return bs::tier(entry(b), area, bs::kAnyMethod);

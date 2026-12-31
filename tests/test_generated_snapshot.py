@@ -1539,6 +1539,28 @@ RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RE
                                            "test_script_ids.h": RESEARCH_SCRIPTS}.items()})
 
 
+## Why the map sample's and the bestiary sandbox's worlds changed (the worlds tree): the generated world ends with the
+## tree's tables (kMapSubregions, kSubregions, kRegions, debug names, kTree, capsule::world_tree::data()) after
+## including capsule/map/world_tree.h, and world_ids.h gains the WORLD_, REGION_ and SUBREGION_ ids; the maps' own
+## tables are unchanged (the levels give the values the maps set themselves). kTree ends with the maps' own flight
+## menu scopes and fade rules (advanced configuration; nullptr, nullptr, 0 in these worlds: no map gives its own).
+WORLD_TREE_WORLDS = ("The world has a worlds tree: world_tree.h included, kMapSubregions, kSubregions, kRegions, the "
+                     "debug names, kTree (ending with the maps' own flight menus and fade rules, none here) and "
+                     "world_tree::data() appended; WORLD_ / REGION_ / SUBREGION_ ids")
+## Why their bestiaries changed: the areas' places in the tree (kAreaPlaces, kDexScopes, kPlaces, places_data()).
+WORLD_TREE_BESTIARIES = ("The areas sit under the world's worlds tree: kAreaPlaces, kDexScopes, kPlaces and "
+                         "bestiary::places_data() appended")
+## Why the test script changed: bestiary_queries gains `dex in region`.
+WORLD_TREE_QUERIES = "The test script bestiary_queries gains `dex in region 3 1 -> var(met);`"
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {**{f"{app}/{out}": WORLD_TREE_WORLDS
+                                              for app in ("sandbox_map", "sandbox_bestiary")
+                                              for out in ("world.cpp", "world_ids.h")},
+                                           "sandbox_map/bestiary.cpp": WORLD_TREE_BESTIARIES,
+                                           "sandbox_bestiary/bestiary.cpp": WORLD_TREE_BESTIARIES,
+                                           "test_script.cpp": WORLD_TREE_QUERIES}.items()})
+
+
 def sequence_symbol(name: str) -> str:
    """Symbol CMakeLists.txt gives a test sequence: kSeq + the CamelCased file name.
    @param name  file name without .json

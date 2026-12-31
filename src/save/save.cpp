@@ -2479,3 +2479,11 @@ CAPSULE_WEAK const capsule::bestiary::Research* capsule::bestiary::research_data
 {
    return nullptr;
 }
+
+/// The engine's default: no places in a worlds tree (no bestiary, or a world without a tree; a bestiary over a tree
+/// defines it in its generated source, beside data()).
+/// @return nullptr
+CAPSULE_WEAK const capsule::bestiary::Places* capsule::bestiary::places_data()
+{
+   return nullptr;
+}

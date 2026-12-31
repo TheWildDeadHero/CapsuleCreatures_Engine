@@ -1295,6 +1295,7 @@ if(CAPSULE_ENGINE_TESTS AND CAPSULE_PLATFORM MATCHES "^(desktop|headless)$")
    # Doors, override sets, direction grids, the draw order, animation targets (cmake/parts/doors_overrides_tests.cmake).
    include(cmake/parts/doors_overrides_tests.cmake)
    include(cmake/parts/map_view_tests.cmake)   # cell edits, layouts, ledges, the camera mover, window lines
+   include(cmake/parts/world_tree_tests.cmake)   # worlds, regions, subregions and their rules
    include(cmake/parts/cell_interactions_tests.cmake)   # the world's cell interaction rules
    include(cmake/parts/frame_draw_tests.cmake)   # the per-frame gameplay draw
    # A review's engine findings: VM options, triggers, objects, text box styles (cmake/parts/field_options_tests.cmake).

@@ -37,7 +37,10 @@ Map, optional key: "location": "plaza".
 Checks (build errors): unknown keys, styles, locations and condition names;
 names that are empty, too long for a banner (28 characters) or not in the
 font; frames that are not 24x24 or use more than 15 colors; sequences that
-do not compile. When no preview entry's conditions hold, none shows.
+do not compile; two locations showing the same name, unless the world's
+advanced configuration allows it ("advanced": {"duplicate_display_names":
+true}, tools/display_names.py). When no preview entry's conditions hold,
+none shows.
 
 Field placeholders: when the game's scripts manifest
 declares "placeholders" (tools/script_compiler.py), location names are field
@@ -53,6 +56,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import bitmap
+import display_names
 import event_compiler as evc
 import sequence_compiler as seqc
 import text_encoder
@@ -332,6 +336,10 @@ def compile_locations(w: JsonDict, base: Path, maps_raw: dict[str, JsonDict], de
       loc_index[lname] = len(locations)
       locations.append({"name": lname, "codes": codes, "banner": banner, "rule": rule, "first": first,
                         "count": count})
+   # the keys are unique (JSON object keys); the names the banners show repeat only when the world allows it
+   repeat = display_names.repeated(((f"location {k!r}", v["name"]) for k, v in raw_locs.items()), w)
+   if repeat is not None:
+      raise LocationError(repeat)
    map_location = {}
    for mname, m in maps_raw.items():
       if "location" in m:
