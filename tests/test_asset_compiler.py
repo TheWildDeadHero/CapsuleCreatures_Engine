@@ -191,6 +191,23 @@ class AssetCompilerTests(unittest.TestCase):
       self.errors(manifest({"key": "list:L", "kind": "list", "items": []}), "list needs")
       self.errors({"schema": "capsule.assets/2", "assets": []}, "schema")
 
+   def test_polygon_points(self) -> None:
+      """!A polygon's points are pairs of integers; anything else is refused with the place named.
+      @return None
+      """
+      square = [[0, 0], [4, 0], [4, 4], [0, 4]]
+      canvas = ac.Canvas(8, 8)
+      ac.draw(canvas, {"shape": "polygon", "points": square, "color": 1}, 1, "here")
+      self.assertEqual(sum(map(sum, canvas.px)), 16)
+      for bad in (True, None, 3, "ab", [], [1], [True, 0], [0, False], [0, 1.5], ["1", 0], {"x": 1, "y": 0}):
+         with self.subTest(point=bad), self.assertRaises(ac.ManifestError) as ctx:
+            ac.draw(canvas, {"shape": "polygon", "points": [*square, bad], "color": 1}, 1, "here")
+         self.assertEqual(str(ctx.exception), "here: polygon points are [x, y]")
+      for few in (None, True, square[:2]):
+         with self.subTest(points=few), self.assertRaises(ac.ManifestError) as ctx:
+            ac.draw(canvas, {"shape": "polygon", "points": few, "color": 1}, 1, "here")
+         self.assertEqual(str(ctx.exception), "here: polygon needs at least 3 points")
+
    def test_emit_mentions_every_table(self) -> None:
       """!The generated source defines the table and the VRAM-plan checks."""
       src = ac.emit("x.json", *compile_fixture())

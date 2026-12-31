@@ -5,6 +5,9 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Fixed**: a polygon shape's points are checked: each must be `[x, y]` with whole numbers. A coordinate of `true`
+  or `false` was drawn as 1 or 0, and other wrong points stopped the build with a Python error instead of naming the
+  shape.
 - **Worlds, regions and subregions** ([Data formats](docs/DATA_FORMATS.md#worlds-regions-and-subregions)): the
   world manifest's optional `"worlds"` tree puts every map in exactly one subregion of a region of a world, and each
   level gives its maps rules in four groups: field rules (`can_run`, `darkness`, `tags`, `escape_point`,
