@@ -258,6 +258,8 @@ BOUNDS_MARGIN = 1
 MIN_PATTERN_COLORS = 2
 ## Fewest points of a polygon.
 MIN_POLYGON_POINTS = 3
+## Coordinates of a polygon's point: x and y.
+POINT_COORDINATES = 2
 ## Stripe width when the shape gives none, pixels.
 DEFAULT_STRIPE_PERIOD = 8
 ## Checker cell size when the shape gives none, pixels.
@@ -495,6 +497,22 @@ def color_index(value: object, ncolors: int, where: str) -> int:
    return value
 
 
+def polygon_points(value: object, where: str) -> list[tuple[int, int]]:
+   """!Checks a polygon's points.
+   @param value  the shape's "points": a list of [x, y]
+   @param where  location for the error message
+   @return the points
+   """
+   if not isinstance(value, list) or len(value) < MIN_POLYGON_POINTS:
+      raise ManifestError(f"{where}: polygon needs at least {MIN_POLYGON_POINTS} points")
+   for point in value:
+      # true and false are integers to Python, but not coordinates.
+      if (not isinstance(point, list) or len(point) < POINT_COORDINATES
+            or any(not isinstance(v, int) or isinstance(v, bool) for v in point[:POINT_COORDINATES])):
+         raise ManifestError(f"{where}: polygon points are [x, y]")
+   return [(point[0], point[1]) for point in value]
+
+
 def draw(canvas: Canvas, shape: JsonDict, ncolors: int, where: str) -> None:
    """!Draws one shape. Coordinates are pixels; a pixel is inside a curved
    shape when its centre is.
@@ -565,9 +583,7 @@ def draw(canvas: Canvas, shape: JsonDict, ncolors: int, where: str) -> None:
                   continue
             canvas.put(x, y, c)
    elif kind == "polygon":
-      pts = g("points")
-      if not isinstance(pts, list) or len(pts) < MIN_POLYGON_POINTS:
-         raise ManifestError(f"{where}: polygon needs at least 3 points")
+      pts = polygon_points(g("points"), where)
       c = color_index(g("color"), ncolors, where)
       xs, ys = [p[0] for p in pts], [p[1] for p in pts]
       for y in range(min(ys), max(ys) + 1):
