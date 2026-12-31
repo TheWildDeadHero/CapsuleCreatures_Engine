@@ -1,0 +1,16 @@
+{
+ "schema": "capsule.map/2",
+ "id": "lake",
+ "unpainted_events": true,
+ "can_run": true,
+ "tags": ["wet"],
+ "rule_modules": ["fishing", "weather"],
+ "flight_menu": "all",
+ "transition": "wipe_v",
+ "fade_rules": [{"to": "town", "out": "white", "in": "white"}],
+ "events": {
+  "warps": [
+   {"at": [0, 0], "to": "village", "warp": 1}
+  ]
+ }
+}

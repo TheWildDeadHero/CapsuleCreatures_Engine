@@ -1,0 +1,68 @@
+{
+ "schema": "capsule.world/1",
+ "id": "world_tree_fixture",
+ "editor": {
+  "notes": "Worlds tree test fixture (tests/world_tree_tests.cpp, tests/test_world_tree.py): two worlds, three regions, five subregions over six blank maps, with rules at every level: tags joined and replaced, running, darkness, map kinds, rule modules, scoped fade rules, the flight menu's scope and a warp transition; labels (two subregions show the same one, which the advanced configuration allows); the lake gives its own flight menu scope, warp transition and fade rule."
+ },
+ "maps": {
+  "village": "maps/village.json",
+  "meadow": "maps/meadow.json",
+  "lake": "maps/lake.json",
+  "cavern": "maps/cavern.json",
+  "isle": "maps/isle.json",
+  "reef": "maps/reef.json"
+ },
+ "start": {"map": "village", "x": 0, "y": 0},
+ "map_tags": ["dark", "wet", "quiet"],
+ "map_kinds": ["town", "outside", "cave"],
+ "fade_rules": [{"to": "cave", "out": "black", "in": "black"}],
+ "advanced": {"duplicate_display_names": true},
+ "worlds": [
+  {
+   "name": "mainland",
+   "label": "The Mainland",
+   "rules": {
+    "field": {"tags": ["quiet"]},
+    "battle": {"rule_modules": ["standard"]},
+    "presentation": {"kind": "outside", "fade_rules": [{"from": "town", "to": "outside", "out": "white", "in": "white"}]}
+   },
+   "regions": [
+    {
+     "name": "north",
+     "label": "North Shore",
+     "rules": {"field": {"can_run": false, "flight_menu": "region"}, "battle": {"rule_modules": ["weather"]}},
+     "subregions": [
+      {"name": "village", "rules": {"presentation": {"kind": "town", "transition": "white"}}, "maps": ["village"]},
+      {"name": "fields", "rules": {"field": {"tags": ["wet"]}}, "maps": ["meadow", "lake"]}
+     ]
+    },
+    {
+     "name": "south",
+     "label": "Deep South",
+     "rules": {
+      "field": {"darkness": 2, "tags": {"replace": ["dark"]}},
+      "battle": {"rule_modules": {"replace": ["underground"]}},
+      "presentation": {"kind": "cave", "fade_rules": [{"to": "town", "out": "white"}]}
+     },
+     "subregions": [
+      {"name": "cavern", "maps": ["cavern"]}
+     ]
+    }
+   ]
+  },
+  {
+   "name": "islands",
+   "label": "The Islands",
+   "rules": {"field": {"flight_menu": "world", "escape_point": true}},
+   "regions": [
+    {
+     "name": "isles",
+     "subregions": [
+      {"name": "isle", "label": "Coast", "maps": ["isle"]},
+      {"name": "reef", "label": "Coast", "rules": {"field": {"flight_menu": "subregion"}}, "maps": ["reef"]}
+     ]
+    }
+   ]
+  }
+ ]
+}

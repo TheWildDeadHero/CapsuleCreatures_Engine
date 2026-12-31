@@ -16,12 +16,14 @@
 ///
 /// Laid out like a game: the engine library, reference/project.json (the world for the habitat, the bestiary, debug
 /// names), data/ (world, tileset, maps, encounter tables, bestiary; shapes only) and this scene code; the browser's
-/// logic is browser.cpp, which the headless smoke test runs too.
+/// logic is browser.cpp, which the headless smoke test runs too. The world's worlds tree (one world, the lowlands and
+/// the highlands) places the areas; the status row names the regions the entry lives in.
 #include "browser.h"
 
 #include "capsule/bestiary/bestiary.h"
 #include "capsule/dex/dex.h"
 #include "capsule/hal/system.h"
+#include "capsule/map/world_tree.h"
 #include "test_kit.h"
 
 #include "bestiary_ids.h"
@@ -64,7 +66,8 @@ constexpr int kHeldEnd = 16;        ///< The column they stop before (the habita
 constexpr int kDetailTop = 11;      ///< First row of the entry's parameters.
 constexpr int kValueCol = 9;        ///< Their values.
 constexpr int kHalfCol = 15;        ///< The second column of a row with two values.
-constexpr int kStatusRow = 17;      ///< The save status.
+constexpr int kStatusRow = 17;      ///< The save status (and the regions the entry lives in).
+constexpr int kRegionCells = 9;     ///< Most cells of a region's name on the status row.
 constexpr int kNameCells = 12;      ///< Most cells of a debug name shown.
 constexpr int kCountCol = 4;        ///< D-52: the met count (the research row: met, defeated, points, level).
 constexpr int kDefeatCol = 9;       ///< D-52: the defeated label.
@@ -235,6 +238,30 @@ void draw_habitat(const sandbox_bestiary::Browser& b)
    {
       put_ascii(INK_OFF, kGridCol, kRecordRow, "no areas");
    }
+}
+
+/// Draws the regions of the world's worlds tree the entry lives in (its habitat rolled up by level): the first one's
+/// name, "+" when there are more, "-" for none.
+/// @param b  the browser
+/// @param x  the first column on the status row
+void draw_regions(const sandbox_bestiary::Browser& b, int x)
+{
+   namespace wt = capsule::world_tree;
+   const wt::Tree* tree = wt::data();
+   x = put_ascii(INK_DIM, x, kStatusRow, "in ");
+   int found = 0;
+   for (uint8_t r = 0; tree != nullptr && r < tree->region_count; ++r)
+   {
+      if (!sandbox_bestiary::lives_in(b, bs::Level::Region, r))
+      {
+         continue;
+      }
+      if (found++ == 0)
+      {
+         x = put_name(INK_ON, x, kStatusRow, wt::name_of(wt::Level::Region, r), kRegionCells);
+      }
+   }
+   put_ascii(INK_DIM, x, kStatusRow, found == 0 ? "-" : found > 1 ? "+" : "");
 }
 
 /// Draws the entry's held items: each as its item id and its chance in percent ("1:50%"); "???" while the reveal
@@ -408,7 +435,8 @@ void draw(const sandbox_bestiary::Browser& b)
    x = put_ascii(INK_DIM, 0, kStatusRow, "save ");
    x = put_ascii(INK_ON, x, kStatusRow, status_text(b.last));
    x = put_ascii(INK_DIM, x + 1, kStatusRow, "dropped ");
-   put_uint(INK_ON, x, kStatusRow, b.notes.dropped_bestiary);
+   x = put_uint(INK_ON, x, kStatusRow, b.notes.dropped_bestiary);
+   draw_regions(b, x + 1);
    controls(kHint1.codes, kHint2.codes);
 }
 

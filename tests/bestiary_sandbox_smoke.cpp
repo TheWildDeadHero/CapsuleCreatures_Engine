@@ -135,6 +135,18 @@ int main()
    CHECK(bs::tier(BESTIARY_ENTRY_VOLTMINK, BESTIARY_AREA_MEADOW, bs::kAnyMethod) == BESTIARY_TIER_HABITAT_RARE);
    CHECK(bs::tier(BESTIARY_ENTRY_DUSKOWL, BESTIARY_AREA_CAVE, bs::kAnyMethod) == BESTIARY_TIER_HABITAT_UNCOMMON);
 
+   // the habitat by the world's worlds tree (data/world.json: the valley's lowlands, region 0, and highlands, 1)
+   constexpr uint8_t kLowlands = 0;
+   constexpr uint8_t kHighlands = 1;
+   constexpr uint8_t kValley = 0;
+   CHECK(bs::in_region(BESTIARY_ENTRY_DUSKOWL, kHighlands) && bs::in_world(BESTIARY_ENTRY_DUSKOWL, kValley));
+   CHECK(bs::area_place(BESTIARY_AREA_MEADOW)->subregion == bs::kNoLevel);   // across the two meadows
+   CHECK(bs::area_place(BESTIARY_AREA_MEADOW)->region == kLowlands);
+   CHECK(bs::area_place(BESTIARY_AREA_RIDGE)->world == bs::kNoLevel);       // no maps
+   CHECK(bs::in_region(BESTIARY_ENTRY_SPROUTLE, kLowlands) && !bs::in_region(BESTIARY_ENTRY_SPROUTLE, kHighlands));
+   CHECK(bs::dex_scope(BESTIARY_DEX_VALLEY).level == bs::kNoLevel);   // no dex is scoped
+   CHECK(sb::lives_in(b, bs::Level::World, kValley) == !bs::habitat_hidden(sb::entry(b)));
+
    // D-52: the research counters raised by the events (sightings and defeats), saved, reset, loaded back
    sb::act(b, sb::Action::Sighting);
    sb::act(b, sb::Action::Sighting);

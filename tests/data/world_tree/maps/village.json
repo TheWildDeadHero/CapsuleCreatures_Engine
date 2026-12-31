@@ -1,0 +1,11 @@
+{
+ "schema": "capsule.map/2",
+ "id": "village",
+ "unpainted_events": true,
+ "events": {
+  "warps": [
+   {"at": [0, 0], "to": "meadow", "warp": 0},
+   {"at": [1, 0], "to": "lake", "warp": 0, "transition": "mosaic"}
+  ]
+ }
+}

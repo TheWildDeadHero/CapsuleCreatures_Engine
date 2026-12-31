@@ -1,6 +1,7 @@
 /// @file
 /// Overworld maps (see capsule/map/map.h).
 #include "capsule/map/map.h"
+#include "capsule/map/world_tree.h"
 
 #include "capsule/core/assert.h"
 #include "capsule/core/memory.h"
@@ -1212,3 +1213,10 @@ const Map* terrain()
 }
 
 } // namespace capsule::map
+
+// Weak (CAPSULE_WEAK): a world without a worlds tree; the generated world defines its own with one
+// (tools/world_tree.py).
+CAPSULE_WEAK const capsule::world_tree::Tree* capsule::world_tree::data()
+{
+   return nullptr;
+}

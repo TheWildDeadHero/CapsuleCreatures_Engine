@@ -24,15 +24,15 @@ struct State
 /// The state.
 CAPSULE_EWRAM_BSS State g;
 
-/// The index of the n-th recorded flight point.
+/// The index of the n-th flight point the menu lists (recorded, in the shown map's scope).
 /// @param n  0 up
-/// @return its point index, or flight_count() when fewer are recorded
+/// @return its point index, or flight_count() when fewer are listed
 uint8_t nth_recorded(int n)
 {
    const uint8_t total = flight_count();
    for (uint8_t k = 0; k < total; ++k)
    {
-      if (recorded(k) && n-- == 0)
+      if (listed(k) && n-- == 0)
       {
          return k;
       }
@@ -126,6 +126,18 @@ bool recorded(uint8_t point)
    return fp != nullptr && flag(FlagId{fp->flag});
 }
 
+// Weak (CAPSULE_WEAK): every point is in scope; the overworld runner's own answers from the world tree.
+CAPSULE_WEAK bool flight_listed(const FlightPointInfo& point)
+{
+   static_cast<void>(point);
+   return true;
+}
+
+bool listed(uint8_t point)
+{
+   return recorded(point) && flight_listed(*flight_point(point));
+}
+
 void record(uint8_t point)
 {
    const FlightPointInfo* fp = flight_point(point);
@@ -140,7 +152,7 @@ void menu_open()
    int total = 0;
    for (uint8_t k = 0; k < flight_count(); ++k)
    {
-      total += recorded(k) ? 1 : 0;
+      total += listed(k) ? 1 : 0;
    }
    g.menu_open = total > 0;
    if (g.menu_open)

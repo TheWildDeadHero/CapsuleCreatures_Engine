@@ -10,6 +10,7 @@
 /// raises them): they raise the entry's counters (met, defeated), whose steps give research points and a level.
 #pragma once
 
+#include "capsule/bestiary/bestiary.h"
 #include "capsule/save/save.h"
 
 #include <cstdint>
@@ -70,6 +71,14 @@ void act(Browser& b, Action a);
 /// @param area  the area
 /// @return true when it does
 bool lit(const Browser& b, uint16_t area);
+
+/// Whether the shown entry lives under a level of the world's worlds tree (its habitat rolled up by level: an area
+/// in a subregion counts for its region and world; data/world.json: the valley's lowlands and highlands).
+/// @param b      the browser
+/// @param level  the kind of level
+/// @param index  its index (world_ids.h)
+/// @return true when an area of its habitat sits under it
+bool lives_in(const Browser& b, capsule::bestiary::Level level, uint8_t index);
 
 /// D-51: the shown entry's spawn-rarity tier in an area (its most common over the methods there).
 /// @param b     the browser

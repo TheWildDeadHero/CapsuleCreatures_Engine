@@ -109,7 +109,7 @@
 /// | Clock | kind8 (ClockOp), [Hour..Days: var16], [Wait: var16, operand (hours)], [Events: u8 (1: a result), [var16]] | M6a K1: var = world::clock_value() / clock_wait(); world::clock_reset(); K4: [var =] world::clock_events() |
 /// | Plot | kind8 (PlotOp), [Pick.. but Visit: var16], operand (plot; At: the object), [Plant: operand (crop)] | M6a K2: world::plot_op(); var = its answer (Pick: the items picked, the script gives them; K3 At: the object's plot, kNoPlot without one) |
 /// | Boxes | kind8 (BoxesOp), var16 | C16: var = boxes::hatched() / free() / current() |
-/// | Dex | kind8 (DexOp), regional8 (1: the regional list), [not EnableNational: var16 (Raise: kNoVar without a result)], [SeenSpecies / CaughtSpecies: operand (species)], [Param / Area / Number / Shown / HeldItem / HeldChance: operand (Param, Area, Shown, HeldItem, HeldChance: the entry; Number: the dex), operand (Param: the parameter; Area: the area; Number: the entry; Shown: the parameter or function; HeldItem, HeldChance: the item's index)], [Tier: operand (the entry), operand (the area), operand (the method, -1 any)], [Raise: operand (the entry), operand (the save parameter), operand (the amount)], [ResearchPoints / ResearchLevel: operand (the entry)] | C21: dex::count() / species() / complete() / national() into var; EnableNational: dex::enable_national(); D-45: dex::param() / in_area() / number() into var; D-51: dex::tier() / shown() / held_item() / held_chance() into var; D-52: Raise: dex::raise() (its new value into var, when given); ResearchPoints / ResearchLevel: dex::research_points() / research_level() into var |
+/// | Dex | kind8 (DexOp), regional8 (1: the regional list), [not EnableNational: var16 (Raise: kNoVar without a result)], [SeenSpecies / CaughtSpecies: operand (species)], [Param / Area / Number / Shown / HeldItem / HeldChance: operand (Param, Area, Shown, HeldItem, HeldChance: the entry; Number: the dex), operand (Param: the parameter; Area: the area; Number: the entry; Shown: the parameter or function; HeldItem, HeldChance: the item's index)], [Tier: operand (the entry), operand (the area), operand (the method, -1 any)], [Raise: operand (the entry), operand (the save parameter), operand (the amount)], [ResearchPoints / ResearchLevel: operand (the entry)], [InSubregion / InRegion / InWorld: operand (the entry), operand (the level's index)] | C21: dex::count() / species() / complete() / national() into var; EnableNational: dex::enable_national(); D-45: dex::param() / in_area() / number() into var; D-51: dex::tier() / shown() / held_item() / held_chance() into var; D-52: Raise: dex::raise() (its new value into var, when given); ResearchPoints / ResearchLevel: dex::research_points() / research_level() into var; InSubregion / InRegion / InWorld: dex::in_level() into var |
 /// | Save | var16 | C25: port::save_open(), then port::save_poll() each frame while it waits; var = 1 saved, 0 not |
 /// | SetMetatiles | operand (behavior), operand (metatile), operand (solid) | C27: world::set_metatiles(): until the next map, without drawing |
 /// | FlickerMetatile | operand x, operand y, operand (first), operand (second), operand (times), operand (frames), operand (solid) | C27: world::flicker_metatile(); the script goes on at once |
@@ -267,6 +267,9 @@ enum class Query : uint8_t
    Vehicle,   ///< C18: the walker's vehicle class index (0 on foot; the index `vehicle N;` sets).
    DynamicWarpMap,   ///< C26: the dynamic warp's map index (world::warp_map(); 65535 for none).
    PlayerId,   ///< C30: the player's id number (world::player_id(); 0 by default, as the engine keeps none of its own).
+   WorldIndex,   ///< The shown map's world in the world tree (world_ids.h WORLD_...; 255 for none: capsule/map/world_tree.h).
+   RegionIndex,   ///< The shown map's region (world_ids.h REGION_...; 255 for none).
+   SubregionIndex,   ///< The shown map's subregion (world_ids.h SUBREGION_...; 255 for none).
    NUM_QUERIES   ///< Number of queries.
 };
 
@@ -679,6 +682,9 @@ enum class DexOp : uint8_t
    Raise,   ///< D-52: adds to a bestiary entry's save parameter, kept in its range (`dex raise <entry> <param> [<amount>] [-> var(v)];`; amount 1 by default; v: the new value).
    ResearchPoints,   ///< D-52: a bestiary entry's research points (`dex research points <entry> -> var(v);`).
    ResearchLevel,   ///< D-52: a bestiary entry's research level (`dex research level <entry> -> var(v);`).
+   InSubregion,   ///< Whether a bestiary entry's habitat lists an area in a subregion of the worlds tree (`dex in subregion <entry> <subregion> -> var(v);`).
+   InRegion,   ///< Whether its habitat lists an area in a region (`dex in region <entry> <region> -> var(v);`).
+   InWorld,   ///< Whether its habitat lists an area in a world (`dex in world <entry> <world> -> var(v);`).
    NUM_DEX_OPS   ///< Number of kinds.
 };
 

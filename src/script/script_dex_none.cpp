@@ -50,6 +50,14 @@ CAPSULE_WEAK int32_t in_area(int32_t entry, int32_t area)
    return 0;
 }
 
+CAPSULE_WEAK int32_t in_level(int32_t entry, int32_t level, int32_t index)
+{
+   (void)entry;
+   (void)level;
+   (void)index;
+   return 0;
+}
+
 CAPSULE_WEAK int32_t number(int32_t dex, int32_t entry)
 {
    (void)dex;

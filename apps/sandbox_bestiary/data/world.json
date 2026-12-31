@@ -18,6 +18,18 @@
   "cave": "maps/cave.json",
   "house": "maps/house.json"
  },
+ "worlds": [
+  {"name": "valley", "regions": [
+   {"name": "lowlands", "subregions": [
+    {"name": "east_meadow", "maps": ["meadow_east"]},
+    {"name": "west_meadow", "maps": ["meadow_west"]},
+    {"name": "waters", "maps": ["pond", "house"]}
+   ]},
+   {"name": "highlands", "subregions": [
+    {"name": "caves", "maps": ["cave"]}
+   ]}
+  ]}
+ ],
  "start": {
   "map": "meadow_east",
   "x": 1,

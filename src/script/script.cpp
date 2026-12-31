@@ -725,7 +725,7 @@ Outcome execute_port(Context& c, Op op, const uint8_t* p, const uint8_t* base)
       // C21: kind8, regional8, [not EnableNational: var16], [SeenSpecies / CaughtSpecies: operand (species)];
       // D-45: [Param / Area / Number / HeldItem / HeldChance: operand, operand]; D-51: [Shown: operand, operand],
       // [Tier: three operands]; D-52: [Raise: three operands (its var kNoVar without a result)], [ResearchPoints /
-      // ResearchLevel: operand]
+      // ResearchLevel: operand]; [InSubregion / InRegion / InWorld: operand, operand]
       const auto kind = static_cast<DexOp>(*p++);
       const bool regional = *p++ != 0;
       if (kind == DexOp::EnableNational)
@@ -740,8 +740,10 @@ Outcome execute_port(Context& c, Op op, const uint8_t* p, const uint8_t* base)
                        kind == DexOp::ResearchLevel;
       const int32_t species = one ? operand(p) : 0;   // the species, or the entry (ResearchPoints / ResearchLevel)
       const bool three = kind == DexOp::Tier || kind == DexOp::Raise;
+      // the habitat by level of the worlds tree: an entry and a level's index
+      const bool level = kind == DexOp::InSubregion || kind == DexOp::InRegion || kind == DexOp::InWorld;
       const bool two = kind == DexOp::Param || kind == DexOp::Area || kind == DexOp::Number || kind == DexOp::Shown ||
-                       kind == DexOp::HeldItem || kind == DexOp::HeldChance || three;
+                       kind == DexOp::HeldItem || kind == DexOp::HeldChance || three || level;
       const int32_t first = two ? operand(p) : 0;
       const int32_t second = two ? operand(p) : 0;
       const int32_t third = three ? operand(p) : 0;
@@ -792,6 +794,15 @@ Outcome execute_port(Context& c, Op op, const uint8_t* p, const uint8_t* base)
          break;
       case DexOp::ResearchLevel:
          answer = dex::research_level(species);
+         break;
+      case DexOp::InSubregion:
+         answer = dex::in_level(first, dex::kLevelSubregion, second);
+         break;
+      case DexOp::InRegion:
+         answer = dex::in_level(first, dex::kLevelRegion, second);
+         break;
+      case DexOp::InWorld:
+         answer = dex::in_level(first, dex::kLevelWorld, second);
          break;
       case DexOp::EnableNational:
       case DexOp::NUM_DEX_OPS:

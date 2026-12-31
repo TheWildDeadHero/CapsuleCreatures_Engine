@@ -78,11 +78,23 @@ const FlightPointInfo* flight_point(uint8_t point);
 /// @return true when its flag is set
 bool recorded(uint8_t point);
 
+/// Whether the flight menu lists a flight point now: it is recorded and the shown map's flight menu scope holds it
+/// (flight_listed()).
+/// @param point  index
+/// @return true when the menu lists it
+bool listed(uint8_t point);
+
+/// Whether the shown map's flight menu scope holds a flight point (the world tree's flight_menu rule,
+/// capsule/map/world_tree.h). Weak: true for every point; the overworld runner answers from the world tree.
+/// @param point  the point's record
+/// @return true when the menu may list it
+bool flight_listed(const FlightPointInfo& point);
+
 /// Records a flight point (sets its flag).
 /// @param point  index
 void record(uint8_t point);
 
-/// Opens the flight menu: the recorded points' labels, a page at a time (nothing opens without one: the poll
+/// Opens the flight menu: the listed points' labels (listed()), a page at a time (nothing opens without one: the poll
 /// answers kNoFlight at once).
 void menu_open();
 

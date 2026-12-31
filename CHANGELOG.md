@@ -5,6 +5,32 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Worlds, regions and subregions** ([Data formats](docs/DATA_FORMATS.md#worlds-regions-and-subregions)): the
+  world manifest's optional `"worlds"` tree puts every map in exactly one subregion of a region of a world, and each
+  level gives its maps rules in four groups: field rules (`can_run`, `darkness`, `tags`, `escape_point`,
+  `flight_menu`), encounters (`encounters`), battle rules (`rule_modules`) and presentation (`location`, `kind`,
+  `transition`, `fade_rules`). A map's own value wins, then its subregion's, region's and world's; tags join unless
+  a level replaces them; rule modules list world to map, each once; fade rules are tried nearest level first. The
+  values resolve at build time (`tools/world_tree.py`; `--explain` shows where each comes from), so a world without
+  a tree builds exactly as before. With one the ROM gains the per-map subregion index and the subregion / region /
+  world tables (`capsule/map/world_tree.h`: `subregion_of()`, `region_of()`, `world_of()`, `current_*()`,
+  `module_on()`), `world_ids.h` gains `WORLD_` / `REGION_` / `SUBREGION_` / `RULE_MODULE_` ids, the flight menu lists
+  only the points its map's scope keeps, and scripts read the shown map's levels (`world_index`, `region_index`,
+  `subregion_index`; `world(Name)`, `region(Name)`, `subregion(Name)`). The map sandbox's world has two regions.
+- **Advanced configuration** in the world manifest (`"advanced"`, `tools/display_names.py`): with
+  `"duplicate_display_names": true` two locations, or two worlds / regions / subregions, may show the same name;
+  without it a repeated shown name is a build error naming both (internal names always stay unique). Levels gain an
+  optional `"label"` (the name a player sees).
+- **A map's own flight menu scope, warp transition and fade rules** (advanced configuration, worlds with a tree):
+  map keys `flight_menu`, `transition` and `fade_rules` win over the map's levels as every other rule does; its fade
+  rules are tried first for warps leaving it. The per-map tables are emitted only when a map gives its own.
+- **The rule module cap is one setting**: `capsule::world_tree::kRuleModuleBits` (32) picks the mask type
+  (`RuleModuleMask`), `tools/world_tree.py` reads it, and the generated tables `static_assert` against it.
+- **Bestiary areas under the worlds tree**: each area sits under the nearest level holding all its maps (an area
+  spanning two worlds is refused); the habitat rolls up by level (`bestiary::in_subregion()`, `in_region()`,
+  `in_world()`, `area_place()`; scripts `dex in subregion|region|world <entry> <level> -> var(v);`), and a dex may be
+  a level's (`"scope": {"region": NAME}`, `"entries": "habitat"`: every entry living there; `dex_scope()`). The
+  bestiary sandbox's world has a tree and its page shows the regions an entry lives in.
 - **Contacts and calls** ([Battle](docs/BATTLE.md#contacts-and-calls)): a structure's `"calls"` keeps creatures in
   contact lists outside the party and the boxes, and declares the ways to reach them. A list says how many it holds
   and what may join it. A call method is outgoing (a script places it) or incoming (a contact calls while the player

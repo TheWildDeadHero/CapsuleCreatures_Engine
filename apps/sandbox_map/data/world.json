@@ -160,6 +160,29 @@
     "showcase": "maps/showcase.json",
     "hut": "maps/hut.json"
   },
+  "worlds": [
+    {
+      "name": "sandbox",
+      "regions": [
+        {
+          "name": "surface",
+          "rules": {"field": {"escape_point": true}},
+          "subregions": [
+            {"name": "park", "rules": {"presentation": {"location": "park"}}, "maps": ["showcase"]},
+            {"name": "hut", "rules": {"field": {"escape_point": false}}, "maps": ["hut"]},
+            {"name": "meadow", "rules": {"presentation": {"location": "meadow"}}, "maps": ["meadow"]}
+          ]
+        },
+        {
+          "name": "underground",
+          "rules": {"field": {"darkness": 3, "tags": ["dark"]}, "presentation": {"location": "cave"}},
+          "subregions": [
+            {"name": "echo_cave", "maps": ["cave"]}
+          ]
+        }
+      ]
+    }
+  ],
   "start": {
     "map": "showcase",
     "x": 5,
