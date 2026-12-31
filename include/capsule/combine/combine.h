@@ -197,6 +197,14 @@ int32_t fee_of(uint8_t method, const monster::Record* const* inputs, uint8_t cou
 /// @return the value (0 to the highest fee)
 int32_t stay_value(uint16_t expr, const monster::Record& rec, const Stay& stay);
 
+/// The value of one of the calls' expressions (capsule/call/call.h).
+/// @param expr    its id (rules::combine_value())
+/// @param callee  the contact's record (the expressions' `callee`)
+/// @param caller  the party member's (their `caller`), or nullptr
+/// @param call    the call
+/// @return the value (0 to the most an expression gives)
+int32_t call_value(uint16_t expr, const monster::Record& callee, const monster::Record* caller, const Call& call);
+
 /// Where a Combination stands.
 enum class Stage : uint8_t
 {

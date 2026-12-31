@@ -177,7 +177,7 @@ class FixtureTests(unittest.TestCase):
       r = sl.layout(BATTLE, bestiary=MANIFEST)
       self.assertEqual(r["sections"]["bestiary"], bc.save_section_bytes(self.b))
       self.assertNotIn("bestiary", sl.layout(BATTLE)["sections"])
-      self.assertEqual(sl.SECTIONS.index("bestiary"), len(sl.SECTIONS) - 1)
+      self.assertEqual(sl.SECTIONS[-2:], ("bestiary", "contacts"))
 
    def test_emitters(self) -> None:
       """!The source defines data(); the ids name parameters, choices, flags, dexes, areas and entries."""

@@ -226,6 +226,23 @@ result waits, the method's odds over them, the result into the party),
 `nursery name <member> -> var(v);` (waits; v = 1 when named). With eggs the
 implicit variable egg_member (u8, map) holds the party slot of the egg that
 hatched, and the structure's eggs.hatch_script names the script run for it.
+Contacts, capsule/script/contact_port.h: the battle manifest's contact lists and call
+methods (structure `calls`). About a list: `contact pick LIST -> var(v);` (the
+contacts' menu; waits; v = the contact + 1, 0 backed out), `contact count LIST ->
+var(v);`, `contact add LIST <member> -> var(v);` (a party member joins it),
+`contact meet LIST <species> <level> -> var(v);` (a new creature joins it),
+`contact drop LIST <c> -> var(v);` (contact c, from 0, leaves for good), `contact
+waiting LIST -> var(v);` (the first that arrived + 1, 0 none), `contact take LIST ->
+var(v);` (it joins the party), `contact species|calls LIST <c> -> var(v);` and
+`contact role LIST <c> ROLE -> var(v);` (add, meet, drop and take: v = 1 when
+done). About a method: `contact status|odds|fee METHOD <c> -> var(v);` (status:
+capsule::call::Standing, 0 a call may be made), `contact call METHOD <c> [pay
+var(money)] -> var(v);` and, for one whose contacts call, `contact ringing METHOD ->
+var(v);` (the contact + 1, 0 none) and `contact answer|ignore METHOD -> var(v);`
+(call, answer, ignore: v = capsule::call::Answer: 0 no call was made, 1 answered,
+2 not answered, 3 not enough money). With contact lists the implicit variables
+call_method and call_contact (u8, map) hold the method's index and the contact of
+the event a script of the structure's calls.scripts (ring, arrive, lose) runs for.
 D-36 package 2 C1, encounters with parties and battles (capsule/script/battle_port.h):
 `encounter clear;` empties the encounter record;
 `encounter set a|b|c|current <party> <obj> [beaten flag(f)] [intro <text>]
@@ -492,8 +509,26 @@ NURSERY_WORD = "nursery"
 NURSERY_IN_WORD = "in"
 ## On a nursery statement's kind: the nursery's index follows it (capsule::script::kNurseryNamed).
 NURSERY_NAMED = 0x80
-## The word before a withdraw's money variable.
+## The word before the money variable of a withdraw or a contact call.
 PAY_WORD = "pay"
+## The statement word of the contacts (`contact KIND LIST ...` and `contact KIND METHOD ...`; `call` runs a script).
+CONTACT_WORD = "contact"
+## Their kinds in capsule::script::ContactOp order.
+CONTACT_KINDS = VM.words("ContactOp")
+## The contact kinds about a call method (the others name a contact list).
+CONTACT_METHOD_KINDS = ("status", "odds", "fee", "call", "ringing", "answer", "ignore")
+## The contact kinds about a call a contact makes.
+CONTACT_INCOMING_KINDS = ("ringing", "answer", "ignore")
+## The contact kinds with operands after the name, and how many (a contact's place, a party member, or a species and
+## a level).
+CONTACT_OPERANDS = {"add": 1, "meet": 2, "drop": 1, "species": 1, "calls": 1, "role": 1, "status": 1, "odds": 1,
+                    "fee": 1, "call": 1}
+## The contact kind that reads a record role (named after its operand).
+CONTACT_ROLE_KIND = "role"
+## The contact kind that may pay a fee.
+CONTACT_CALL_KIND = "call"
+## The contact kind that waits (the contacts' menu).
+CONTACT_WAITING = ("pick",)
 
 # --- Encounters with parties and battles (D-36 package 2 C1, capsule/script/battle_port.h) ---
 ## The statement word of the encounter record.
@@ -1139,6 +1174,31 @@ def egg_source() -> str:
    """
    from battlec.nursery import EGG_MEMBER_VAR
    return f"var {EGG_MEMBER_VAR} : u8 map;\n"
+
+
+def load_calls(path: str | PathLike[str]) -> dict[str, Any]:
+   """!The names of a battle manifest's contact lists, call methods and event scripts (the battle compiler checks the
+   rest).
+   @param path  the battle manifest
+   @return tools/battlec/call.py call_names() result
+   @throws ScriptError when it cannot be read
+   """
+   from battlec.call import call_names
+   from battlec.common import ManifestError
+   from battlec.manifest import read_battle
+   try:
+      b, st_path = read_battle(Path(path), None, [])
+      return call_names(b, st_path.name)
+   except ManifestError as e:
+      raise ScriptError(f"cannot read the calls of {path}: {e}") from None
+
+
+def call_source() -> str:
+   """!The implicit declarations of the contacts: what an event's script is about.
+   @return the source
+   """
+   from battlec.call import CALL_CONTACT_VAR, CALL_METHOD_VAR
+   return f"var {CALL_METHOD_VAR} : u8 map;\nvar {CALL_CONTACT_VAR} : u8 map;\n"
 
 
 def step_effect_source(effects: Sequence[Mapping[str, Any]]) -> str:
@@ -2102,6 +2162,31 @@ class Parser:
       return Node("party", t, kind=kind, hatched=hatched, move=move, result=result, species=species, given=given,
                   level=level, item=item)
 
+   def contact_statement(self, t: Token) -> Node:
+      """!Parses a contact statement: `contact KIND NAME [<operand> ...] [ROLE] [pay var(money)] -> var(v);` (NAME: a
+      contact list, or a call method for CONTACT_METHOD_KINDS).
+      @param t  the statement's first token (the contact word)
+      @return its node
+      """
+      self.take()
+      kind = self.take().text
+      name = self.name("a call method name" if kind in CONTACT_METHOD_KINDS else "a contact list name").text
+      args = [self.operand() for _k in range(CONTACT_OPERANDS.get(kind, 0))]
+      role = role_name = money = None
+      if kind == CONTACT_ROLE_KIND:
+         if self.peek().kind == "number":
+            role = self.number()[0]
+         else:
+            role_name = self.name("a role name or ID").text
+      if kind == CONTACT_CALL_KIND and self.accept(PAY_WORD):
+         money = self.var_ref().text
+      if not self.accept("->"):
+         raise self.error(f"contact {kind} needs -> var(v)", t)
+      result = self.var_ref().text
+      self.expect(";")
+      return Node("contact", t, kind=kind, name=name, args=args, role=role, role_name=role_name, money=money,
+                  result=result)
+
    def encounter_statement(self, t: Token) -> Node:
       """!Parses an encounter statement (D-36 package 2 C1): `encounter clear|music|mark|continue|after;`,
       `encounter set a|b|c|current <party> <object> [beaten flag(F)] [intro|defeat|cannot <text>]
@@ -2553,6 +2638,8 @@ class Parser:
          n = self.var_ref()
          self.expect(";")
          return Node("nursery", t, kind=kind, arg=arg, where=where, money=money, result=n.text)
+      if self.at(CONTACT_WORD) and nxt.text in CONTACT_KINDS:
+         return self.contact_statement(t)
       if self.at(COMBINE_WORD) and nxt.text in COMBINE_WORDS:
          # Combine KIND NAME [(<member>, ...) [at <n>]] -> var(v);
          self.take()
@@ -3349,6 +3436,8 @@ class Compiler:
       self.step_effects = []
       ## The battle manifest's eggs and nursery (load_eggs()).
       self.eggs = {"eggs": False, "nursery": False, "nurseries": [], "texts": [], "hatch_script": None}
+      ## The battle manifest's contact lists and call methods (load_calls()).
+      self.calls = {"lists": [], "methods": [], "scripts": {}, "texts": []}
       ## Where their implicit declarations come from (diagnostics).
       self.step_effect_file = ""
       ## Where the field actions implicit declarations come from (diagnostics).
@@ -3516,6 +3605,7 @@ class Compiler:
          self.step_effects = load_step_effects(self.base / m["battle"])
          self.step_effect_file = f"{m['battle']}: step_effects"
          self.eggs = load_eggs(self.base / m["battle"])
+         self.calls = load_calls(self.base / m["battle"])
       if m.get("bestiary") is not None and not isinstance(m["bestiary"], str):
          raise ScriptError("bestiary must name the game's bestiary manifest")
       bestiary = self.bestiary_path or (self.base / m["bestiary"] if m.get("bestiary") else None)
@@ -4783,6 +4873,10 @@ class Compiler:
          if s["kind"] in NURSERY_WAITING:
             ctx["waits"] = True
          return True
+      if k == "contact":
+         self.contact_emit(e, s)
+         ctx["waits"] = ctx["waits"] or s["kind"] in CONTACT_WAITING
+         return True
       if k == "combine":
          # A combination method of the battle manifest's structure (capsule/script/combine_port.h)
          methods = [m["name"] for m in self.combine_methods]
@@ -5248,6 +5342,37 @@ class Compiler:
          e.u16(self.var_id(s["result"], s) if s["result"] is not None else NO_VAR)
       return kind not in ENCOUNTER_LEAVING
 
+   def contact_emit(self, e: Emitter, s: Node) -> None:
+      """!Emits a contact statement (the battle manifest's contact lists; capsule/script/contact_port.h).
+      @param e  emitter
+      @param s  the statement
+      @return None
+      """
+      kind = s["kind"]
+      about = "methods" if kind in CONTACT_METHOD_KINDS else "lists"
+      names = [m["name"] for m in self.calls["methods"]] if about == "methods" else self.calls["lists"]
+      index = names.index(s["name"]) if s["name"] in names else 0
+      if s["name"] not in names:
+         what = "call method" if about == "methods" else "contact list"
+         self.err(f"contact {kind}: {s['name']!r} is not a {what} of the battle manifest's structure "
+                  f"({', '.join(names) or 'none: the manifest needs its battle with calls'})", s)
+      elif about == "methods":
+         incoming = self.calls["methods"][index]["incoming"]
+         if incoming and kind == CONTACT_CALL_KIND:
+            self.err(f"contact {kind} {s['name']}: its contacts call the player (direction incoming)", s)
+         if not incoming and kind in CONTACT_INCOMING_KINDS:
+            self.err(f"contact {kind} {s['name']}: the player calls with it (direction outgoing)", s)
+      e.op("Contact")
+      e.u8(CONTACT_KINDS.index(kind))
+      e.u8(index)
+      for arg in s["args"]:
+         self.emit_operand(e, arg)
+      if kind == CONTACT_ROLE_KIND:
+         e.u8(self.role_ref(s)[0])
+      if kind == CONTACT_CALL_KIND:
+         e.u16(self.var_id(s["money"], s) if s["money"] is not None else NO_VAR)
+      e.u16(self.var_id(s["result"], s))
+
    def role_ref(self, s: Node) -> tuple[int, tuple[int, int] | None]:
       """!The role a role statement names: a role name, a constant, or a role ID.
       @param s  the role_get / role_set node
@@ -5454,6 +5579,14 @@ class Compiler:
          stamp(implicit, egg_file)
          files.append((egg_file, implicit))
          self.used.add(("var", EGG_MEMBER_VAR))
+      # What the scripts of the contacts' events are about
+      if self.calls["lists"]:
+         from battlec.call import CALL_CONTACT_VAR, CALL_METHOD_VAR
+         call_file = f"{self.step_effect_file.split(':')[0]}: calls"
+         implicit = Parser(call_source(), call_file).file_items()
+         stamp(implicit, call_file)
+         files.append((call_file, implicit))
+         self.used |= {("var", CALL_METHOD_VAR), ("var", CALL_CONTACT_VAR)}
       # The flags and variables the world's override sets persist through (the field reads them)
       self.used |= {(kind, name) for kind, name in (self.world_field or {}).get("override_persist", [])}
       for _, items in files:
@@ -5616,7 +5749,7 @@ class Compiler:
          "field_actions": self.field_action_records(), "field_action_refs": self.field_action_ref_records(),
          "flight_points": self.flight_point_records(), "field_action_vars": self.field_action_var_ids(),
          "step_effects": self.step_effect_records(), "step_vars": self.step_var_ids(),
-         "hatch": self.hatch_record(),
+         "hatch": self.hatch_record(), "calls": self.call_record(),
       }
       return self
 
@@ -5677,6 +5810,22 @@ class Compiler:
          script = self.script_ids.get(name, NO_SCRIPT_ID)
       return script, self.var_ids.get(EGG_MEMBER_VAR, NO_VAR)
 
+   def call_record(self) -> tuple[list[int], int, int] | None:
+      """!The bank's contact members: the events' scripts and the variables they read.
+      @return (per event its ScriptId or NO_SCRIPT_ID, the VarIds of call_method and call_contact), or None without
+              contact lists
+      """
+      from battlec.call import CALL_CONTACT_VAR, CALL_METHOD_VAR, EVENTS
+      if not self.calls["lists"]:
+         return None
+      scripts = []
+      for event in EVENTS:
+         name = self.calls["scripts"].get(event)
+         if name is not None and name not in self.script_ids:
+            self.err(f"calls: the {event} script {name!r} is not declared")
+         scripts.append(self.script_ids.get(name, NO_SCRIPT_ID))
+      return scripts, self.var_ids.get(CALL_METHOD_VAR, NO_VAR), self.var_ids.get(CALL_CONTACT_VAR, NO_VAR)
+
    def step_var_ids(self) -> dict[str, int]:
       """!The VarIds of the step effects' member and outcome variables (NO_VAR where absent).
       @return {"member", "outcome"}
@@ -5728,7 +5877,7 @@ class Compiler:
       from battlec.combine import expression_texts
       from battlec.field import game_refs
       return game_refs(self.field_actions, [*expression_texts([m["source"] for m in self.combine_methods]),
-                                            *self.eggs["texts"]])
+                                            *self.eggs["texts"], *self.calls["texts"]])
 
    def field_action_ref_records(self) -> list[tuple[int, int, str]]:
       """!The flags and variables the battle data's expressions read (capsule::script::FieldActionRef, in
@@ -5861,7 +6010,8 @@ class Compiler:
             return name
          names = (strs("kScriptNames", r["names"]), strs("kFlagNames", r["flag_names"]),
                   strs("kVarNames", r["var_names"]))
-      stats = self.stat_initializer(L)
+      calls = self.call_initializer()
+      stats = self.stat_initializer(L, bool(calls))
       vm_flags = [f"    {self.vm_flags},"] if self.vm_flags or stats else []   # Bank::vm_flags
       object_base = [f"    {self.object_base},"] if self.object_base or vm_flags else []   # Bank::object_base
       hatch = self.hatch_initializer(bool(object_base))
@@ -5888,17 +6038,30 @@ class Compiler:
             *object_base,
             *vm_flags,
             *stats,
+            *calls,
             "};", "", "} // namespace capsule::script", ""]
       return "\n".join(L)
 
-   def stat_initializer(self, out: list[str]) -> list[str]:
+   def call_initializer(self) -> list[str]:
+      """!The Bank's contact members (the events' scripts, the variables they read); nothing for a bank without contact
+      lists.
+      @return the initializer lines
+      """
+      calls = self.result["calls"]
+      if calls is None:
+         return []
+      scripts, method, contact = calls
+      return [f"    {{{', '.join(f'0x{x:04X}' for x in scripts)}}}, 0x{method:04X}, 0x{contact:04X},"]
+
+   def stat_initializer(self, out: list[str], forced: bool = False) -> list[str]:
       """!G2: the Bank's statistics members (the table, the counters, the count), with their arrays appended to the
       anonymous namespace part; nothing for a bank without stats (its initializer stays as from an older version).
-      @param out  the lines so far, inside the anonymous namespace (the arrays are appended)
+      @param out     the lines so far, inside the anonymous namespace (the arrays are appended)
+      @param forced  emit them even without stats (members follow them in the initializer)
       @return the initializer lines
       """
       if not self.stat_table:
-         return []
+         return ["    nullptr, nullptr, 0,"] if forced else []
       out.append("const StatInfo kStats[] = {")
       for name, (key, most, flags) in zip(self.stats, self.stat_table):
          out.append(f"    {{0x{key:08X}u, 0x{most:08X}u, {flags}, {{0, 0, 0}}}},   // {name}")

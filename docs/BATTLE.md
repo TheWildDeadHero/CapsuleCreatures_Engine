@@ -1268,3 +1268,114 @@ from one nursery to several loads its older saves: the one nursery's records are
 the first one's. After a nursery was renamed, removed or made smaller, its
 records move to free slots, the first nursery's first; a save whose records do
 not all fit is refused, and nothing is lost silently.
+
+## Contacts and calls
+
+A structure's `calls` section keeps creatures outside the party and the boxes
+and gives the player ways to reach them. The engine knows no phones, letters or
+whistles: a contact list, a call method and every number, condition and word in
+them are the game's. The section names the lists, the methods and the scripts
+its events start:
+
+```json
+"calls": {
+    "lists": [
+        {"name": "book", "label": "Book", "capacity": 20, "accepts": "callee.bond >= 50 && alike < 2"}
+    ],
+    "methods": [
+        {"name": "ask", "label": "Ask", "list": "book",
+         "requires": "callee.bond >= 20 && !flag.line_cut",
+         "odds": {"value": "callee.bond + caller.level", "out_of": 255},
+         "fee": {"value": "callee.level * 10"},
+         "arrives": {"after": "200 - callee.level", "odds": {"value": 90}},
+         "rest": 500,
+         "changes": {"answered": [{"role": "bond", "value": "callee.bond + 2"}],
+                     "unanswered": [{"role": "bond", "value": "callee.bond - 5"}]}},
+        {"name": "knock", "label": "Knock", "list": "book", "direction": "incoming",
+         "check": "call_check", "odds": {"value": "callee.bond", "out_of": 1000}}
+    ],
+    "scripts": {"ring": "call_rings", "arrive": "call_arrives", "lose": "call_lost"}
+}
+```
+
+A contact is a whole creature record: what it is called for later is what it was
+when it joined, with the changes its calls made.
+
+| A list's key | What it says |
+| --- | --- |
+| `name` | Lower-case letters, digits and `_`, up to 24. Scripts and the save find the list by it |
+| `label` | What menus show, up to 16 letters (default: the name) |
+| `capacity` | The contacts it holds, up to 254. All lists together hold at most 128 on the GBA and 512 elsewhere |
+| `accepts` | A condition on the creature that would join (`callee`). An egg never joins |
+
+| A method's key | What it says |
+| --- | --- |
+| `name`, `label` | As a list's |
+| `list` | The contact list it reaches |
+| `direction` | `outgoing` (default): a script places the call. `incoming`: a contact calls |
+| `check` | Incoming only: the step effect whose runs may make a contact call |
+| `requires` | A condition: without it the contact can neither be called nor call |
+| `odds` | `{"value", "out_of"}`: the chance that a call is answered, or that one comes (default: always; `out_of` 100) |
+| `fee` | Outgoing only, `{"value"}`: what an answered call costs. An unanswered one is free |
+| `arrives` | An answered contact sets out, is due `after` that many steps, and by its `odds` arrives or is lost |
+| `rest` | The steps after a call, answered or not, until the contact takes part in another |
+| `changes` | What a call writes into the contact's record: lists of `{"role", "value"}` for `answered`, `unanswered`, `arrived` and `lost`. The roles are the structure's own stored ones, of one value each |
+
+Every value is a plain number or an expression of the ruleset language. It reads
+`callee.` (the contact) and `caller.` (the party's first member that is not an
+egg): the level, the species and its fields, the type, the stats, the moves and
+the record's roles, as a combination's conditions read an ingredient's. Besides
+those it reads `calls` (the answered calls with this contact), `contacts` (how
+many the list holds), `alike` (how many of them are of the same species),
+`coming` (how many are on their way), the context values, and `flag.` and
+`var.`. Expressions draw nothing, so what a menu shows of a call stays true:
+only `odds` are chances. An answered call counts before its changes are made,
+and a later change reads the ones before it.
+
+**Outgoing calls.** A script places the call. When the contact is free, the
+condition holds and the money covers the fee, the odds are drawn. An answered
+call takes the fee, counts, makes its changes and sends the contact on its way
+when the method has `arrives`.
+
+**Incoming calls.** Each run of the `check` step effect picks one of the contacts
+that could call and draws the method's odds. A hit rings until a script answers
+or ignores it. One call rings at a time, and a call that rings is not saved.
+
+**Arrivals.** The way there and the rest count the player's steps. A contact that
+arrived waits in its list until a script takes it into the party, its health and
+other resources full. One that is lost stays a contact and can be called again.
+
+**Events.** `ring`, `arrive` and `lose` start the game's scripts, one after the
+other. They read which call it was from the variables `call_method` (0 for the
+first method) and `call_contact` (the contact's place in its list, from 0),
+which the engine declares.
+
+In scripts, with `<c>` a contact's place from 0:
+
+| Statement | Its value |
+| --- | --- |
+| `contact pick LIST -> var(v);` | A menu of the list: the contact picked + 1, or 0 |
+| `contact count LIST -> var(v);` | The contacts it holds |
+| `contact add LIST <member> -> var(v);` | A party member becomes a contact: 1, or 0 when it cannot (an egg, a refused one, no room, the last one that can battle) |
+| `contact meet LIST <species> <level> -> var(v);` | A new creature becomes a contact: 1, or 0 |
+| `contact drop LIST <c> -> var(v);` | It leaves for good: 1, or 0. The ones after it move up |
+| `contact species LIST <c> -> var(v);`, `contact calls LIST <c> -> var(v);` | Its species index, its answered calls |
+| `contact role LIST <c> ROLE -> var(v);` | A role of its record |
+| `contact waiting LIST -> var(v);` | The first one that arrived + 1, or 0 |
+| `contact take LIST -> var(v);` | That one joins the party: 1, or 0 |
+| `contact status METHOD <c> -> var(v);` | 0 it can be called, 1 no such contact, 2 on its way, 3 arrived, 4 it rests, 5 the condition does not hold |
+| `contact odds METHOD <c> -> var(v);`, `contact fee METHOD <c> -> var(v);` | What a call would have and cost |
+| `contact call METHOD <c> [pay var(money)] -> var(v);` | Places the call: 0 not made, 1 answered, 2 not answered, 3 too little money. Without `pay` it is free |
+| `contact ringing METHOD -> var(v);` | The contact that calls + 1, or 0 |
+| `contact answer METHOD -> var(v);`, `contact ignore METHOD -> var(v);` | Ends the call that rings: 1 answered, 2 ignored, 0 none of this method |
+
+In C++ the same is `capsule/call/call.h`, with `CALL_LIST_BOOK` and
+`CALL_METHOD_ASK` in `battle_ids.h`. A game with its own menus replaces the
+functions of `capsule/script/contact_port.h`.
+
+The save image keeps the lists in a section of their own, by name, with each
+contact's record, calls, rest and way. After a list was renamed, removed or made
+smaller, its contacts move to free places, the first list's first; a save with
+more contacts than the build holds is refused. A contact on its way by a method
+that is gone is free again. A structure without `calls` generates, links and
+saves nothing of it.

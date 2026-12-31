@@ -5,6 +5,20 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Contacts and calls** ([Battle](docs/BATTLE.md#contacts-and-calls)): a structure's `"calls"` keeps creatures in
+  contact lists outside the party and the boxes, and declares the ways to reach them. A list says how many it holds
+  and what may join it. A call method is outgoing (a script places it) or incoming (a contact calls while the player
+  walks), and says when it can be made, its odds, its fee, how long the contact rests, whether it sets out and arrives
+  after some steps, and what each outcome writes into the contact's record: all expressions over the contact, the
+  party's first member, the calls so far, the context values, flags and variables. `"scripts"` names what starts when
+  a call rings and when a contact arrives or is lost. The engine names no device: that is the game's.
+  - Scripts: the statement `contact` (`pick`, `count`, `add`, `meet`, `drop`, `species`, `calls`, `role`, `waiting`,
+    `take`, `status`, `odds`, `fee`, `call`, `ringing`, `answer`, `ignore`). C++: `capsule/call/call.h`, and
+    `capsule/script/contact_port.h` for a game's own menus.
+  - Saves: a new Contacts section, only in games with contact lists; every other game's saves keep their bytes.
+    Contacts whose list is gone or smaller move to free places and count in `Notes::moved_records`.
+  - Platforms hold 4 lists, 16 methods and 128 contacts on the GBA, 8, 32 and 512 elsewhere. The storage is as large
+    as the game's lists. ctest `call_tests`, `battle_calls_tests`.
 - **Several nurseries** ([Battle](docs/BATTLE.md#nurseries)): a structure may name a list of `"nurseries"` instead of
   its one `"nursery"`, each with its own slots, method, step effect, odds scale, experience and fee. `"gain"` and
   `"fee"` may be the nursery's own expression (`{"value": ...}`) over the held record instead of the ruleset's

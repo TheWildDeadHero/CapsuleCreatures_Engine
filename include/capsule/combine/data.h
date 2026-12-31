@@ -470,6 +470,13 @@ struct Stay
    int32_t slot;            ///< Its slot.
 };
 
+/// A call as its expressions read it, besides the two records (call.py CALL_PARTS; capsule/call/call.h).
+struct Call
+{
+   int32_t calls;   ///< The answered calls with the contact so far.
+   uint8_t list;    ///< Its contact list (capsule::call::list_part() counts what an expression reads of it).
+};
+
 /// What the generated rules::combine_value() reads.
 struct ValueInputs
 {
@@ -485,6 +492,7 @@ struct ValueInputs
    uint8_t given;                             ///< Inputs given, the items included.
    ListEntry entry;                           ///< A list's entry (its amount only).
    Stay stay;                                 ///< A held record's stay (a nursery's own gain and fee only).
+   Call call;                                 ///< A call (the call methods' and contact lists' expressions only).
 };
 
 /// @name What the generated expressions read (src/combine/combine.cpp)
@@ -585,7 +593,7 @@ namespace capsule::rules
 
 /// A combination expression's value (generated from the manifest's combination methods; B1).
 /// @param expr  expression id (MethodData::odds / fee / level, RuleData::when / expr / chance / weight,
-///              ListData::amount, NurseryOwnData::gain / fee)
+///              ListData::amount, NurseryOwnData::gain / fee, capsule::call::ListData / MethodData / ChangeData)
 /// @param in    the inputs (and a pick's candidate, a fee's result)
 /// @return its value (0 for an unknown id)
 int32_t combine_value(int32_t expr, const combine::ValueInputs& in);

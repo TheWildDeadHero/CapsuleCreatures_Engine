@@ -114,6 +114,7 @@
 /// | SetMetatiles | operand (behavior), operand (metatile), operand (solid) | C27: world::set_metatiles(): until the next map, without drawing |
 /// | FlickerMetatile | operand x, operand y, operand (first), operand (second), operand (times), operand (frames), operand (solid) | C27: world::flicker_metatile(); the script goes on at once |
 /// | WarpTo | kind8 (WarpSlot), transition8 (Transition, 0xFF the default) | C29: world::warp_to(); waits until the new map is shown (world::warping()), or goes on when nothing is remembered |
+/// | Contact | kind8 (ContactOp), index8 (Pick to Role: the contact list; Status to Ignore: the call method), [Add: operand (party member)], [Meet: operand (species), operand (level)], [Drop / Species / Calls / Status / Odds / Fee: operand (contact)], [Role: operand (contact), role8], [Call: operand (contact), var16 money (or kNoVar)], var16 | the contact lists and call methods of the battle data (capsule/script/contact_port.h): Pick opens the contacts' menu (waits; var = the contact + 1, 0 backed out); Count; Add, Meet, Drop, Take (var = 1 when done); Waiting (the first that arrived + 1, 0 none); Species, Calls, Role (one contact's); Status (capsule::call::Standing); Odds; Fee; Call (its fee taken from the money variable; var = capsule::call::Answer); Ringing (the contact that calls + 1, 0 none); Answer, Ignore (capsule::call::Answer) |
 #pragma once
 
 #include <cstdint>
@@ -238,6 +239,7 @@ enum class Op : uint8_t
    SetMetatiles,   ///< C27: change every cell of the shown map with a behavior.
    FlickerMetatile,   ///< C27: flip a cell between two metatiles in the background, the view drawn each time.
    WarpTo,   ///< C29: move the player to the destination a slot remembers, with a transition (the game picks the cell where the slot keeps none).
+   Contact,   ///< The contact lists: who joins, who is called, who calls, who arrived.
    NUM_OPS   ///< Number of opcodes.
 };
 
@@ -678,6 +680,29 @@ enum class DexOp : uint8_t
    ResearchPoints,   ///< D-52: a bestiary entry's research points (`dex research points <entry> -> var(v);`).
    ResearchLevel,   ///< D-52: a bestiary entry's research level (`dex research level <entry> -> var(v);`).
    NUM_DEX_OPS   ///< Number of kinds.
+};
+
+/// Contact op kinds (tools/script_compiler.py CONTACT_KINDS).
+enum class ContactOp : uint8_t
+{
+   Pick,   ///< The contacts' menu (waits): var = the contact + 1, 0 backed out.
+   Count,   ///< var = the contacts the list holds.
+   Add,   ///< A party member (operand) joins the list: var = 1 when it did.
+   Meet,   ///< A new creature (operands: species, level) joins the list: var = 1 when it did.
+   Drop,   ///< A contact (operand) leaves for good: var = 1 when it did.
+   Waiting,   ///< var = the first contact that arrived + 1, 0 none.
+   Take,   ///< The first contact that arrived joins the party: var = 1 when it did.
+   Species,   ///< var = a contact's species (operand; 0 without it).
+   Calls,   ///< var = the answered calls with a contact (operand).
+   Role,   ///< var = a record role of a contact (operand, role8).
+   Status,   ///< var = how a contact (operand) stands for the method (capsule::call::Standing).
+   Odds,   ///< var = the odds a call to a contact (operand) would have.
+   Fee,   ///< var = what an answered call to a contact (operand) costs.
+   Call,   ///< A call to a contact (operand) paying its fee from a money variable: var = capsule::call::Answer.
+   Ringing,   ///< var = the contact calling with the method + 1, 0 none.
+   Answer,   ///< Answers it: var = capsule::call::Answer (0: none rings).
+   Ignore,   ///< Lets it ring out: var = capsule::call::Answer (0: none rings).
+   NUM_CONTACT_OPS   ///< Number of kinds.
 };
 
 /// @name Operand and text-reference tags

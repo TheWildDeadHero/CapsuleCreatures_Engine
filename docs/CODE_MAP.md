@@ -423,6 +423,16 @@ Effect and ruleset compilers:
 - `tests/nursery_save_tests.cpp`, `tests/nursery_images.py` - the Nursery section between builds with one and with several nurseries: images laid out by hand (order, more slots, a missing nursery, too many records), loaded by both fixtures' builds
 - `tests/data/combine/nursery.cscript`, `scripts.json` - the nursery the fixture's game scripts (orb_hatch, the nursery statements); the fixture gained the item Glow Moss (on steps: bond + 1 at nest_check; nest's `input.0.item == "Glow Moss"`), synthesis' fee result.base_level * 2 and the immediate egg method brood (allow_eggs, sources from b, push)
 
+## Contacts and calls (`call/`)
+
+- `include/capsule/call/data.h` - the contact lists' and call methods' tables (kCalls, generated with the battle data by tools/battlec/call.py; `src/call/call_empty.cpp`: the empty default). **K:** ListData, MethodData, ChangeData, ContactInfo, Ringing, CallData, Direction, Moment, Event, State, ListPart, list_part(), kMaxLists / kMaxMethods / kMaxContacts
+- `include/capsule/call/call.h`, `src/call/call.cpp` - the runtime: count() / record() / info(), accepts() / add() / add_member() / drop(), standing() / odds() / fee() (no draw), place_call(), check() (a step effect's incoming calls), ringing() / answer(), walked() (rests, arrivals), arrived() / take(), next_event() / told(); expressions through combine::call_value() (`src/combine/combine.cpp`; ValueInputs::call)
+- `include/capsule/script/contact_port.h`, `src/script/script_contact.cpp` (default port: the contacts' paged menu, the boxes port's party), `src/script/script_contact_none.cpp` (no contact lists, weak) - op `Contact` (113, ContactOp in script_vm.json; op_contact() / poll_contact() in src/script/script.cpp); the compiler's contact_statement(), load_calls(), call_source() (the implicit call_method and call_contact)
+- `src/battle/step_effects.cpp` start_call_scripts() - the scripts of the events ring, arrive and lose (Bank::call_scripts; script::step_effects::call_script() / set_call())
+- `tools/battlec/call.py` - structure `calls` -> kCalls: call_names(), compile_calls(), CallScope (callee, caller, CALL_PARTS), emit_calls(), call_ids(), the mirrors accepts() / call_preview()
+- save Section::Contacts: encode_contacts() / decode_contacts() in src/save/save.cpp; contacts_bytes() / contacts_payload() in tools/save_layout.py
+- `tests/call_tests.cpp`, `tests/test_battle_calls.py`, `tests/calls_images.py` (images of other builds) on `tests/data/calls/` (lists book and desk; methods ask, fetch, knock, signal); script_tests test_contact_bytes
+
 ## Monster records and transfer (`monster/`)
 
 - `include/capsule/monster/monster.h`, `src/monster/monster.cpp` - packed records read by role (Pp / PpUps / CurrentHp are plain storage a resource names since the resources). **K:** Role, RoleId, Layout, Record, Party, get(), set(), has(), read_bits(), write_bits() [resources docs]; PassiveSelector keeps the slot in its low bits (as many as the manifest's passive slots need).; Layout::unstored_count (unstored custom roles after the stored ones in Layout::custom, offset kAbsent), RoleSet, role_bit(), add_role(), has_role(), kRoleSetBits; custom_slot() / find_custom() cover unstored roles; Layout::record_hash (last field); G0: Layout::box_bytes (the box part, what storage keeps; record_bytes without party roles)

@@ -406,6 +406,9 @@ inline constexpr uint8_t kNurseryNamed = 0x80;
 /// Withdraw's value when the money variable holds less than the fee (nothing changes).
 inline constexpr int32_t kNurseryPoor = 2;
 
+/// The events of the contacts that start a script (capsule::call::Event).
+inline constexpr int kCallEvents = 3;
+
 /// The implicit permanent variables of the escape point (the overworld records it on a warp that leaves a map
 /// with `"escape_point": true` for one without): VarIds, or kNoScriptId each without escape points. C8: the map is
 /// its asset key (as a flight point's), kept in two u16 variables (a u32 variable stops at 2^31 - 1), so a save
@@ -491,6 +494,11 @@ struct Bank
    const StatInfo* stats = nullptr;                ///< stat_count entries by manifest index, or nullptr.
    uint32_t* stat_values = nullptr;                ///< Their counters (RAM; a stat the engine does not hold: 0).
    uint8_t stat_count = 0;                         ///< Statistics (0 to kMaxStats).
+   // A bank without contact lists leaves these out of its initializer
+   uint16_t call_scripts[kCallEvents] = {kNoStepScript, kNoStepScript,
+                                         kNoStepScript};   ///< Per capsule::call::Event its ScriptId, or kNoStepScript.
+   uint16_t call_method_var = kNoVar;              ///< VarId of `call_method` (an event's call method), or kNoVar.
+   uint16_t call_contact_var = kNoVar;             ///< VarId of `call_contact` (an event's contact), or kNoVar.
 };
 
 /// @name Bank::vm_flags (C10: the scripts manifest's "vm" object; 0 is the engine's own behaviour)

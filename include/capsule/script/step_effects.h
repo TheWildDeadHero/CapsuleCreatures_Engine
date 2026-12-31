@@ -77,4 +77,14 @@ uint16_t hatch_script();
 /// @param member  party slot
 void set_egg_member(uint8_t member);
 
+/// The script that runs for an event of the contacts (the structure's calls.scripts).
+/// @param event  capsule::call::Event value
+/// @return its ScriptId, or kNoStepScript
+uint16_t call_script(uint8_t event);
+
+/// Writes what an event's script reads (the implicit variables call_method and call_contact; nothing without them).
+/// @param method   the call method
+/// @param contact  the contact's place in its list
+void set_call(uint8_t method, uint8_t contact);
+
 } // namespace capsule::script::step_effects

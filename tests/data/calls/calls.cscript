@@ -1,0 +1,53 @@
+// The contact lists and calls: the events' scripts and every statement (tests/test_battle_calls.py,
+// tests/call_tests.cpp).
+const PUPKIN = 2;   // its species index (SPECIES_PUPKIN)
+flag line_cut;
+var charm : u8 0..50;
+var n : u16;
+var money : u16 0..9999;
+var who : u8;
+
+// an egg hatched (the structure's eggs.hatch_script)
+script orb_hatch {
+    msgbox "The orb cracks open!";
+    close_msg;
+}
+
+// an incoming call rings: call_method and call_contact say which one
+script call_rings {
+    contact answer knock -> var(n);
+}
+
+script call_arrives {
+    contact take book -> var(n);
+}
+
+script call_lost {
+    contact calls book var(call_contact) -> var(n);
+}
+
+// what a list holds
+script keeper {
+    contact pick book -> var(who);
+    contact count desk -> var(n);
+    contact add book 1 -> var(n);
+    contact meet book PUPKIN 5 -> var(n);
+    contact species book var(who) -> var(n);
+    contact calls book var(who) -> var(n);
+    contact role book var(who) bond -> var(n);
+    contact drop desk 0 -> var(n);
+    contact waiting book -> var(n);
+    contact take book -> var(n);
+}
+
+// both directions of a call
+script caller {
+    contact status ask var(who) -> var(n);
+    contact odds ask var(who) -> var(n);
+    contact fee ask var(who) -> var(n);
+    contact call ask var(who) pay var(money) -> var(n);
+    contact call fetch 0 -> var(n);
+    contact ringing knock -> var(n);
+    contact answer knock -> var(n);
+    contact ignore signal -> var(n);
+}

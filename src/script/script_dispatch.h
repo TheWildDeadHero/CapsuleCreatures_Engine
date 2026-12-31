@@ -1,6 +1,6 @@
 /// @file
 /// The field script VM's module dispatch (D-36 package 2, step B; engine-internal). The ops of the engine's
-/// gameplay modules (the bag, the boxes, party roles, growth, combination, the nursery and, since C1, battles) run
+/// gameplay modules (the bag, the boxes, party roles, growth, combination, the nursery, the contacts and, since C1, battles) run
 /// through a table instead of the VM's own switch, and so do the waits they set. Each game links its own table,
 /// written by `tools/script_vm.py dispatch` from its scripts' usage record with only the ops they use: a module no
 /// script reaches is then not linked. src/script/script_dispatch_all.cpp is the table with every op (the default,
@@ -60,6 +60,7 @@ Outcome op_boxes(Context& c, Op op, const uint8_t* p, const uint8_t* base);     
 Outcome op_transform(Context& c, Op op, const uint8_t* p, const uint8_t* base);     ///< Transform.
 Outcome op_combine(Context& c, Op op, const uint8_t* p, const uint8_t* base);       ///< Combine.
 Outcome op_nursery(Context& c, Op op, const uint8_t* p, const uint8_t* base);       ///< Nursery.
+Outcome op_contact(Context& c, Op op, const uint8_t* p, const uint8_t* base);       ///< Contact.
 Outcome op_encounter(Context& c, Op op, const uint8_t* p, const uint8_t* base);     ///< Encounter (C1).
 Outcome op_battle(Context& c, Op op, const uint8_t* p, const uint8_t* base);        ///< Battle (C1).
 Outcome op_battle_setup(Context& c, Op op, const uint8_t* p, const uint8_t* base);  ///< C10: BattleSetup.
@@ -74,6 +75,7 @@ bool poll_boxes(Context& c);       ///< Wait::Boxes.
 bool poll_transform(Context& c);   ///< Wait::Transform.
 bool poll_combine(Context& c);     ///< Wait::Combine.
 bool poll_nursery(Context& c);     ///< Wait::Nursery.
+bool poll_contact(Context& c);     ///< Wait::Contact.
 bool poll_battle(Context& c);      ///< Wait::Battle (C1).
 bool poll_approach(Context& c);    ///< Wait::Approach (C1b).
 ///@}

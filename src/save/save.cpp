@@ -11,6 +11,7 @@
 #include "capsule/save/save.h"
 
 #include "capsule/bestiary/bestiary.h"
+#include "capsule/call/data.h"
 #include "capsule/core/memory.h"
 #include "capsule/dex/dex.h"
 #include "capsule/exclude_config.h"
@@ -59,6 +60,7 @@ constexpr uint8_t kPlotsVersion = 1;      ///< M6a K2: the plots' records.
 constexpr uint8_t kStatsVersion = 1;      ///< G2: the game statistics by key.
 constexpr uint8_t kDexVersion = 1;        ///< G3: the dex's two sets.
 constexpr uint8_t kBestiaryVersion = 1;   ///< D-45: the bestiary's save parameters by key.
+constexpr uint8_t kContactsVersion = 1;   ///< The contact lists by key.
 ///@}
 /// Copies of the image a medium keeps at most (the older one takes the next write).
 constexpr int kMaxCopies = 2;
@@ -107,6 +109,9 @@ static_assert(combine::kMaxNurserySlots <= 8, "a nursery's used bits are one byt
 constexpr uint8_t kNowhere = 0xFF;
 /// D-45: the most save parameters an image's Bestiary section may list (the bestiary compiler's parameter limit).
 constexpr uint8_t kMaxBestiaryParams = 64;
+/// Most contact lists an image's Contacts section may name (the most any platform's build has).
+constexpr uint8_t kMaxImageContactLists = 8;
+static_assert(call::kMaxLists <= kMaxImageContactLists, "a build's own contact lists load");
 
 /// FNV-1a 32 step.
 /// @param h  hash so far
@@ -2027,6 +2032,204 @@ Status decode_script(Source& s, bool store, Notes* notes)
    return Status::Ok;
 }
 
+// -- Contacts ------------------------------------------------------------------------------------------------------
+
+/// The contact lists: record hash and bytes, how many, each one's key and contacts, then every contact.
+/// @param s  the sink
+void encode_contacts(Sink& s)
+{
+   const call::CallData& d = call::kCalls;
+   const uint32_t bytes = monster::kLayout.record_bytes;
+   put_le(s, monster::kLayout.record_hash, kU32Bytes);
+   put_le(s, bytes, kU16Bytes);
+   put(s, d.list_count);
+   for (uint8_t k = 0; k < d.list_count; ++k)
+   {
+      put_le(s, d.lists[k].key, kU32Bytes);
+      put(s, d.counts[k]);
+   }
+   for (uint8_t k = 0; k < d.list_count; ++k)
+   {
+      for (uint32_t at = d.lists[k].first; at < static_cast<uint32_t>(d.lists[k].first) + d.counts[k]; ++at)
+      {
+         const call::ContactInfo& one = d.info[at];
+         put_le(s, one.calls, kU16Bytes);
+         put_le(s, one.rest, kU16Bytes);
+         put_le(s, one.steps, kU16Bytes);
+         put(s, static_cast<uint8_t>(one.state));
+         put(s, one.told);
+         put_le(s, one.method < d.method_count ? d.methods[one.method].key : 0, kU32Bytes);
+         for (uint32_t b = 0; b < bytes; ++b)
+         {
+            put(s, d.records[at * bytes + b]);
+         }
+      }
+   }
+}
+
+/// Empties the build's contact lists (and ends a call that rings).
+void clear_contacts()
+{
+   const call::CallData& d = call::kCalls;
+   for (uint8_t k = 0; k < d.list_count; ++k)
+   {
+      d.counts[k] = 0;
+   }
+   if (d.ringing != nullptr)
+   {
+      *d.ringing = call::Ringing{0, call::kNone, call::kNone, 0};
+   }
+}
+
+/// Where the image's contacts go.
+struct ContactPlan
+{
+   uint8_t counts[kMaxImageContactLists];   ///< Per list of the image: its contacts.
+   uint8_t to[kMaxImageContactLists];       ///< Per list of the image: the build's, or kNowhere.
+   uint8_t used[call::kMaxLists];           ///< Per list of the build: its contacts so far (those that stay first).
+   uint8_t count;                           ///< The image's lists.
+};
+
+/// Reads the section's head and finds each list's place.
+/// @param s     the source
+/// @param plan  the plan (out)
+/// @return false for another record layout, or more lists or contacts than the build holds
+bool plan_contacts(Source& s, ContactPlan& plan)
+{
+   const call::CallData& d = call::kCalls;
+   const uint32_t layout = next_le(s, kU32Bytes);
+   const uint32_t bytes = next_le(s, kU16Bytes);
+   plan.count = next(s);
+   if (layout != monster::kLayout.record_hash || bytes != monster::kLayout.record_bytes ||
+       plan.count > kMaxImageContactLists)
+   {
+      return false;
+   }
+   uint32_t contacts = 0;
+   for (uint8_t k = 0; k < plan.count; ++k)
+   {
+      const uint32_t key = next_le(s, kU32Bytes);
+      plan.counts[k] = next(s);
+      plan.to[k] = kNowhere;
+      contacts += plan.counts[k];
+      for (uint8_t b = 0; b < d.list_count; ++b)
+      {
+         if (d.lists[b].key == key)
+         {
+            plan.to[k] = b;
+            plan.used[b] = plan.counts[k] < d.lists[b].capacity ? plan.counts[k] : d.lists[b].capacity;
+         }
+      }
+   }
+   return contacts <= d.contacts;
+}
+
+/// The end of the first list with room, for a contact without its own place.
+/// @param plan      the plan (the place is taken)
+/// @param[out] to   the list
+/// @return the place there (plan_contacts() made sure one is left)
+uint8_t take_free_contact(ContactPlan& plan, uint8_t& to)
+{
+   const call::CallData& d = call::kCalls;
+   for (uint8_t b = 0; b < d.list_count; ++b)
+   {
+      if (plan.used[b] < d.lists[b].capacity)
+      {
+         to = b;
+         return plan.used[b]++;
+      }
+   }
+   to = 0;
+   return 0;
+}
+
+/// The method an image's contact was called by.
+/// @param key   its key
+/// @param list  the contact's list in this build
+/// @return its index, or call::kNone (none, gone, or one of another list)
+uint8_t contact_method(uint32_t key, uint8_t list)
+{
+   const call::CallData& d = call::kCalls;
+   for (uint8_t k = 0; k < d.method_count; ++k)
+   {
+      if (d.methods[k].key == key && d.methods[k].list == list)
+      {
+         return k;
+      }
+   }
+   return call::kNone;
+}
+
+/// Loads (or only checks) the contact lists: see save.h.
+/// @param s      the source over the section
+/// @param store  false: only checked
+/// @param notes  what migrating changed, or nullptr
+/// @return Ok or OtherShape
+Status decode_contacts(Source& s, bool store, Notes* notes)
+{
+   const call::CallData& d = call::kCalls;
+   const uint32_t bytes = monster::kLayout.record_bytes;
+   ContactPlan plan{};
+   if (!plan_contacts(s, plan))
+   {
+      return Status::OtherShape;
+   }
+   if (store)
+   {
+      clear_contacts();
+   }
+   for (uint8_t k = 0; k < plan.count; ++k)
+   {
+      for (uint8_t c = 0; c < plan.counts[k]; ++c)
+      {
+         uint8_t list = plan.to[k];
+         uint8_t place = c;
+         if (list == kNowhere || c >= d.lists[list].capacity)
+         {
+            place = take_free_contact(plan, list);
+            if (notes != nullptr)
+            {
+               ++notes->moved_records;
+            }
+         }
+         call::ContactInfo one{};
+         one.calls = static_cast<uint16_t>(next_le(s, kU16Bytes));
+         one.rest = static_cast<uint16_t>(next_le(s, kU16Bytes));
+         one.steps = static_cast<uint16_t>(next_le(s, kU16Bytes));
+         const uint8_t state = next(s);
+         one.told = next(s);
+         one.method = contact_method(next_le(s, kU32Bytes), list);
+         one.state = state < static_cast<uint8_t>(call::State::NUM_STATES) ? static_cast<call::State>(state)
+                                                                          : call::State::Idle;
+         if (one.method == call::kNone)
+         {
+            // its method is gone: one on its way is free again, one that arrived still waits, no script is told
+            one.state = one.state == call::State::Coming ? call::State::Idle : one.state;
+            one.steps = 0;
+            one.told = call::kNothingToTell;
+         }
+         const uint32_t at = store ? d.lists[list].first + static_cast<uint32_t>(place) : 0;
+         for (uint32_t b = 0; b < bytes; ++b)
+         {
+            const uint8_t v = next(s);
+            if (store)
+            {
+               d.records[at * bytes + b] = v;
+            }
+         }
+         if (store)
+         {
+            d.info[at] = one;
+         }
+      }
+   }
+   for (uint8_t b = 0; store && b < d.list_count; ++b)
+   {
+      d.counts[b] = plan.used[b];
+   }
+   return Status::Ok;
+}
+
 // -- sections ------------------------------------------------------------------------------------------------------
 
 /// The version this build writes and reads of a section.
@@ -2056,6 +2259,8 @@ uint8_t version_of(Section id)
       return kDexVersion;
    case Section::Bestiary:
       return kBestiaryVersion;
+   case Section::Contacts:
+      return kContactsVersion;
    default:
       return kScriptVersion;
    }
@@ -2098,6 +2303,9 @@ void encode(Sink& s, Section id, const Sources& src)
       break;
    case Section::Bestiary:
       encode_bestiary(s);   // D-45: the build's bestiary (bestiary::data())
+      break;
+   case Section::Contacts:
+      encode_contacts(s);   // the build's contact lists (call::kCalls)
       break;
    default:
       encode_script(s);
@@ -2180,6 +2388,8 @@ Status decode(Source& s, Section id, const Sources& dst, bool store, Notes* note
       return Status::Ok;
    case Section::Bestiary:
       return decode_bestiary(s, store, notes);
+   case Section::Contacts:
+      return decode_contacts(s, store, store ? notes : nullptr);
    default:
       return decode_script(s, store, notes);
    }
@@ -2227,6 +2437,9 @@ void load_empty(Section id, const Sources& dst)
       break;
    case Section::Bestiary:
       bestiary::clear();   // D-45: a save from before the save parameters: each at its default
+      break;
+   case Section::Contacts:
+      clear_contacts();   // a save from before the contact lists: nobody in them
       break;
    default:
    {
@@ -2324,6 +2537,14 @@ uint32_t section_size(Section s)
       // D-45: only a build whose bestiary declares save parameters
       const uint32_t n = bestiary_save_params();
       return n == 0 ? 0 : kBestiaryHeadBytes + n * kBestiaryParamBytes + bestiary::data()->save_bytes;
+   }
+   case Section::Contacts:
+   {
+      // only a build whose structure has contact lists
+      const call::CallData& d = call::kCalls;
+      return d.list_count == 0 ? 0
+                               : kContactsHeadBytes + d.list_count * kContactListBytes +
+                                    d.contacts * (kContactBytes + monster::kLayout.record_bytes);
    }
    case Section::Script:
    {

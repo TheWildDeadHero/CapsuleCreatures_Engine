@@ -46,7 +46,9 @@ set(CAPSULE_BATTLE_SOURCES
    src/combine/combine.cpp
    # B2: eggs and the nursery (D-28 sections 2 and 3)
    src/combine/eggs.cpp
-   src/combine/nursery.cpp)
+   src/combine/nursery.cpp
+   # Creatures kept as contacts and called (cmake/parts/growth.cmake has the empty tables)
+   src/call/call.cpp)
 
 # What a battle data compile depends on: the driver, its sections
 # (tools/battlec, every module), the compilers it calls (rulesets, the point

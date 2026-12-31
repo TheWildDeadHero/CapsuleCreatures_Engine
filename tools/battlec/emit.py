@@ -15,6 +15,7 @@ import ruleset_compiler as rc
 from .ai import emit_ai
 from .common import NONE8, ManifestError, ident
 from .conditions import STATUS_TEXTS, WEATHER_TEXTS
+from .call import call_ids, emit_calls
 from .content import MAX_PARTY_ITEMS, passive_rolled_mask, passive_slot_bits
 from .context import context_ids
 from .delayed import emit_delayed_hits
@@ -37,6 +38,9 @@ from .progression import emit_derive, emit_generation, emit_species_fields
 from .resources import EMPTY_RULES, formula_dispatch
 from .stats import shared_stat_stage, stage_of_kind
 from .turn import MAX_END_PHASES, SOURCES
+
+## What the contacts' tables and storage need (a structure with `calls` only).
+CALL_INCLUDES = ['#include "capsule/call/data.h"', '#include "capsule/core/memory.h"']
 
 
 def stage_formula_dispatch(stages: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -81,7 +85,7 @@ def emit(src_name: str, c: Mapping[str, Any]) -> str:
            '#include "capsule/battle/data.h"', '#include "capsule/battle/pipeline.h"',
            '#include "capsule/battle/ruleset.h"', '#include "capsule/inventory/data.h"',
            '#include "capsule/growth/data.h"', '#include "capsule/battle/data/field.h"',
-           '#include "capsule/combine/data.h"',
+           '#include "capsule/combine/data.h"', *(CALL_INCLUDES if c.get("calls") else []),
            '#include "capsule/script/data.h"',
            '#include "capsule/monster/monster.h"', '#include "capsule/storage/storage.h"', "",
            ""]
@@ -416,6 +420,8 @@ def emit(src_name: str, c: Mapping[str, Any]) -> str:
    L += emit_field(c["field"])
    # B1: the combination methods (battlec/combine.py)
    L += emit_combine(c)
+   # The contact lists and call methods (battlec/call.py; nothing without them: the engine's empty default)
+   L += emit_calls(c.get("calls"))
    # The species' unowned held items (battlec/unowned_items.py; nothing without any: the engine's weak default)
    L += emit_unowned_items(c.get("unowned_items"))
    return "\n".join(head + T + L)
@@ -559,6 +565,7 @@ def emit_ids(src_name: str, c: Mapping[str, Any]) -> str:
    L += field_ids(c["field"])                     # F1: FIELD_EFFECT_<NAME>
    L += combine_ids(c)                            # B1: COMBINE_METHOD_<NAME>
    L += nursery_ids(c)                            # B2: NURSERY_SLOTS
+   L += call_ids(c.get("calls"))                  # CALL_LIST_<NAME> / CALL_METHOD_<NAME>
    L += context_ids(c["battle_context"], src_name)   # D-51: BATTLE_KIND_<NAME>
    L += ["} // namespace battle_ids", ""]
    return "\n".join(L)
