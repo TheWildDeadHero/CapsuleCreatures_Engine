@@ -7,6 +7,7 @@
 #include "capsule/core/random.h"
 #include "capsule/script/battle_port.h"
 #include "capsule/script/combine_port.h"
+#include "capsule/script/contact_port.h"
 #include "capsule/script/nursery_port.h"
 #include "capsule/script/field_actions.h"
 #include "capsule/script/field_effects.h"
@@ -2107,6 +2108,62 @@ int32_t withdraw_in(uint8_t nursery, int32_t slot, int32_t money, int32_t& paid)
 
 } // namespace capsule::script::nursery
 
+/// The contact port's stub (the fixture's battle has no contact lists: test_contact_bytes() runs the op from its bytes).
+namespace capsule::script::contact
+{
+
+constexpr int32_t kKindScale = 50;       ///< query(): the kind times this, ...
+constexpr int32_t kIndexScale = 15;      ///< ... the list or method times this, ...
+constexpr int32_t kArgScale = 10;        ///< ... the operand times this, plus the second one.
+constexpr int32_t kStubFee = 30;         ///< What call() takes when there is money for it.
+constexpr int16_t kStubPicked = 2;       ///< What the menu answers.
+
+namespace
+{
+
+uint8_t g_pick_list = 0xFF;    ///< The list pick_open() was given.
+bool g_pick_waited = false;    ///< poll() answers its second call.
+
+} // namespace
+
+/// @param list  kept
+void pick_open(uint8_t list)
+{
+   g_pick_list = list;
+   g_pick_waited = false;
+}
+
+/// @return kContactRunning once, then kStubPicked
+int16_t poll()
+{
+   const bool waited = g_pick_waited;
+   g_pick_waited = true;
+   return waited ? kStubPicked : kContactRunning;
+}
+
+/// @param kind   the statement
+/// @param index  its list or method
+/// @param arg    its operand
+/// @param more   its second operand
+/// @return all four, each at its scale
+int32_t query(ContactOp kind, uint8_t index, int32_t arg, int32_t more)
+{
+   return static_cast<int32_t>(kind) * kKindScale + index * kIndexScale + arg * kArgScale + more;
+}
+
+/// @param method     the method
+/// @param contact    the contact
+/// @param money      the money
+/// @param[out] paid  kStubFee when the money covers it, else 0
+/// @return method * kIndexScale + contact * kArgScale
+int32_t call(uint8_t method, int32_t contact, int32_t money, int32_t& paid)
+{
+   paid = money >= kStubFee ? kStubFee : 0;
+   return method * kIndexScale + contact * kArgScale;
+}
+
+} // namespace capsule::script::contact
+
 namespace capsule::clock
 {
 
@@ -2580,6 +2637,65 @@ void test_combine_results()
    CHECK(cp::g_combine_option == script::var(VAR_V8) && cp::g_combine_count == kMembers);
    CHECK(cp::g_combine_inputs[0] == 1 && cp::g_combine_inputs[1] == 0);
    CHECK(script::var(VAR_ANSWER) == cp::kCombineDone);
+}
+
+/// The contact statements from their bytes (the fixture's battle has no contact lists): what the port gets, the money
+/// a call takes, the menu's wait, where the script goes on.
+void test_contact_bytes()
+{
+   namespace sd = script::detail;
+   namespace cp = script::contact;
+   using Kind = script::ContactOp;
+   constexpr uint8_t kIndex = 2;       // the list or the method
+   constexpr uint8_t kContact = 1;
+   constexpr uint8_t kFive = 5;        // a level, a role's id
+   constexpr uint8_t kNoMoney = 0xFF;
+   constexpr int32_t kMoney = 100;
+   const auto v16 = static_cast<uint8_t>(VAR_V16);
+   const auto answer = static_cast<uint8_t>(VAR_ANSWER);
+   const auto sum = [](Kind kind, int32_t arg, int32_t more)
+   {
+      return static_cast<int32_t>(kind) * cp::kKindScale + kIndex * cp::kIndexScale + arg * cp::kArgScale + more;
+   };
+   script::clear_all();
+   script::Context c{};
+   script::start(c, SCRIPT_MIX_RESULTS);
+   const auto run = [&c](const uint8_t* bytes, uint32_t size)
+   {
+      const sd::Outcome out = sd::op_contact(c, script::Op::Contact, bytes, bytes);
+      CHECK(c.stack[0].pc == size);
+      return out;
+   };
+   // contact count LIST -> var(V16): no operand
+   const uint8_t count[] = {static_cast<uint8_t>(Kind::Count), kIndex, v16, 0};
+   CHECK(run(count, sizeof(count)) == sd::Outcome::Continue && script::var(VAR_V16) == sum(Kind::Count, 0, 0));
+   // contact fee METHOD CONTACT -> var(V16)
+   const uint8_t fee[] = {static_cast<uint8_t>(Kind::Fee), kIndex, script::kOpConst8, kContact, v16, 0};
+   CHECK(run(fee, sizeof(fee)) == sd::Outcome::Continue && script::var(VAR_V16) == sum(Kind::Fee, kContact, 0));
+   // contact meet LIST SPECIES LEVEL -> var(V16)
+   const uint8_t meet[] = {static_cast<uint8_t>(Kind::Meet), kIndex, script::kOpConst8, kContact, script::kOpConst8,
+                           kFive, v16, 0};
+   CHECK(run(meet, sizeof(meet)) == sd::Outcome::Continue);
+   CHECK(script::var(VAR_V16) == sum(Kind::Meet, kContact, kFive));
+   // contact role LIST CONTACT ROLE -> var(V16): the role is one byte
+   const uint8_t role[] = {static_cast<uint8_t>(Kind::Role), kIndex, script::kOpConst8, kContact, kFive, v16, 0};
+   CHECK(run(role, sizeof(role)) == sd::Outcome::Continue);
+   CHECK(script::var(VAR_V16) == sum(Kind::Role, kContact, kFive));
+   // contact call METHOD CONTACT pay var(V16) -> var(ANSWER)
+   script::set_var(VAR_V16, kMoney);
+   const uint8_t paid[] = {static_cast<uint8_t>(Kind::Call), 0, script::kOpConst8, kContact, v16, 0, answer, 0};
+   CHECK(run(paid, sizeof(paid)) == sd::Outcome::Continue && script::var(VAR_V16) == kMoney - cp::kStubFee);
+   CHECK(script::var(VAR_ANSWER) == kContact * cp::kArgScale);
+   // without a money variable nothing is taken
+   const uint8_t free[] = {static_cast<uint8_t>(Kind::Call), 0, script::kOpConst8, 0, kNoMoney, kNoMoney, answer, 0};
+   CHECK(run(free, sizeof(free)) == sd::Outcome::Continue && script::var(VAR_V16) == kMoney - cp::kStubFee);
+   CHECK(script::var(VAR_ANSWER) == 0);
+   // contact pick LIST -> var(ANSWER): waits for the menu
+   const uint8_t pick[] = {static_cast<uint8_t>(Kind::Pick), kIndex, answer, 0};
+   CHECK(run(pick, sizeof(pick)) == sd::Outcome::Waiting && c.wait == script::Wait::Contact);
+   CHECK(cp::g_pick_list == kIndex && sd::poll_contact(c) && !sd::poll_contact(c));
+   CHECK(script::var(VAR_ANSWER) == cp::kStubPicked);
+   script::stop(c);
 }
 
 /// The statements that name a nursery and the storage slots of a combine statement, from their bytes (the fixture's
@@ -3355,6 +3471,7 @@ int main()
    test_combine();
    test_combine_results();
    test_named_nursery_bytes();
+   test_contact_bytes();
    test_encounter();
    test_spotter_group();
    test_counters();

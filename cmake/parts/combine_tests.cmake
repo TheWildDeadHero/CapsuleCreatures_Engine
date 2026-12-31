@@ -146,3 +146,36 @@ foreach(fixture combine combine_nurseries)
                        DIR ${name})
    target_compile_definitions(capsule_${name} PRIVATE CAPSULE_NURSERY_IMAGES="${images}")
 endforeach()
+
+# Contact lists and calls (tests/data/calls: the combination fixture's species with the structure's `calls`): the
+# lists, the outgoing and incoming methods, the events' scripts, the default contact port, and the save image's
+# Contacts section with the images tests/calls_images.py lays out. The script VM's variables, the overworld runner and
+# the text box are the test's stand-ins.
+add_custom_command(
+   OUTPUT  ${CAPSULE_GENERATED_DIR}/calls_script.cpp ${CAPSULE_GENERATED_DIR}/calls_script_ids.h
+   COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tools/script_compiler.py
+         ${CAPSULE_ROOT}/tests/data/calls/scripts.json ${CAPSULE_GENERATED_DIR}/calls_script.cpp
+         --ids ${CAPSULE_GENERATED_DIR}/calls_script_ids.h --depfile ${CAPSULE_GENERATED_DIR}/calls_script.d
+   DEPENDS ${CAPSULE_TEXT_DEPENDS} ${CAPSULE_ROOT}/tools/script_compiler.py ${CAPSULE_ROOT}/tools/save_shape.py
+         ${CAPSULE_BATTLE_COMPILER_DEPENDS} ${CAPSULE_ROOT}/tests/data/calls/scripts.json
+   DEPFILE ${CAPSULE_GENERATED_DIR}/calls_script.d
+   COMMENT "Compiling the calls fixture's scripts")
+add_custom_command(
+   OUTPUT  ${CAPSULE_GENERATED_DIR}/calls_images.h
+   COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/calls_images.py ${CAPSULE_ROOT}/tests/data/calls/battle.json
+         ${CAPSULE_GENERATED_DIR}/calls_images.h
+   DEPENDS ${CAPSULE_ROOT}/tests/calls_images.py ${CAPSULE_ROOT}/tools/save_layout.py
+         ${CAPSULE_ROOT}/tests/data/calls/battle.json ${CAPSULE_ROOT}/tests/data/calls/structure.json
+         ${CAPSULE_BATTLE_COMPILER_DEPENDS} ${CAPSULE_TEXT_DEPENDS}
+   COMMENT "Laying out the calls fixture's save images")
+capsule_battle_test(call_tests ${CAPSULE_ROOT}/tests/data/calls/battle.json
+                    SOURCES tests/call_tests.cpp src/battle/step_effects.cpp src/script/step_effects.cpp
+                            src/script/field_effects.cpp src/script/script_contact.cpp src/script/script_menu.cpp
+                            src/script/script_boxes.cpp src/script/field_actions.cpp
+                            src/save/save.cpp src/hal/common/save_memory.cpp
+                            ${CAPSULE_GENERATED_DIR}/calls_script.cpp ${CAPSULE_GENERATED_DIR}/calls_script_ids.h
+                            ${CAPSULE_GENERATED_DIR}/calls_images.h
+                    DIR calls)
+target_include_directories(capsule_call_tests PRIVATE ${CAPSULE_GENERATED_DIR})
+add_test(NAME battle_calls_tests
+         COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_battle_calls.py)

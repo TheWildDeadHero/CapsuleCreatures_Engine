@@ -85,6 +85,7 @@ enum class Wait : uint8_t
    Picture,       ///< C12: a creature picture's close (world::picture_busy()).
    Screen,        ///< C12: a game's screen, until the field is back (world::screen_busy()).
    Save,          ///< C25: the game's save dialog's answer (port::save_poll()).
+   Contact,       ///< The contacts' menu.
    NUM_WAITS      ///< Number of waits.
 };
 

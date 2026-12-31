@@ -63,6 +63,8 @@ STRUCTURE_KEYS = ("monster_layout", "stats", "stages", "rules", "chart", "catego
                   "combine_methods",
                   # Combination sections 2 and 3: eggs and the nursery (or several)
                   "eggs", "nursery", "nurseries",
+                  # The contact lists and the methods that call their creatures
+                  "calls",
                   # What a build does with a transferred egg its layout has no egg role for
                   "transfer_eggs",
                   # How a battle's start draws the unowned held items (battlec/unowned_items.py), and the names

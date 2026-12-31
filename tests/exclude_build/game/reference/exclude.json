@@ -210,6 +210,10 @@
    "reason": "no script emits it"
   },
   {
+   "name": "Contact",
+   "reason": "no script emits it"
+  },
+  {
    "name": "Jump",
    "reason": "no script emits it"
   },

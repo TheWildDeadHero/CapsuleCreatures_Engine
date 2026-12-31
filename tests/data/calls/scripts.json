@@ -1,0 +1,6 @@
+{
+  "schema": "capsule.scripts/1",
+  "editor": {"notes": "Scripts of the calls fixture: the events' scripts and every contact statement (tests/call_tests.cpp, tests/test_battle_calls.py)."},
+  "sources": ["calls.cscript"],
+  "battle": "battle.json"
+}

@@ -1289,6 +1289,17 @@ int32_t stay_value(uint16_t expr, const monster::Record& rec, const Stay& stay)
    return value_of(expr, in);
 }
 
+int32_t call_value(uint16_t expr, const monster::Record& callee, const monster::Record* caller, const Call& call)
+{
+   const growth::Context ctx = growth::make_context(growth::Trigger::Script);
+   const Ingredient records[] = {{&callee, 0, 0}, {caller, 0, 0}};
+   constexpr uint8_t kBoth = sizeof(records) / sizeof(records[0]);
+   ValueInputs in{};
+   fill(in, records, caller != nullptr ? kBoth : uint8_t{1}, ctx);   // the caller comes last: it may be missing
+   in.call = call;
+   return value_of(expr, in);
+}
+
 // -- Combination ----------------------------------------------------------------------------------------------
 
 Combination::Combination(battle::State& s, monster::Party& party, storage::Storage* boxes, uint8_t method,

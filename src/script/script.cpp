@@ -12,6 +12,7 @@
 #include "capsule/map/map.h"
 #include "capsule/script/battle_port.h"
 #include "capsule/script/combine_port.h"
+#include "capsule/script/contact_port.h"
 #include "capsule/script/field_actions.h"
 #include "capsule/script/field_effects.h"
 #include "capsule/script/growth_port.h"
@@ -1863,6 +1864,7 @@ Outcome execute(Context& c)
    case Op::Transform:
    case Op::Combine:
    case Op::Nursery:
+   case Op::Contact:
    case Op::Encounter:
    case Op::Battle:
    case Op::BattleSetup:
@@ -2067,6 +2069,7 @@ bool still_waiting(Context& c)
    case Wait::Transform:
    case Wait::Combine:
    case Wait::Nursery:
+   case Wait::Contact:
    case Wait::Battle:
    case Wait::Approach:
       if (poll_module(c))
@@ -2668,6 +2671,76 @@ Outcome op_nursery(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const u
    return Outcome::Continue;
 }
 
+/// Whether a Contact kind names one contact (or a party member) with an operand.
+/// @param kind  the kind
+/// @return true when an operand follows the index
+bool names_contact(ContactOp kind)
+{
+   switch (kind)
+   {
+   case ContactOp::Add:
+   case ContactOp::Meet:
+   case ContactOp::Drop:
+   case ContactOp::Species:
+   case ContactOp::Calls:
+   case ContactOp::Role:
+   case ContactOp::Status:
+   case ContactOp::Odds:
+   case ContactOp::Fee:
+   case ContactOp::Call:
+      return true;
+   default:
+      return false;
+   }
+}
+
+/// Contact (a module op, reached through the game's dispatch table).
+/// @param c     the context
+/// @param op    the opcode
+/// @param p     the position after the opcode
+/// @param base  the running script's first byte
+/// @return what happened
+Outcome op_contact(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const uint8_t* base)
+{
+   Frame& f = c.stack[c.depth - 1];
+   // The contact lists through the contact port (Pick waits; the rest answer at once)
+   const auto kind = static_cast<ContactOp>(*p++);
+   const uint8_t index = *p++;
+   const int32_t arg = names_contact(kind) ? operand(p) : 0;
+   const int32_t more = kind == ContactOp::Meet ? operand(p) : kind == ContactOp::Role ? *p++ : 0;
+   uint16_t money = kNoVar;
+   if (kind == ContactOp::Call)
+   {
+      money = load_le16(p);
+      p += kU16Bytes;
+   }
+   const uint16_t v = load_le16(p);
+   p += kU16Bytes;
+   advance(f, p, base);
+   if (kind == ContactOp::Pick)
+   {
+      c.result_var = v;
+      contact::pick_open(index);
+      c.wait = Wait::Contact;
+      return Outcome::Waiting;
+   }
+   if (kind == ContactOp::Call)
+   {
+      // a negative money value takes no fee (no money variable)
+      const int32_t have = money != kNoVar ? var(VarId{money}) : -1;
+      int32_t paid = 0;
+      const int32_t r = contact::call(index, arg, have, paid);
+      if (money != kNoVar && paid > 0)
+      {
+         set_var(VarId{money}, have - paid);
+      }
+      set_var(VarId{v}, r);
+      return Outcome::Continue;
+   }
+   set_var(VarId{v}, contact::query(kind, index, arg, more));
+   return Outcome::Continue;
+}
+
 /// Wait::Bag (D-36 package 2: a module wait, polled through the game's dispatch table).
 /// @param c  the context
 /// @return true while it still waits (the result variable is written when it ends)
@@ -2743,6 +2816,20 @@ bool poll_nursery(Context& c)
 {
    const int16_t result = nursery::poll();
    if (result == nursery::kNurseryRunning)
+   {
+      return true;
+   }
+   set_var(VarId{c.result_var}, result);
+   return false;
+}
+
+/// Wait::Contact (a module wait, polled through the game's dispatch table).
+/// @param c  the context
+/// @return true while it still waits (the result variable is written when it ends)
+bool poll_contact(Context& c)
+{
+   const int16_t result = contact::poll();
+   if (result == contact::kContactRunning)
    {
       return true;
    }

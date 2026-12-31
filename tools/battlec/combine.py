@@ -271,6 +271,8 @@ MAX_LIST_BITS = 16
 FROM_BOXES_KEY = "from_boxes"
 ## The kind of expression (and the capsule::combine::ValueInputs member) of a nursery's own gain or fee.
 STAY = "stay"
+## The accessor kind of what the calls' expressions read of a call (tools/battlec/call.py CALL_PARTS).
+CALL = "call"
 ## The prefix of what a list's amount reads about one entry, and its parts in capsule::combine::ListEntry order.
 ENTRY, ENTRY_PARTS = "entry", ["value", "best", "sum", "count", "own"]
 ## ListData::flags: the result's own entries stay in what is left over; the entries have an amount.
@@ -852,6 +854,8 @@ def cpp_access(acc: tuple[Any, ...]) -> str:
       return f"combine::{'candidate' if k == 'cand_type' else 'result'}_has_type(in, {acc[1]})"
    if k == "game":
       return f"rules::field_state({acc[1]})"
+   if k == CALL:
+      return "in.call.calls" if acc[1] == "calls" else f"call::list_part(in, call::ListPart::{camel(acc[1])})"
    if k in (ENTRY, STAY):
       return f"in.{k}.{acc[1]}"
    if k == "count":

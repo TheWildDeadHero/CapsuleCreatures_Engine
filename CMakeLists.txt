@@ -415,12 +415,13 @@ const capsule::dex::Data* capsule::dex::data()
    endif()
 endfunction()
 
-# Whether a game's battle structure declares combination methods and eggs or a nursery (capsule_game()
+# Whether a game's battle structure declares combination methods, eggs or a nursery, and contact lists (capsule_game()
 # links the empty script ports without them). <dir>: the game's folder; <battle>: its battle manifest (relative to
-# dir; empty: none); <out_combine> / <out_eggs>: TRUE or FALSE.
-function(capsule_battle_parts dir battle out_combine out_eggs)
+# dir; empty: none); <out_combine> / <out_eggs> / <out_calls>: TRUE or FALSE.
+function(capsule_battle_parts dir battle out_combine out_eggs out_calls)
    set(combine FALSE)
    set(eggs FALSE)
+   set(calls FALSE)
    if(battle)
       file(READ ${dir}/${battle} battle_json)
       string(JSON structure ERROR_VARIABLE err GET "${battle_json}" structure)
@@ -446,10 +447,15 @@ function(capsule_battle_parts dir battle out_combine out_eggs)
                set(eggs TRUE)
             endif()
          endforeach()
+         string(JSON kind ERROR_VARIABLE err TYPE "${structure_json}" calls)
+         if(NOT err AND kind STREQUAL "OBJECT")
+            set(calls TRUE)
+         endif()
       endif()
    endif()
    set(${out_combine} ${combine} PARENT_SCOPE)
    set(${out_eggs} ${eggs} PARENT_SCOPE)
+   set(${out_calls} ${calls} PARENT_SCOPE)
 endfunction()
 
 function(capsule_game dir)
@@ -838,17 +844,21 @@ function(capsule_game dir)
       capsule_usage_add(${target} ${usage}/bestiary.json)
    endif()
 
-   # A game whose structure has no combination methods (or no eggs and nursery), or no battle data at all,
-   # links the statements' empty ports (src/script/script_combine_none.cpp, script_nursery_none.cpp) instead of the
-   # engine library's defaults, which keep their state in EWRAM (the configure step reads the structure manifest
-   # and runs again when it changes). Their definitions are weak (CAPSULE_WEAK), so a game that defines its own
-   # combine or nursery port (replacing the functions, capsule/script/combine_port.h) keeps it: no duplicate symbol
-   capsule_battle_parts(${dir} "${battle}" has_combine has_eggs)
+   # A game whose structure has no combination methods (or no eggs and nursery, or no contacts), or no battle data,
+   # links the statements' empty ports (src/script/script_combine_none.cpp, script_nursery_none.cpp,
+   # script_contact_none.cpp) instead of the engine library's defaults, which keep their state in EWRAM (the configure
+   # step reads the structure manifest and runs again when it changes). Their definitions are weak (CAPSULE_WEAK), so a
+   # game that defines its own combine, nursery or contact port (replacing the functions,
+   # capsule/script/combine_port.h) keeps it: no duplicate symbol
+   capsule_battle_parts(${dir} "${battle}" has_combine has_eggs has_calls)
    if(NOT has_combine)
       target_sources(${target} PRIVATE ${CAPSULE_ROOT}/src/script/script_combine_none.cpp)
    endif()
    if(NOT has_eggs)
       target_sources(${target} PRIVATE ${CAPSULE_ROOT}/src/script/script_nursery_none.cpp)
+   endif()
+   if(NOT has_calls)
+      target_sources(${target} PRIVATE ${CAPSULE_ROOT}/src/script/script_contact_none.cpp)
    endif()
 
    # Scripts: a capsule.scripts/1 manifest with its .cscript sources (B-1, B-2, B-4).
@@ -1349,6 +1359,7 @@ if(CAPSULE_ENGINE_TESTS AND CAPSULE_PLATFORM MATCHES "^(desktop|headless)$")
       # The weak empty ports a game without methods or eggs links: the test's own port stubs replace them
       src/script/script_combine_none.cpp
       src/script/script_nursery_none.cpp
+      src/script/script_contact_none.cpp
       src/asset/asset.cpp
       ${CAPSULE_TEST_RNG_SOURCES}
       src/script/script.cpp

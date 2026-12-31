@@ -128,4 +128,21 @@ void set_egg_member(uint8_t member)
    }
 }
 
+uint16_t call_script(uint8_t event)
+{
+   return event < kCallEvents ? kBank.call_scripts[event] : kNoStepScript;
+}
+
+void set_call(uint8_t method, uint8_t contact)
+{
+   if (kBank.call_method_var != kNoVar)
+   {
+      set_var(VarId{kBank.call_method_var}, method);
+   }
+   if (kBank.call_contact_var != kNoVar)
+   {
+      set_var(VarId{kBank.call_contact_var}, contact);
+   }
+}
+
 } // namespace capsule::script::step_effects

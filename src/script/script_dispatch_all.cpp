@@ -121,6 +121,7 @@ const OpHandler kModuleOps[kOpCount] = {
    nullptr,           // 110 SetMetatiles
    nullptr,           // 111 FlickerMetatile
    nullptr,           // 112 WarpTo
+   op_contact,        // 113 Contact
 };
 
 /// The module waits by wait kind (nullptr: not a module wait, or one no op of the table sets).
@@ -138,6 +139,7 @@ constexpr std::array<WaitPoll, kWaitCount> make_polls()
    polls[static_cast<int>(Wait::Transform)] = poll_transform;
    polls[static_cast<int>(Wait::Combine)] = poll_combine;
    polls[static_cast<int>(Wait::Nursery)] = poll_nursery;
+   polls[static_cast<int>(Wait::Contact)] = poll_contact;
    polls[static_cast<int>(Wait::Battle)] = poll_battle;
    polls[static_cast<int>(Wait::Approach)] = poll_approach;
    return polls;

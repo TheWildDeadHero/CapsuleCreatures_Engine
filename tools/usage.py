@@ -79,10 +79,11 @@ NAME_MODULES = {
                   "door": "field"},
    "script.op": {"ItemGive": "inventory", "ItemTake": "inventory", "ItemCount": "inventory", "BagOpen": "inventory",
                  "Shop": "inventory", "BoxCount": "storage", "BoxDeposit": "storage", "BoxWithdraw": "storage",
-                 "BoxesOpen": "storage", "Combine": "combine", "Nursery": "combine", "Encounters": "encounter",
+                 "BoxesOpen": "storage", "Combine": "combine", "Nursery": "combine",
+                 "Contact": "call", "Encounters": "encounter",
                  "RoleGet": "monster", "RoleSet": "monster", "Transform": "monster"},
    "battle.feature": {"species": "monster", "growth": "growth", "items": "inventory", "inventory": "inventory",
-                      "storage": "storage", "combine": "combine"},
+                      "storage": "storage", "combine": "combine", "calls": "call"},
 }
 ## Engine modules every game links (start-up, the platform layer, graphics, input): never reported as unused.
 BASE_MODULES = ("core", "hal", "gfx", "input")

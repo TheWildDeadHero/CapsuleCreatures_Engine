@@ -460,6 +460,14 @@ from battlec.nursery import (EGGS_KEY, NURSERY_KEY, ALLOW_EGGS, EGG_MEMBER_VAR, 
                              TRANSFER_EGGS_KEY, TRANSFER_EGGS, EGG_TRANSFER_NAME, egg_transfer_key,
                              transfer_flags, EGG_FLAG_LEAD, EGG_FLAG_TRANSFORM,
                              EGG_FLAG_TRANSFER_HATCH)  # noqa: E402, F401
+# Creatures kept as contacts and called
+from battlec.call import (CALLS_KEY, LISTS_KEY as CALL_LISTS_KEY, METHODS_KEY as CALL_METHODS_KEY,
+                          SCRIPTS_KEY as CALL_SCRIPTS_KEY, DIRECTIONS as CALL_DIRECTIONS, INCOMING as CALL_INCOMING,
+                          MOMENTS as CALL_MOMENTS, EVENTS as CALL_EVENTS, RECORDS as CALL_RECORDS, CALL_PARTS,
+                          MAX_CAPACITY as CALL_MAX_CAPACITY, MAX_NAME_CHARS as CALL_MAX_NAME_CHARS,
+                          MAX_LABEL_CHARS as CALL_MAX_LABEL_CHARS, DEFAULT_OUT_OF as CALL_DEFAULT_OUT_OF,
+                          NO_EXPR as CALL_NO_EXPR, call_names, call_texts, compile_calls, call_preview,
+                          accepts as call_accepts, entry_of as call_entry_of)  # noqa: E402, F401
 # Unowned held items: species `unowned_items`, the structure's `unowned_item_roll` (re-exported for the studio)
 from battlec.unowned_items import (MAX_UNOWNED_ITEMS, UNOWNED_ITEMS_KEY, ROLL_KEY as UNOWNED_ITEM_ROLL_KEY,
                                    EMPTY_PLACES as UNOWNED_ITEM_EMPTY_PLACES, compile_unowned_items,
@@ -491,7 +499,8 @@ BATTLE_COUNTED = ("types", "moves", "species", "items", "passives", "statuses", 
                   "side_conditions", "field_conditions", "formats", "parties", "traits", "growth", "effects",
                   "delayed_hits")
 ## Sections of compiled battle data a usage record notes when present (battle.feature: 1).
-BATTLE_SECTIONS = ("inventory", "ai", "recruit", "storage", "transform", "field", "combine", "unowned_items")
+BATTLE_SECTIONS = ("inventory", "ai", "recruit", "storage", "transform", "field", "combine", "unowned_items",
+                   "calls")
 
 
 def load_battle(path: str | Path, sources: Sources | None = None,
@@ -737,7 +746,8 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
    # F2: the field actions (one more growth rule each, over a member and the game state)
    field["actions"] = compile_field_actions(b.get(FIELD_ACTIONS_KEY), transform["scope"], transform["rules"],
                                             names["moves"], names["passives"], swhere,
-                                            [*combine_expression_texts(b.get(COMBINE_KEY)), *nursery_texts(b)])
+                                            [*combine_expression_texts(b.get(COMBINE_KEY)), *nursery_texts(b),
+                                             *call_texts(b)])
    # B1: the combination methods (each slot's requirement and recipe condition one more growth rule, after the field
    # actions')
    combine = compile_combine(b, layout, species, species_fields, names, transform, rules, limits, message_names,
@@ -753,6 +763,9 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
    combine["nurseries_named"] = NURSERIES_KEY in b
    combine["nursery"] = combine["nurseries"][0] if combine["nurseries"] else None
    check_nursery_methods(combine, combine["nurseries"], swhere)
+   # The contact lists and call methods (their expressions after the nurseries')
+   calls = compile_calls(b, layout, species, species_fields, names, transform, rules, limits, combine, step_effects,
+                         field["actions"]["refs"], enc, swhere)
    if len(transform["rules"]) > GROWTH_MAX_RULES:
       raise ManifestError(f"{where}: more than {GROWTH_MAX_RULES} growth rules (with the lead rule)")
    pipelines = bind_pipelines(ruleset, rs_path.name, rules, categories, stats, moves, stages, chart, recruit,
@@ -778,6 +791,7 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
            "platform": platform or build_settings.DEFAULT_PLATFORM, "names": names, "inventory": inventory,
            "ai": ai, "delayed_hits": delayed_hits, "recruit": recruit, "storage": storage, "transform": transform,
            "weather_suppress_tags": weather_suppress_tags, "field": field, "combine": combine,
+           "calls": calls,
            "unowned_items": unowned_items,
            "battle_context": battle_context}
 
