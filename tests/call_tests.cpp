@@ -77,6 +77,11 @@ bool flag(FlagId)
 {
    return g_flag;
 }
+// never called here: a linker that keeps unused functions needs it (the flight menu's)
+void set_flag(FlagId, bool on)
+{
+   g_flag = on;
+}
 void set_var(VarId v, int32_t value)
 {
    // the bank's declared range, as the VM clamps
