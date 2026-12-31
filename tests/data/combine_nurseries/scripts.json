@@ -1,0 +1,6 @@
+{
+  "schema": "capsule.scripts/1",
+  "editor": {"notes": "Scripts of the nurseries fixture: every nursery statement with a nursery named (and the first one's without a name), combine statements whose inputs come out of the storage boxes (tests/nurseries_tests.cpp, tests/test_battle_nurseries.py)."},
+  "sources": ["nurseries.cscript"],
+  "battle": "battle.json"
+}

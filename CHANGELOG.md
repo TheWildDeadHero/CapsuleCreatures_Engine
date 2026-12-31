@@ -31,7 +31,79 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
   `in_world()`, `area_place()`; scripts `dex in subregion|region|world <entry> <level> -> var(v);`), and a dex may be
   a level's (`"scope": {"region": NAME}`, `"entries": "habitat"`: every entry living there; `dex_scope()`). The
   bestiary sandbox's world has a tree and its page shows the regions an entry lives in.
-
+- **Contacts and calls** ([Battle](docs/BATTLE.md#contacts-and-calls)): a structure's `"calls"` keeps creatures in
+  contact lists outside the party and the boxes, and declares the ways to reach them. A list says how many it holds
+  and what may join it. A call method is outgoing (a script places it) or incoming (a contact calls while the player
+  walks), and says when it can be made, its odds, its fee, how long the contact rests, whether it sets out and arrives
+  after some steps, and what each outcome writes into the contact's record: all expressions over the contact, the
+  party's first member, the calls so far, the context values, flags and variables. `"scripts"` names what starts when
+  a call rings and when a contact arrives or is lost. The engine names no device: that is the game's.
+  - Scripts: the statement `contact` (`pick`, `count`, `add`, `meet`, `drop`, `species`, `calls`, `role`, `waiting`,
+    `take`, `status`, `odds`, `fee`, `call`, `ringing`, `answer`, `ignore`). C++: `capsule/call/call.h`, and
+    `capsule/script/contact_port.h` for a game's own menus.
+  - Saves: a new Contacts section, only in games with contact lists; every other game's saves keep their bytes.
+    Contacts whose list is gone or smaller move to free places and count in `Notes::moved_records`.
+  - Platforms hold 4 lists, 16 methods and 128 contacts on the GBA, 8, 32 and 512 elsewhere. The storage is as large
+    as the game's lists. ctest `call_tests`, `battle_calls_tests`.
+- **Several nurseries** ([Battle](docs/BATTLE.md#nurseries)): a structure may name a list of `"nurseries"` instead of
+  its one `"nursery"`, each with its own slots, method, step effect, odds scale, experience and fee. `"gain"` and
+  `"fee"` may be the nursery's own expression (`{"value": ...}`) over the held record instead of the ruleset's
+  pipeline, also in the one `"nursery"`. Several nurseries may share a method or a step effect. Script statements name
+  one with `in NAME`; without it they mean the first. The functions of `capsule/combine/nursery.h` take the nursery as
+  a last argument (default: the first one).
+  - Saves: a game with several nurseries writes version 2 of the Nursery section, which finds each nursery by its name.
+    Such a game loads older saves, and a game that goes back to one nursery loads version 2. Records whose nursery or
+    slot is gone move to free slots and count in `Notes::moved_records`; without room the save is refused. A game with
+    one nursery writes the same bytes as before.
+  - Memory: the nurseries' states are reserved for `combine::kMaxNurseries` (4 on the GBA, 8 elsewhere): on the GBA
+    524 bytes of EWRAM each, 2,096 instead of 524 in all.
+- **Combination inputs from the boxes** ([Battle](docs/BATTLE.md#inputs-from-the-boxes)): a combination method with
+  `"from_boxes": true` takes records out of the storage boxes: `combine open` lists them with their box, and the combine
+  statements take `box N` as an input. With the party and the boxes full, the result takes a consumed boxed input's
+  slot instead of being refused.
+  - `combine::CombineData` holds the `nurseries`, `nursery_own` and `nursery_count` in place of `nursery`. A game that
+    defines its own script ports adds `query_in()` and `withdraw_in()` (nursery), `run_given()` and `query_given()`
+    (combination). Scripts that use neither compile to the same bytes. ctest `nurseries_tests`,
+    `battle_nurseries_tests`, `combine_save_tests`, `combine_nurseries_save_tests`.
+- **Choosable inheritance** ([Battle](docs/BATTLE.md#inherited-lists)): a combination method may name up to four
+  `"lists"` its result inherits by choice, as it does its moves: any list a record stores. A list holds values (a
+  custom role, with an amount beside each in another one) or one amount per place (a per-stat role such as
+  `stat_genes`, or a custom role of counters), and says which input it reads (`"from"`), how many entries carry over
+  (`"limit"`), who picks them (`"chooser"`: `ordered`, `random` or `player`), whether the result's own entries stay
+  (`"fill"`) and how much of each carries over (`"amount"`, an expression that reads `entry.best`, `entry.sum`,
+  `entry.count`, `entry.own` and `entry.value`). A `Combination` of the player's stays at `Stage::Choosing` list after
+  list (`list()`, `candidate_amount()`, `choice_limit()`); the default script port shows a menu for each and the
+  nursery draws. Existing data gives the same results and draws. `combine::MethodData` gains `first_list` and
+  `list_count`, `CombineData` `lists`, `ValueInputs` `entry`. ctest `combine_list_tests`,
+  `battle_combine_list_tests`.
+- **Several combination results** ([Battle](docs/BATTLE.md#several-results)): `"result_chooser"` on a combination
+  method offers every result rule that matches instead of the first: `player` (a menu), `random` (a draw by the rules'
+  `"weight"`) or `best` (the highest weight). A table's pick may give `"every"` member. `combine::preview()` lists the
+  results (`Option`, `Preview::options`); a `Combination` of the player's waits at the new `Stage::Offered` for
+  `choose_result()`, before the record is built. `combine open` shows the results before its question when nothing is
+  left to draw. Scripts: `combine options`, `combine option NAME (...) at N`, `combine fee ... at N` and
+  `combine run ... at N`. Existing data gives the same results and draws. `combine::MethodData` gains
+  `result_chooser`, `RuleData` a `weight` in its former padding. A game that defines its own script combination port
+  adds `run_option()` and `query_option()`. ctest `combine_result_tests`, `battle_combine_result_tests`.
+- **Combination ingredients** ([Battle](docs/BATTLE.md#ingredients)): a slot of a combination method takes a record
+  or a quantity of an item from the bag (`"item"`, `"quantity"`), a method may take one input only, each slot may say
+  what happens to its input (`"afterwards"`: `kept`, `consumed` or the new `changed`, which keeps the record with the
+  logic's writes to it), and `"held_items"` sends what consumed records hold to the bag or the result. Recipes match
+  `{"item": ITEM}`, expressions read `ROLE.item`, the logic `field.combine_item(ROLE)`, scripts write
+  `combine run brew (0, "Ether") -> var(v);`; the message `not_enough` says that the bag holds too few. A combination
+  without room for all of it changes nothing. Existing data gives the same results and draws. `combine::SlotData`
+  grows to 12 bytes. A game that defines its own script combination port adds `attach_bag()`, `run_inputs()` and
+  `query_inputs()`. ctest `combine_ingredient_tests`, `battle_combine_ingredient_tests`.
+- **Combination conditions** ([Battle](docs/BATTLE.md#combination-breeding-fusion-and-synthesis-d-28)): every
+  expression of a combination method reads the same things about its inputs: `ROLE.stat.STAT`, per-stat roles
+  (`ROLE.stat_genes.STAT`), elements of list roles (`ROLE.marks.2`), `ROLE.knows.MOVE`, `ROLE.passive`,
+  `ROLE.has_type.TYPE` (also `cand.` / `result.`), `flag.NAME` and `var.NAME`; a slot's `requires` reads the same
+  without the role. Recipe matchers may be `"any"` or `{"when": CONDITION}`. A result rule may have a
+  `"chance": {"value", "out_of"}`, rolled only when the records are combined; `combine::Preview::chance` says that one
+  may change the result. Existing data gives the same results and draws. A slot may no longer be named `flag` or
+  `var`. `combine::RuleData` grows to 20 bytes. ctest `combine_condition_tests`, `battle_combine_condition_tests`.
+- **Fixed**: in a game where only combination rules read species fields, the generated species field table was left
+  out and every field read as 0.
 - **Bestiary research** ([Bestiary](docs/DATA_FORMATS.md#bestiary-d-45)): the `research` function kind names tasks,
   each a save counter of the entry that an event raises (`recruited`, `defeated`, `transformed`, `form_changed`,
   `move_used` with an optional move, `seen`; optionally for some entries only), with steps that give points; the

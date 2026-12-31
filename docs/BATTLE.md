@@ -992,3 +992,390 @@ the member back. `growth::find()` only looks.
 **Sandbox**: `capsule_sandbox_party`'s Growth page (a level up with its
 transformation, the after-battle form by the time of day, Glow Charm's form
 toggle, Drill Notes' training) and Bloom Charm on the Bag page.
+
+## Combination: breeding, fusion and synthesis (D-28)
+
+A combination method (`structure.json` `combine_methods`) takes records, items
+or both and gives one record: its inputs are checked slot by slot, ordered result
+rules pick a species, the `on combine` effect logic builds the record and the
+engine delivers it. The engine has no idea of breeding or fusion; every rule
+and name is manifest data. `tools/battlec/combine.py` documents every key.
+
+```json
+{"name": "blend", "inputs": {"count": 2, "slots": [{"role": "first", "requires": "level >= 5 && !flag.blend_off"},
+                                                   {"role": "second"}]},
+ "odds": {"value": "if(first.passive == second.passive, 100, 50)"},
+ "results": [{"recipe": ["any", {"when": "knows.tap && has_type.water"}], "result": "Sproutle",
+              "chance": {"value": "first.level", "out_of": 64}},
+             {"expression": "first.base", "when": "first.stat.speed > second.stat.speed"}]}
+```
+
+### Ingredients
+
+A slot takes one record, or a quantity of one item from the bag:
+
+```json
+{"name": "brew", "inputs": {"count": 2, "slots": [
+    {"role": "base", "afterwards": "changed"},
+    {"role": "salve", "item": ["Salve", "Ether"], "quantity": "if(base.level > 10, 3, 1)"}]},
+ "held_items": "bag",
+ "results": [{"recipe": ["Sproutle", {"item": "Ether"}], "result": "Emberling"}]}
+```
+
+`item` names one item, a list of them or `"any"`; `quantity` (default 1) is a
+number or an expression, never below 1. `count` starts at 1, so a method may
+take a single record, or items alone. Slots that take the same item share what
+the bag holds of it. When the bag holds too few the status is `NotEnough` and
+the message `not_enough`.
+
+A slot's `afterwards` replaces the method's for its own input:
+
+| `afterwards` | What happens to the input |
+| --- | --- |
+| `kept` | It stays as it was |
+| `consumed` | It leaves the party, the boxes or the bag |
+| `changed` | A record stays, with the role writes the logic made to `input.ROLE` |
+
+`held_items` says where the items go that consumed records hold: `lost` (the
+default, they leave with their record), `bag`, or `result` (the result holds
+the first one when it holds nothing, the others go into the bag). It needs the
+layout's `held_item` role.
+
+A combination happens as a whole or not at all: without room for the result or
+for a held item nothing leaves, nothing changes and the message is `no_room`.
+
+Expressions read which item was given as `ROLE.item` (`base.level > 10 &&
+salve.item == item.Ether`; 0: the slot was left empty), the effect logic as
+`field.combine_item(ROLE)`. `count`, `level_sum`, `same_species` and the others
+over all inputs count records only. The fee and the quantities are worked out
+from the inputs as they are given, before the logic changes them.
+
+In scripts the inputs of `combine run` and `combine query` stay in slot order;
+an item slot's is an item's name in quotes or its id:
+`combine run brew (0, "Ether") -> var(v);`. `combine open` asks for an item
+with the item menu, unless a required slot takes one item only.
+
+A nursery holds records only, so its method has no item slots.
+
+### Conditions
+
+Every place that asks something reads the same things. Expressions over the
+whole method (`odds`, `fee`, `level`, a rule's `when`, `chance` and
+`expression`, a pick's `where`) write the slot's role first; conditions over
+one record (a slot's `requires`, a recipe's `{"when": ...}`) leave it out.
+
+| What | Over the method | Over one record |
+| --- | --- | --- |
+| Species, base stage, first type | `first.species`, `first.base`, `first.type` | `species`, `base`, `type` |
+| Any of its types | `first.has_type.water` | `has_type.water` |
+| A species field | `first.kin` | `species.kin` |
+| A record role (level, gender, a game's own) | `first.level` | `level` |
+| A per-stat role | `first.stat_genes.speed` | `stat_genes.speed` |
+| An element of a list role | `first.marks.2` | `marks.2` |
+| A permanent stat | `first.stat.speed` | `stat.speed` |
+| A known move | `first.knows.tap` | `knows.tap` |
+| The passive | `first.passive == passive.calm` | `passive == passive.calm` |
+| The item given to an item slot | `first.item == item.Ether` | not there |
+| Context values (time of day, the game's own) | `time_of_day == night` | the same |
+| Script flags and variables | `flag.NAME`, `var.NAME` | the same |
+
+A pick's `where` also reads the candidate (`cand.has_type.water`), the level
+and the fee the result (`result.has_type.water`). `flag` and `var` cannot name
+a slot. A flag or variable the scripts do not declare is an error of the
+script compiler. Only the functions a game's data uses are generated.
+
+### Recipes
+
+A recipe matches when each input can be given its own matcher, in any order:
+a species name, `{"FIELD": VALUE}`, `{"type": TYPE}` (the first type),
+`{"item": ITEM}` (an item slot's input), `"any"` or `{"when": CONDITION}`.
+
+### Chance
+
+`"chance": {"value": EXPR, "out_of": N}` (100 by default) on a result rule: a
+rule that matches comes true that many times, else the rules after it are
+tried; 0 or less never, `out_of` or more always. The roll is made when the
+records are combined, never by a preview: `combine::preview()` goes on past
+the rule and sets `Preview::chance`, so a menu can say that the result may
+differ. When only a chance could give a result the preview is Ok without a
+species. Chances belong to result rules alone: odds, fees and requirements
+stay the same however often they are previewed.
+
+### Several results
+
+By default the first result rule that matches gives the result. With
+`result_chooser` a method offers every rule that matches, and one is picked:
+
+```json
+{"name": "litter", "result_chooser": "player",
+ "tables": {"kin": {"key": "family", "cells": [["slime", "beast", "bird"]]}},
+ "results": [{"recipe": ["Pixlet", "any"], "result": "Owlseer"},
+             {"table": "kin", "pick": {"where": "cand.base_level <= level_sum", "order": "base_level",
+                                       "choose": "every"}},
+             {"expression": "a.species", "weight": "if(a.level >= 10, 1, 0)"}]}
+```
+
+| `result_chooser` | Who picks |
+| --- | --- |
+| `first` | Nobody: the first rule that matches (the default) |
+| `player` | The player, in a menu |
+| `random` | A draw, each result as often as its weight |
+| `best` | The highest weight; the first of equal ones |
+
+A pick that chooses `every` gives all members its `where` holds for, in its
+`order`. A species is offered once, by the first rule that gives it, and at
+most 16 results are (`combine::kMaxOptions`; the ones after them are left out).
+
+`weight` (default 1) is a number or an expression that also reads the result
+(`result.FIELD`, `result.level`). 0 or less leaves the result out, whoever
+picks. A random pick is weighed before its draw, so its `result.*` reads 0.
+
+`combine::preview()` lists the results (`Option`: species, level, fee, weight,
+rule) without a draw: one whose rule has a chance is marked (`chance`), a random
+pick shows its group. With several results left to choose from, the preview has no
+species of its own and its fee is the highest one. A method that gives its first
+match lists what it may give too.
+
+A `Combination` makes its draws first. One of the player's then waits at
+`Stage::Offered` (`result_count()`, `result_at()`, `choose_result()`), and only
+the chosen result is built and given to the `on combine` logic. The nursery and a
+game without menus use `choose_result_random()`, the weighted draw.
+
+`combine open` shows the menu of the results before its question when nothing is
+left to draw, so the player sees them before anything happens. When a chance or a
+random pick is open it asks first, as the draws are made after yes; backing out of
+the menu then only opens it again. In scripts:
+
+| Statement | `v` |
+| --- | --- |
+| `combine options NAME (0, 1) -> var(v);` | How many results there are |
+| `combine option NAME (0, 1) at 2 -> var(v);` | The second one's species + 1 (0: there is none; 65535: a random pick) |
+| `combine fee NAME (0, 1) at 2 -> var(v);` | Its fee |
+| `combine run NAME (0, 1) at 2 -> var(v);` | Combines for it without a menu (2: it is not there, or its chance failed) |
+
+### Inherited lists
+
+The `moves` section lets a result inherit moves. `lists` does the same for any
+other list a creature stores, up to four per method:
+
+```json
+{"name": "blend", "inputs": {"count": 2, "slots": [{"role": "a"}, {"role": "b"}]},
+ "lists": [{"role": "skill", "amounts": "skill_points", "limit": 2, "chooser": "player",
+            "amount": "(entry.sum + result.level) / 2", "names": ["Blaze", "Frost", "Gale"]},
+           {"role": "stat_genes", "from": "b", "limit": 3, "chooser": "random"}]}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `role` | A stored custom or per-stat role of 2 to 16 elements, each of at most 16 bits |
+| `entries` | `values`: the elements are values, 0 is an empty one (a custom role's default). `places`: each element is an amount of its own place (always so for a per-stat role) |
+| `amounts` | Only for `values`: another custom role as long as this one, with an amount beside each value |
+| `from` | The slot role of the only input it reads (default: every record of the combination, in order) |
+| `limit` | How many entries carry over (default: as many as the role has) |
+| `chooser` | `ordered` (the first ones, the default), `random` or `player` |
+| `fill` | `true` (default): the result's own entries stay where nothing chosen takes their place. `false`: they are emptied |
+| `amount` | How much of an entry carries over (default `entry.best`), at most what the role holds |
+| `names` | What menus call the entries: `numbers`, `moves`, `passives`, `items`, `species`, `types`, or a list of texts (by default a per-stat role's stats, else numbers) |
+
+`amount` reads what the method's other expressions read, the result
+(`result.FIELD`, `result.level`) and the entry:
+
+| Name | What it is |
+| --- | --- |
+| `entry.value` | The value, or the place counted from 0 |
+| `entry.best` | The highest amount one of the inputs has of it (1 for a value without amounts) |
+| `entry.sum` | The inputs' amounts added up |
+| `entry.count` | How many inputs have it |
+| `entry.own` | The result's own amount before it inherits |
+
+An amount below 0 leaves a place out, one of 0 or less leaves a value out, so a
+formula also decides what can be inherited: `if(entry.count > 1, entry.best, 0)`
+offers only what both inputs have. A value is offered once, and at most 16 are.
+A role may be in one list of a method only.
+
+The lists are filled after the `on combine` logic and after the moves, in their
+order, so they have the last word over what the logic wrote. A `Combination`
+with a chooser of the player's stays at `Stage::Choosing`: `list()` is the list
+that is open (`nullptr`: the moves), `candidate()`, `candidate_amount()` and
+`choice_limit()` describe it, and `done_choosing()` or the last choice opens the
+next one. A list with no more entries than its limit is not asked about.
+`choose_random()` draws everything that is left, which is what the nursery and a
+game without menus do. `combine open` and `combine run` show a menu per list,
+with the amount after the name.
+
+### Inputs from the boxes
+
+A method with `"from_boxes": true` also takes records out of the storage boxes.
+`combine open` lists them after the party's members, with the name of their
+box. A script names a slot as `box N` (0: the first slot of the first box, then
+box after box):
+
+```
+combine status fusion (0, box 3) -> var(v);
+combine run fusion (box var(slot), box 1) -> var(v);
+```
+
+A consumed one leaves its box. The result goes where it always does: into the
+place of the first consumed party member, else into the party, else into the
+boxes; when both are full it takes the slot of a consumed boxed input. Without
+`from_boxes` the statements refuse `box`, and `combine open` lists the party
+only. A nursery's method does not take the key: a nursery holds its own records.
+
+### Nurseries
+
+A nursery holds records, checks its method while the player walks and keeps the
+result until it is taken. A structure with one writes `"nursery"`; a game with
+several writes `"nurseries"` instead, a list whose entries have a `name`:
+
+```json
+"nurseries": [
+    {"name": "meadow", "slots": 2, "method": "nest", "check": "nest_check", "gain": true, "fee": true},
+    {"name": "farm", "slots": 3, "method": "nest", "check": "farm_check", "odds_scale": 50,
+     "gain": {"value": "held.base_level * count"},
+     "fee": {"value": "100 * levels_gained + if(flag.member_card, 0, 50)"}}
+]
+```
+
+| Key | What it says |
+| --- | --- |
+| `name` | Lower-case letters, digits and `_`, up to 24. The save finds the nursery by it |
+| `slots` | The records it holds: at least what its method takes (at most 4 on the GBA, 8 elsewhere) |
+| `method` | A combination method of kind `nursery`. Several nurseries may run the same one |
+| `check` | The step effect that checks it. Several nurseries may share one: each draws on its own |
+| `odds_scale` | A check succeeds with the method's odds out of this (default 100). A method without `odds` gives 1 |
+| `gain` | The experience a held record gets per step: `false`, `true` (the ruleset's `nursery_gain` pipeline) or its own `value` |
+| `fee` | What taking a record back costs: `false`, `true` (the `nursery_fee` pipeline) or its own `value` |
+
+An own `value` is an expression over the held record (`held.level`,
+`held.race`, ...), `level` (now, for a fee; when it was left, for the
+experience), `levels_gained` (0 for the experience), `count` (the records held
+there), `slot`, and `flag.`, `var.` and the context values. The one `nursery`
+takes the same keys but `name`. A platform holds at most 4 nurseries on the GBA
+and 8 elsewhere.
+
+In C++ every function of `capsule/combine/nursery.h` takes the nursery last
+(`NURSERY_FARM` in `battle_ids.h`; left out: the first one). In scripts a
+statement names it with `in`; without it the first one is meant:
+
+```
+nursery deposit var(member) in farm -> var(ok);
+nursery withdraw 0 in farm pay var(money) -> var(ok);
+nursery take in farm -> var(ok);
+```
+
+A save keeps what each nursery holds under the nursery's name. A game that goes
+from one nursery to several loads its older saves: the one nursery's records are
+the first one's. After a nursery was renamed, removed or made smaller, its
+records move to free slots, the first nursery's first; a save whose records do
+not all fit is refused, and nothing is lost silently.
+
+## Contacts and calls
+
+A structure's `calls` section keeps creatures outside the party and the boxes
+and gives the player ways to reach them. The engine knows no phones, letters or
+whistles: a contact list, a call method and every number, condition and word in
+them are the game's. The section names the lists, the methods and the scripts
+its events start:
+
+```json
+"calls": {
+    "lists": [
+        {"name": "book", "label": "Book", "capacity": 20, "accepts": "callee.bond >= 50 && alike < 2"}
+    ],
+    "methods": [
+        {"name": "ask", "label": "Ask", "list": "book",
+         "requires": "callee.bond >= 20 && !flag.line_cut",
+         "odds": {"value": "callee.bond + caller.level", "out_of": 255},
+         "fee": {"value": "callee.level * 10"},
+         "arrives": {"after": "200 - callee.level", "odds": {"value": 90}},
+         "rest": 500,
+         "changes": {"answered": [{"role": "bond", "value": "callee.bond + 2"}],
+                     "unanswered": [{"role": "bond", "value": "callee.bond - 5"}]}},
+        {"name": "knock", "label": "Knock", "list": "book", "direction": "incoming",
+         "check": "call_check", "odds": {"value": "callee.bond", "out_of": 1000}}
+    ],
+    "scripts": {"ring": "call_rings", "arrive": "call_arrives", "lose": "call_lost"}
+}
+```
+
+A contact is a whole creature record: what it is called for later is what it was
+when it joined, with the changes its calls made.
+
+| A list's key | What it says |
+| --- | --- |
+| `name` | Lower-case letters, digits and `_`, up to 24. Scripts and the save find the list by it |
+| `label` | What menus show, up to 16 letters (default: the name) |
+| `capacity` | The contacts it holds, up to 254. All lists together hold at most 128 on the GBA and 512 elsewhere |
+| `accepts` | A condition on the creature that would join (`callee`). An egg never joins |
+
+| A method's key | What it says |
+| --- | --- |
+| `name`, `label` | As a list's |
+| `list` | The contact list it reaches |
+| `direction` | `outgoing` (default): a script places the call. `incoming`: a contact calls |
+| `check` | Incoming only: the step effect whose runs may make a contact call |
+| `requires` | A condition: without it the contact can neither be called nor call |
+| `odds` | `{"value", "out_of"}`: the chance that a call is answered, or that one comes (default: always; `out_of` 100) |
+| `fee` | Outgoing only, `{"value"}`: what an answered call costs. An unanswered one is free |
+| `arrives` | An answered contact sets out, is due `after` that many steps, and by its `odds` arrives or is lost |
+| `rest` | The steps after a call, answered or not, until the contact takes part in another |
+| `changes` | What a call writes into the contact's record: lists of `{"role", "value"}` for `answered`, `unanswered`, `arrived` and `lost`. The roles are the structure's own stored ones, of one value each |
+
+Every value is a plain number or an expression of the ruleset language. It reads
+`callee.` (the contact) and `caller.` (the party's first member that is not an
+egg): the level, the species and its fields, the type, the stats, the moves and
+the record's roles, as a combination's conditions read an ingredient's. Besides
+those it reads `calls` (the answered calls with this contact), `contacts` (how
+many the list holds), `alike` (how many of them are of the same species),
+`coming` (how many are on their way), the context values, and `flag.` and
+`var.`. Expressions draw nothing, so what a menu shows of a call stays true:
+only `odds` are chances. An answered call counts before its changes are made,
+and a later change reads the ones before it.
+
+**Outgoing calls.** A script places the call. When the contact is free, the
+condition holds and the money covers the fee, the odds are drawn. An answered
+call takes the fee, counts, makes its changes and sends the contact on its way
+when the method has `arrives`.
+
+**Incoming calls.** Each run of the `check` step effect picks one of the contacts
+that could call and draws the method's odds. A hit rings until a script answers
+or ignores it. One call rings at a time, and a call that rings is not saved.
+
+**Arrivals.** The way there and the rest count the player's steps. A contact that
+arrived waits in its list until a script takes it into the party, its health and
+other resources full. One that is lost stays a contact and can be called again.
+
+**Events.** `ring`, `arrive` and `lose` start the game's scripts, one after the
+other. They read which call it was from the variables `call_method` (0 for the
+first method) and `call_contact` (the contact's place in its list, from 0),
+which the engine declares.
+
+In scripts, with `<c>` a contact's place from 0:
+
+| Statement | Its value |
+| --- | --- |
+| `contact pick LIST -> var(v);` | A menu of the list: the contact picked + 1, or 0 |
+| `contact count LIST -> var(v);` | The contacts it holds |
+| `contact add LIST <member> -> var(v);` | A party member becomes a contact: 1, or 0 when it cannot (an egg, a refused one, no room, the last one that can battle) |
+| `contact meet LIST <species> <level> -> var(v);` | A new creature becomes a contact: 1, or 0 |
+| `contact drop LIST <c> -> var(v);` | It leaves for good: 1, or 0. The ones after it move up |
+| `contact species LIST <c> -> var(v);`, `contact calls LIST <c> -> var(v);` | Its species index, its answered calls |
+| `contact role LIST <c> ROLE -> var(v);` | A role of its record |
+| `contact waiting LIST -> var(v);` | The first one that arrived + 1, or 0 |
+| `contact take LIST -> var(v);` | That one joins the party: 1, or 0 |
+| `contact status METHOD <c> -> var(v);` | 0 it can be called, 1 no such contact, 2 on its way, 3 arrived, 4 it rests, 5 the condition does not hold |
+| `contact odds METHOD <c> -> var(v);`, `contact fee METHOD <c> -> var(v);` | What a call would have and cost |
+| `contact call METHOD <c> [pay var(money)] -> var(v);` | Places the call: 0 not made, 1 answered, 2 not answered, 3 too little money. Without `pay` it is free |
+| `contact ringing METHOD -> var(v);` | The contact that calls + 1, or 0 |
+| `contact answer METHOD -> var(v);`, `contact ignore METHOD -> var(v);` | Ends the call that rings: 1 answered, 2 ignored, 0 none of this method |
+
+In C++ the same is `capsule/call/call.h`, with `CALL_LIST_BOOK` and
+`CALL_METHOD_ASK` in `battle_ids.h`. A game with its own menus replaces the
+functions of `capsule/script/contact_port.h`.
+
+The save image keeps the lists in a section of their own, by name, with each
+contact's record, calls, rest and way. After a list was renamed, removed or made
+smaller, its contacts move to free places, the first list's first; a save with
+more contacts than the build holds is refused. A contact on its way by a method
+that is gone is free again. A structure without `calls` generates, links and
+saves nothing of it.

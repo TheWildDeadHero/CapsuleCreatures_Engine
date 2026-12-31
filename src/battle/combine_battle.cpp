@@ -14,8 +14,17 @@ namespace capsule::battle
 namespace
 {
 
-/// The inputs of the combination whose hook runs (0: none runs: the Inherit op fails).
-uint8_t g_inputs = 0;
+/// The combination whose hook runs.
+struct Running
+{
+   const uint16_t* items;   ///< Per input slot: its item id (0: a record), or nullptr.
+   uint8_t slots;           ///< Input slots items has.
+   uint8_t inputs;          ///< Its input records.
+   bool on;                 ///< One runs (else the Inherit op fails).
+};
+
+/// The running combination (none at start-up).
+Running g_running{nullptr, 0, 0, false};
 /// Most elements of one role (a custom role's count is a byte: tools/battlec/layout.py MAX_CUSTOM_COUNT).
 constexpr int kMaxElements = 255;
 
@@ -47,24 +56,26 @@ const monster::Record* input_record(State& s, int k)
 
 } // namespace
 
-CombineScope::CombineScope(uint8_t inputs)
+CombineScope::CombineScope(uint8_t inputs, const uint16_t* items, uint8_t slots)
 {
-   detail::set_combine_inputs(inputs);
+   g_running = Running{items, slots, inputs, true};
 }
 
 CombineScope::~CombineScope()
 {
-   detail::set_combine_inputs(0);
+   g_running = Running{nullptr, 0, 0, false};
 }
 
 namespace detail
 {
 
-/// Sets how many battlers after the result are a combination's inputs (input.1 .. input.N; 0: no combination).
-/// @param count  the inputs
-void set_combine_inputs(uint8_t count)
+/// The item given to an input slot of the running combination (`field.combine_item(ROLE)`).
+/// @param slot  input slot
+/// @return its item as the logic counts items (the id - 1; kNone16: a record, a slot left empty, or no combination)
+uint16_t combine_item(uint8_t slot)
 {
-   g_inputs = count;
+   const uint16_t item = g_running.items != nullptr && slot < g_running.slots ? g_running.items[slot] : uint16_t{0};
+   return item != 0 ? static_cast<uint16_t>(item - 1) : kNone16;
 }
 
 /// Op::Inherit: an input's values onto the result's record role (copy, the better of several picks, a chance, added).
@@ -77,7 +88,7 @@ effect::Outcome inherit_primitive(State& s, const effect::Action& a, uint8_t i)
    constexpr effect::Outcome kFailed{0, false, false, true};
    monster::Record* result = record_of(s, kFieldBattler);
    const monster::RoleId role{static_cast<uint8_t>(a.id)};
-   if (g_inputs == 0 || result == nullptr || !monster::has(role))
+   if (!g_running.on || result == nullptr || !monster::has(role))
    {
       return kFailed;   // not a combination, or a role the layout does not store
    }
@@ -107,7 +118,8 @@ effect::Outcome inherit_primitive(State& s, const effect::Action& a, uint8_t i)
       {
          order[e] = static_cast<uint8_t>(e);
       }
-      const int take = clamp_to<int32_t>(a.args[0], 0, n);
+      // a method over items alone has nobody to inherit from
+      const int take = g_running.inputs > 0 ? clamp_to<int32_t>(a.args[0], 0, n) : 0;
       int changed = 0;
       for (int k = 0; k < take; ++k)
       {
@@ -115,7 +127,7 @@ effect::Outcome inherit_primitive(State& s, const effect::Action& a, uint8_t i)
          const uint8_t e = order[j];
          order[j] = order[k];
          order[k] = e;
-         const monster::Record* from = input_record(s, static_cast<int>(rng::below(s.rng, g_inputs)));
+         const monster::Record* from = input_record(s, static_cast<int>(rng::below(s.rng, g_running.inputs)));
          if (from != nullptr)
          {
             const uint32_t v = monster::get(*from, role, e);

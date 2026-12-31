@@ -1,0 +1,13 @@
+# Neutral fixture logic of the combination's several results: it runs once the result is chosen.
+
+global "result_rules" {
+   on combine {
+      if field.combine_method == litter {
+         # one of the results the player may take is refused by the logic
+         if holder.species == "Tuskhorn" {
+            fail;
+         }
+         holder.role(plus) = field.combine_inputs;
+      }
+   }
+}

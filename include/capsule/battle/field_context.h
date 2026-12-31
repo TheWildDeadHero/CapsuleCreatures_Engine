@@ -116,18 +116,21 @@ bool field_add_party(State& s, monster::Party& others);
 /// kFieldBattler ({user}) without its records attached; what the State holds besides (its queued texts) stays.
 /// @param s        the State (a field context, open or detached, or a fresh one)
 /// @param message  message id (BattleData::messages)
-/// @param about    the record it is about
-void field_say(State& s, uint8_t message, const monster::Record& about);
+/// @param about    the record it is about, or nullptr ({user} is empty then)
+/// @param item     the item id it names ({item}), or 0
+void field_say(State& s, uint8_t message, const monster::Record* about, uint16_t item = 0);
 
 /// Marks the field context of a combination while it lives (RAII, B1): the Inherit op (the combine hook's
-/// inheritance primitives) works only inside one, with the result as kFieldBattler and the inputs from
-/// kFieldOther on (src/battle/combine_battle.cpp).
+/// inheritance primitives) works only inside one, with the result as kFieldBattler and the input records from
+/// kFieldOther on (src/battle/combine_battle.cpp); `field.combine_item(ROLE)` reads the items given.
 class CombineScope
 {
 public:
    /// Marks it.
-   /// @param inputs  how many inputs the context holds
-   explicit CombineScope(uint8_t inputs);
+   /// @param inputs  how many input records the context holds
+   /// @param items   per input slot: its item id or 0 (kept: it must outlive the scope), or nullptr (no items)
+   /// @param slots   how many input slots items has
+   explicit CombineScope(uint8_t inputs, const uint16_t* items = nullptr, uint8_t slots = 0);
    /// Unmarks it.
    ~CombineScope();
    CombineScope(const CombineScope&) = delete;              ///< Not copied.

@@ -42,6 +42,9 @@ set(CAPSULE_SCRIPT_ITEMS_SOURCES
    src/script/script_combine_none.cpp
    # B2: the nursery statements' port of a program without battle data (no nursery)
    src/script/script_nursery_none.cpp
+   # The contact statements' port of a program without contact lists, and the empty call tables the save image reads
+   src/script/script_contact_none.cpp
+   src/call/call_empty.cpp
    # F1: the timed field effects (the FieldEffect statement) and the minute clock's default
    src/script/field_effects.cpp
    src/core/clock_minutes_default.cpp

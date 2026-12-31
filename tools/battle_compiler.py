@@ -421,22 +421,53 @@ from battlec.combine import (COMBINE_KEY, KINDS as COMBINE_KINDS, IMMEDIATE as C
                              MAX_COMBINE_MOVES, MAX_LABEL_CHARS as COMBINE_MAX_LABEL,
                              RESERVED_ROLES as COMBINE_RESERVED_ROLES, STATUSES as COMBINE_STATUSES,
                              DEFAULT_LEVEL as COMBINE_DEFAULT_LEVEL, FROM_KEY as COMBINE_FROM_KEY,
-                             PUSH_KEY as COMBINE_PUSH_KEY, compile_combine, method_records,
+                             PUSH_KEY as COMBINE_PUSH_KEY, compile_combine, stay_compiler, method_records,
+                             FROM_BOXES_KEY as COMBINE_FROM_BOXES_KEY,
                              slot_roles as combine_slot_roles, qualified_roles as combine_qualified_roles,
-                             preview as combine_preview,
+                             item_roles as combine_item_roles,
+                             fewest_records as combine_fewest_records,
+                             message_args as combine_message_args, ITEM_KEY as COMBINE_ITEM_KEY,
+                             QUANTITY_KEY as COMBINE_QUANTITY_KEY, HELD_KEY as COMBINE_HELD_KEY,
+                             HELD_ITEMS as COMBINE_HELD_ITEMS, SLOT_AFTERWARDS as COMBINE_SLOT_AFTERWARDS,
+                             CHANGED as COMBINE_CHANGED, DEFAULT_COUNT as COMBINE_DEFAULT_COUNT,
+                             RESULT_CHOOSER_KEY as COMBINE_RESULT_CHOOSER_KEY,
+                             RESULT_CHOOSERS as COMBINE_RESULT_CHOOSERS, EVERY as COMBINE_EVERY,
+                             WEIGHT_KEY as COMBINE_WEIGHT_KEY, MAX_WEIGHT as COMBINE_MAX_WEIGHT,
+                             MAX_OPTIONS as COMBINE_MAX_OPTIONS,
+                             LISTS_KEY as COMBINE_LISTS_KEY, MAX_LISTS as COMBINE_MAX_LISTS,
+                             MAX_LIST_ELEMENTS as COMBINE_MAX_LIST_ELEMENTS, MAX_LIST_BITS as COMBINE_MAX_LIST_BITS,
+                             LIST_ENTRIES as COMBINE_LIST_ENTRIES, LIST_NAMES as COMBINE_LIST_NAMES,
+                             OWN_NAMES as COMBINE_OWN_NAMES, ENTRY as COMBINE_ENTRY,
+                             ENTRY_PARTS as COMBINE_ENTRY_PARTS, list_candidates as combine_list_candidates,
+                             list_counts as combine_list_roles, PER_STAT_ROLES as COMBINE_PER_STAT_ROLES,
+                             is_item_slot as combine_is_item_slot, record_places as combine_record_places,
+                             ANY_MATCHER as COMBINE_ANY_MATCHER, DEFAULT_OUT_OF as COMBINE_DEFAULT_OUT_OF,
+                             MAX_OUT_OF as COMBINE_MAX_OUT_OF, has_type_word as combine_has_type_word,
+                             preview as combine_preview, expression_texts as combine_expression_texts,
                              move_candidates as combine_move_candidates, method_of as combine_method_of,
                              input_values as combine_input_values)  # noqa: E402, F401
 # B2 (D-28 sections 2 and 3): eggs and the nursery
 from battlec.nursery import (EGGS_KEY, NURSERY_KEY, ALLOW_EGGS, EGG_MEMBER_VAR, DEFAULT_EGG_NAME,
                              MAX_NAME_CHARS as MAX_EGG_NAME_CHARS, DEFAULT_ODDS_SCALE as NURSERY_DEFAULT_ODDS,
-                             DEFAULT_CYCLE_STEPS, NURSERY_KIND, EGG_DELIVERY, compile_eggs, compile_nursery,
-                             check_nursery_methods, nursery_ids,
+                             DEFAULT_CYCLE_STEPS, NURSERY_KIND, EGG_DELIVERY, compile_eggs, compile_nurseries,
+                             NURSERIES_KEY, DEFAULT_NURSERY_NAME, MAX_NURSERY_NAME, NURSERY_NAME,
+                             STAY_PARTS as NURSERY_STAY_PARTS, STAY_RECORD as NURSERY_STAY_RECORD,
+                             NO_EXPR as NURSERY_NO_EXPR,
+                             check_nursery_methods, nursery_ids, nursery_sources, nursery_texts, nursery_of,
                              egg_record, hatch_steps, nursery_fee as nursery_fee_of,
                              nursery_gain as nursery_gain_of,
                              # C9: the transfer rule for eggs and the egg role's transfer key
                              TRANSFER_EGGS_KEY, TRANSFER_EGGS, EGG_TRANSFER_NAME, egg_transfer_key,
                              transfer_flags, EGG_FLAG_LEAD, EGG_FLAG_TRANSFORM,
                              EGG_FLAG_TRANSFER_HATCH)  # noqa: E402, F401
+# Creatures kept as contacts and called
+from battlec.call import (CALLS_KEY, LISTS_KEY as CALL_LISTS_KEY, METHODS_KEY as CALL_METHODS_KEY,
+                          SCRIPTS_KEY as CALL_SCRIPTS_KEY, DIRECTIONS as CALL_DIRECTIONS, INCOMING as CALL_INCOMING,
+                          MOMENTS as CALL_MOMENTS, EVENTS as CALL_EVENTS, RECORDS as CALL_RECORDS, CALL_PARTS,
+                          MAX_CAPACITY as CALL_MAX_CAPACITY, MAX_NAME_CHARS as CALL_MAX_NAME_CHARS,
+                          MAX_LABEL_CHARS as CALL_MAX_LABEL_CHARS, DEFAULT_OUT_OF as CALL_DEFAULT_OUT_OF,
+                          NO_EXPR as CALL_NO_EXPR, call_names, call_texts, compile_calls, call_preview,
+                          accepts as call_accepts, entry_of as call_entry_of)  # noqa: E402, F401
 # Unowned held items: species `unowned_items`, the structure's `unowned_item_roll` (re-exported for the studio)
 from battlec.unowned_items import (MAX_UNOWNED_ITEMS, UNOWNED_ITEMS_KEY, ROLL_KEY as UNOWNED_ITEM_ROLL_KEY,
                                    EMPTY_PLACES as UNOWNED_ITEM_EMPTY_PLACES, compile_unowned_items,
@@ -468,7 +499,8 @@ BATTLE_COUNTED = ("types", "moves", "species", "items", "passives", "statuses", 
                   "side_conditions", "field_conditions", "formats", "parties", "traits", "growth", "effects",
                   "delayed_hits")
 ## Sections of compiled battle data a usage record notes when present (battle.feature: 1).
-BATTLE_SECTIONS = ("inventory", "ai", "recruit", "storage", "transform", "field", "combine", "unowned_items")
+BATTLE_SECTIONS = ("inventory", "ai", "recruit", "storage", "transform", "field", "combine", "unowned_items",
+                   "calls")
 
 
 def load_battle(path: str | Path, sources: Sources | None = None,
@@ -632,7 +664,9 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
             "combine_methods": [m["name"] for m in combine_records],
             "combine_slots": [{"name": r, "input": k} for r, k in combine_slot_roles(combine_records).items()] +
             # C9: method-qualified roles, `input.METHOD.ROLE`
-            [{"name": r, "input": k} for r, k in combine_qualified_roles(combine_records).items()]}
+            [{"name": r, "input": k} for r, k in combine_qualified_roles(combine_records).items()],
+            # The item slots' roles, plain and method-qualified (`field.combine_item(ROLE)`)
+            "combine_items": [{"name": r, "input": k} for r, k in combine_item_roles(combine_records).items()]}
    ph = PointHandlers(ruleset["points"], catalog(names, n["stages"]))
    handlers = []
    passives = compile_holders(lists["passives"], "passives", f"{where}: passives", enc, handlers, ph, logic_points)
@@ -711,22 +745,35 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
    field["hook_lead_rule"] = compile_hook_lead(b.get(LEAD_KEY), transform["scope"], transform["rules"], swhere)
    # F2: the field actions (one more growth rule each, over a member and the game state)
    field["actions"] = compile_field_actions(b.get(FIELD_ACTIONS_KEY), transform["scope"], transform["rules"],
-                                            names["moves"], names["passives"], swhere)
-   # B1: the combination methods (each slot's requirement one more growth rule, after the field actions': it reads
-   # their words too)
+                                            names["moves"], names["passives"], swhere,
+                                            [*combine_expression_texts(b.get(COMBINE_KEY)), *nursery_texts(b),
+                                             *call_texts(b)])
+   # B1: the combination methods (each slot's requirement and recipe condition one more growth rule, after the field
+   # actions')
    combine = compile_combine(b, layout, species, species_fields, names, transform, rules, limits, message_names,
-                             enc, swhere, where)
-   # B2: eggs (with the systems' refusal flags) and the nursery that runs the nursery method
+                             enc, swhere, where, field["actions"]["refs"], stats)
+   # B2: eggs (with the systems' refusal flags) and the nurseries that run the nursery methods
    combine["eggs"] = compile_eggs(b, layout, species, species_fields, step_effects, combine, enc, swhere)
    # C9: the egg role transfers under the eggs' transfer name; a build without eggs still says what it does with one
    egg_transfer_key(layout, combine["eggs"], swhere)
    combine["transfer_flags"] = transfer_flags(b, swhere)
-   combine["nursery"] = compile_nursery(b, combine, step_effects, limits, swhere)
-   check_nursery_methods(combine, combine["nursery"], swhere)
+   combine["nurseries"] = compile_nurseries(b, combine, step_effects, limits, swhere,
+                                            stay_compiler(combine, species, species_fields, names, transform, rules,
+                                                          limits["max_nursery_slots"], swhere))
+   combine["nurseries_named"] = NURSERIES_KEY in b
+   combine["nursery"] = combine["nurseries"][0] if combine["nurseries"] else None
+   check_nursery_methods(combine, combine["nurseries"], swhere)
+   # The contact lists and call methods (their expressions after the nurseries')
+   calls = compile_calls(b, layout, species, species_fields, names, transform, rules, limits, combine, step_effects,
+                         field["actions"]["refs"], enc, swhere)
    if len(transform["rules"]) > GROWTH_MAX_RULES:
       raise ManifestError(f"{where}: more than {GROWTH_MAX_RULES} growth rules (with the lead rule)")
-   pipelines = bind_pipelines(ruleset, rs_path.name, rules, categories, stats, moves, stages, chart, recruit)
-   messages = compile_messages(b.get("messages", {}), where, enc, recruit_message_args(recruit))
+   pipelines = bind_pipelines(ruleset, rs_path.name, rules, categories, stats, moves, stages, chart, recruit,
+                              combine_fewest_records(combine_records))
+   message_args = combine_message_args(combine_records)
+   for key, names_of in recruit_message_args(recruit).items():
+      message_args[key] = message_args.get(key, set()) | names_of
+   messages = compile_messages(b.get("messages", {}), where, enc, message_args)
    return {"ruleset": ruleset, "layout": layout, "stats": stats, "stages": stages, "resources": resources,
            "passive_slots": passive_slots,
            "resource_formulas": formula_ids(resources, moves),
@@ -744,6 +791,7 @@ def compile_battle(path: str | Path, deps: list[Path] | None = None, sources: So
            "platform": platform or build_settings.DEFAULT_PLATFORM, "names": names, "inventory": inventory,
            "ai": ai, "delayed_hits": delayed_hits, "recruit": recruit, "storage": storage, "transform": transform,
            "weather_suppress_tags": weather_suppress_tags, "field": field, "combine": combine,
+           "calls": calls,
            "unowned_items": unowned_items,
            "battle_context": battle_context}
 

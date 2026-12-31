@@ -211,12 +211,17 @@ PLATFORM_LIMITS = {"gba": {"max_stats": 10, "max_record_bytes": 100, "max_party_
                            # B1 (D-28): the records one combination takes (capsule::combine::kMaxInputs)
                            "max_combine_inputs": 4,
                            # B2 (D-28 section 2): the nursery's slots (capsule::combine::kMaxNurserySlots)
-                           "max_nursery_slots": 4},
+                           "max_nursery_slots": 4,
+                           # Several nurseries (capsule::combine::kMaxNurseries)
+                           "max_nurseries": 4,
+                           # Creatures kept as contacts (capsule::call kMaxLists / kMaxMethods / kMaxContacts)
+                           "max_call_lists": 4, "max_call_methods": 16, "max_contacts": 128},
                    "default": {"max_stats": 32, "max_record_bytes": 256, "max_party_size": 8,
                                "max_battler_resources": 8, "max_move_resources": 4, "max_passive_slots": 8,
                                "max_pockets": 16, "max_bag_slots": 1024, "max_save_bytes": 262144,
                                "max_boxes": 32, "max_box_slots": 2048, "max_storage_bytes": 131072,
-                               "max_combine_inputs": 8, "max_nursery_slots": 8}}
+                               "max_combine_inputs": 8, "max_nursery_slots": 8, "max_nurseries": 8,
+                               "max_call_lists": 8, "max_call_methods": 32, "max_contacts": 512}}
 ## Platform names a build may give (CMake's CAPSULE_PLATFORMS, plus "default").
 PLATFORMS = ["desktop", "headless", "gba", "dreamcast", "default"]
 ## Platform whose limits apply when none is named (a project's targets default to the GBA, the strictest).
@@ -233,7 +238,9 @@ def platform_limits(platform: str | None = None) -> dict[str, int]:
            G2: capsule::save::kSaveBudget), "max_boxes" / "max_box_slots" / "max_storage_bytes" (the storage boxes,
            G3: capsule::storage::kMaxBoxes / kMaxBoxSlots / kMaxStorageBytes), "max_combine_inputs" (the records one
            combination takes, B1: capsule::combine::kMaxInputs), "max_nursery_slots" (the nursery's slots, B2:
-           capsule::combine::kMaxNurserySlots)}
+           capsule::combine::kMaxNurserySlots), "max_nurseries" (capsule::combine::kMaxNurseries),
+           "max_call_lists" / "max_call_methods" / "max_contacts" (the contacts:
+           capsule::call::kMaxLists / kMaxMethods / kMaxContacts)}
    @throws SettingsError for an unknown platform
    """
    name = DEFAULT_PLATFORM if platform is None else platform

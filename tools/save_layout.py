@@ -14,7 +14,9 @@ Sections (most bytes; each section carries its own shape, so a save survives man
     (tools/save_shape.py); absent without script storage;
   - Nursery (B2): 9 (record hash, record bytes, slots, used bits, result waiting), then per slot 5 (its level when
     left, its gained experience) and its record (written: the used ones), then the waiting result's record;
-    absent without a nursery;
+    absent without a nursery. A structure with several nurseries writes version 2: 7 (record hash, record bytes, the
+    nurseries), 7 per nursery (its key, slots, used bits, result waiting), then nursery by nursery the same slots and
+    result;
   - Clock (M6a K1): 18 (the economy seconds, the latest RTC time seen, the last Wait, the Wait offset, the flags;
     M6a K4, version 2: the last time events day);
     absent unless the world declares a clock (--world);
@@ -89,6 +91,12 @@ SCRIPT_HEAD_BYTES = 1
 ## Nursery (B2): the record hash (4), record bytes (2), slots, used bits, result waiting (capsule::save::
 ## kNurseryHeadBytes).
 NURSERY_HEAD_BYTES = 9
+## Several nurseries: the record hash (4), record bytes (2), their count (kNurseriesHeadBytes).
+NURSERIES_HEAD_BYTES = 7
+## Several nurseries: per nursery its key (4), slots, used bits, result waiting (kNurseryEntryBytes).
+NURSERY_ENTRY_BYTES = 7
+## The Nursery section's version with several nurseries (kNurseryVersionSeveral).
+NURSERY_VERSION_SEVERAL = 2
 ## Nursery: per used slot its level (1) and gained experience (4) before its record (kNurserySlotBytes).
 NURSERY_SLOT_BYTES = 5
 ## Script: bytes before each sub-bank's storage (kSubBankHeadBytes: index 1, hash 4, bytes 2).
@@ -96,10 +104,11 @@ SUB_BANK_HEAD_BYTES = 7
 ## Bits per byte of the storage's used bits (capsule::storage::kUsedBitsPerByte).
 USED_BITS_PER_BYTE = 8
 ## Section names in id order (capsule::save::Section).
-SECTIONS = ("bag", "party", "boxes", "script", "nursery", "game", "clock", "plots", "stats", "dex", "bestiary")
+SECTIONS = ("bag", "party", "boxes", "script", "nursery", "game", "clock", "plots", "stats", "dex", "bestiary",
+            "contacts")
 ## Each section's version (src/save/save.cpp k*Version).
 SECTION_VERSIONS = {"bag": 2, "party": 1, "boxes": 1, "script": 1, "nursery": 1, "game": 1, "clock": 2, "plots": 1,
-                    "stats": 1, "dex": 1, "bestiary": 1}
+                    "stats": 1, "dex": 1, "bestiary": 1, "contacts": 1}
 ## M6a K1: the Clock section's bytes (capsule::save::kClockBytes).
 CLOCK_BYTES = 18
 ## M6a K2: the Plots section's head (capsule::save::kPlotsHeadBytes: the record count).
@@ -118,6 +127,15 @@ DEX_HEAD_BYTES = 2
 DEX_SETS = 2
 ## G3: entries per byte of a set (capsule::dex::kBitsPerByte).
 DEX_BITS_PER_BYTE = 8
+## Contacts: the record hash (4), record bytes (2), list count (1) (capsule::save::kContactsHeadBytes).
+CONTACTS_HEAD_BYTES = 7
+## Contacts: per list its key (4) and its contacts (1) (kContactListBytes).
+CONTACT_LIST_BYTES = 5
+## Contacts: per contact its calls, rest and steps (2 each), state, told (1 each) and method key (4), before its record
+## (kContactBytes).
+CONTACT_BYTES = 12
+## A contact's states in capsule::call::State order.
+CONTACT_STATES = ("idle", "coming", "arrived")
 ## N3: the Game section's head: the game's version of its block (2) and its bytes (4).
 GAME_HEAD_BYTES = 6
 ## Copies the medium keeps at most.
@@ -206,7 +224,7 @@ def sections_of(compiled: Mapping[str, Any], banks: Sequence[Mapping[str, Any]] 
    @param bestiary    D-45: the bestiary's save section bytes (bestiary_compiler.save_section_bytes(); 0: none)
    @return {section: bytes} in id order (0: no such section; "game" only with a game block, "clock" only with a
            clock, "plots" only with engine plot records, "stats" only with held statistics, "dex" only with a
-           dex, "bestiary" only with save parameters)
+           dex, "bestiary" only with save parameters, "contacts" only with contact lists)
    """
    inv = compiled["inventory"]
    lay = compiled["layout"]
@@ -227,6 +245,8 @@ def sections_of(compiled: Mapping[str, Any], banks: Sequence[Mapping[str, Any]] 
       out["dex"] = DEX_HEAD_BYTES + DEX_SETS * dex_set_bytes(dex)
    if bestiary:
       out["bestiary"] = bestiary
+   if compiled.get("calls"):
+      out["contacts"] = contacts_bytes(compiled)
    return out
 
 
@@ -273,16 +293,29 @@ def world_plot_places(world: str | Path | None) -> int:
 
 
 def nursery_bytes(compiled: Mapping[str, Any]) -> int:
-   """!The Nursery section's most bytes (B2): its head, every slot's level, experience and record, the result's
+   """!The Nursery section's most bytes (B2): its head, every nursery's slots (level, experience, record) and result's
    record; 0 without a nursery.
    @param compiled  bc.compile_battle() result
    @return bytes
    """
-   n = compiled["combine"].get("nursery")
-   if n is None:
+   nurseries = compiled["combine"].get("nurseries") or []
+   if not nurseries:
       return 0
    size = compiled["layout"]["bytes"]
-   return NURSERY_HEAD_BYTES + n["slots"] * (NURSERY_SLOT_BYTES + size) + size
+   head = NURSERY_HEAD_BYTES if len(nurseries) == 1 else NURSERIES_HEAD_BYTES + len(nurseries) * NURSERY_ENTRY_BYTES
+   return head + sum(n["slots"] * (NURSERY_SLOT_BYTES + size) + size for n in nurseries)
+
+
+def contacts_bytes(compiled: Mapping[str, Any]) -> int:
+   """!The Contacts section's most bytes: its head, the lists, then every place's contact with its record.
+   @param compiled  bc.compile_battle() result
+   @return bytes (0 without contact lists)
+   """
+   calls = compiled.get("calls")
+   if not calls:
+      return 0
+   return CONTACTS_HEAD_BYTES + len(calls["lists"]) * CONTACT_LIST_BYTES + \
+      calls["contacts"] * (CONTACT_BYTES + compiled["layout"]["bytes"])
 
 
 def boxes_bytes(compiled: Mapping[str, Any]) -> int:
@@ -498,32 +531,88 @@ def boxes_payload(compiled: Mapping[str, Any], boxes: Mapping[int, bytes], curre
 
 
 def nursery_payload(compiled: Mapping[str, Any], slots: Mapping[int, tuple[int, int, bytes]],
-                    result: bytes | None = None) -> bytes:
+                    result: bytes | None = None,
+                    others: Mapping[int, tuple[Mapping[int, tuple[int, int, bytes]], bytes | None]] | None = None
+                    ) -> bytes:
    """!The Nursery section's bytes (B2): the head, each held slot's level, gained experience and record in slot
-   order, then the waiting result's record.
+   order, then the waiting result's record; with several nurseries every one's head first.
    @param compiled  bc.compile_battle() result
-   @param slots     {nursery slot: (level when left, experience gained, record bytes)}
-   @param result    the waiting result's record bytes, or None
+   @param slots     the first nursery's {nursery slot: (level when left, experience gained, record bytes)}
+   @param result    its waiting result's record bytes, or None
+   @param others    {nursery index: (slots, result)} of the nurseries after the first, or None: empty
    @return the bytes (empty without a nursery)
-   @throws bc.ManifestError for a slot past the nursery's
+   @throws bc.ManifestError for a nursery or a slot past the structure's
    """
-   n = compiled["combine"].get("nursery")
-   if n is None:
+   nurseries = compiled["combine"].get("nurseries") or []
+   if not nurseries:
       return b""
    lay = compiled["layout"]
    size = lay["bytes"]
-   used = 0
+   held = {**(others or {}), 0: (slots, result)}
+   for k in held:
+      if not 0 <= k < len(nurseries):
+         raise bc.ManifestError(f"nursery {k}: the structure has {len(nurseries)}")
+   heads = b""
    body = b""
-   for slot in sorted(slots):
-      if not 0 <= slot < n["slots"]:
-         raise bc.ManifestError(f"nursery slot {slot}: the nursery has {n['slots']} slots")
-      level, gained, rec = slots[slot]
-      used |= 1 << slot
-      body += bytes([level]) + u32(gained) + bytes(rec[:size]) + bytes(size - min(size, len(rec)))
-   if result is not None:
-      body += bytes(result[:size]) + bytes(size - min(size, len(result)))
-   head = u32(lay["record_hash"]) + u16(size) + bytes([n["slots"], used, 1 if result is not None else 0])
-   return head + body
+   for k, n in enumerate(nurseries):
+      own, waiting = held.get(k, ({}, None))
+      used = 0
+      for slot in sorted(own):
+         if not 0 <= slot < n["slots"]:
+            raise bc.ManifestError(f"nursery slot {slot}: the nursery has {n['slots']} slots")
+         level, gained, rec = own[slot]
+         used |= 1 << slot
+         body += bytes([level]) + u32(gained) + bytes(rec[:size]) + bytes(size - min(size, len(rec)))
+      if waiting is not None:
+         body += bytes(waiting[:size]) + bytes(size - min(size, len(waiting)))
+      key = u32(n["key"]) if len(nurseries) > 1 else b""
+      heads += key + bytes([n["slots"], used, 0 if waiting is None else 1])
+   count = bytes([len(nurseries)]) if len(nurseries) > 1 else b""
+   return u32(lay["record_hash"]) + u16(size) + count + heads + body
+
+
+def contacts_payload(compiled: Mapping[str, Any], contacts: Mapping[str, Sequence[Mapping[str, Any]]] | None = None
+                     ) -> bytes:
+   """!The Contacts section's bytes: the head, each list's key and contacts, then every contact with its record.
+   @param compiled  bc.compile_battle() result
+   @param contacts  {contact list name: [{"record": bytes, "calls", "rest", "steps" (default 0), "state" (a
+                    CONTACT_STATES name, default idle), "method" (a call method's name, default none)}]}, or None: empty
+   @return the bytes (empty without contact lists)
+   @throws bc.ManifestError for a list or method the structure does not have, or more contacts than a list holds
+   """
+   calls = compiled.get("calls")
+   if not calls:
+      return b""
+   lay = compiled["layout"]
+   size = lay["bytes"]
+   for name in contacts or {}:
+      bc.call_entry_of(compiled, bc.CALL_LISTS_KEY, name)
+   heads = b""
+   body = b""
+   for one in calls["lists"]:
+      held = (contacts or {}).get(one["name"], [])
+      if len(held) > one["capacity"]:
+         raise bc.ManifestError(f"contact list {one['name']}: {len(held)} contacts (it holds {one['capacity']})")
+      heads += u32(one["key"]) + bytes([len(held)])
+      for c in held:
+         method = c.get("method")
+         key = 0 if method is None else bc.call_entry_of(compiled, bc.CALL_METHODS_KEY, method)["key"]
+         rec = bytes(c["record"][:size])
+         body += u16(c.get("calls", 0)) + u16(c.get("rest", 0)) + u16(c.get("steps", 0))
+         body += bytes([CONTACT_STATES.index(c.get("state", CONTACT_STATES[0])), 0]) + u32(key)
+         body += rec + bytes(size - len(rec))
+   return u32(lay["record_hash"]) + u16(size) + bytes([len(calls["lists"])]) + heads + body
+
+
+def section_version(compiled: Mapping[str, Any], name: str) -> int:
+   """!The version a build writes of a section (capsule::save version_of()).
+   @param compiled  bc.compile_battle() result
+   @param name      a SECTIONS name
+   @return its version
+   """
+   if name == "nursery" and len(compiled["combine"].get("nurseries") or []) > 1:
+      return NURSERY_VERSION_SEVERAL
+   return SECTION_VERSIONS[name]
 
 
 def script_payload(banks: Sequence[Mapping[str, Any]], data: Mapping[str, bytes] | None = None) -> bytes:
@@ -627,7 +716,9 @@ def assemble(payloads: Mapping[str, bytes], sequence: int = 1, versions: Mapping
 def image(compiled: Mapping[str, Any], bag: Mapping[int, Sequence[tuple[int, int]]], sequence: int = 1,
           banks: Sequence[Mapping[str, Any]] = (), boxes: Mapping[int, bytes] | None = None, current_box: int = 0,
           party: Sequence[bytes] = (), values: Mapping[str, int] | None = None,
-          nursery: Mapping[int, tuple[int, int, bytes]] | None = None, nursery_result: bytes | None = None) -> bytes:
+          nursery: Mapping[int, tuple[int, int, bytes]] | None = None, nursery_result: bytes | None = None,
+          nurseries: Mapping[int, tuple[Mapping[int, tuple[int, int, bytes]], bytes | None]] | None = None,
+          contacts: Mapping[str, Sequence[Mapping[str, Any]]] | None = None) -> bytes:
    """!One copy of the engine save image (capsule::save::write()) holding a bag, a party, the storage boxes and zero
    script banks: what a test save (the studio's Bag and Boxes pages) exports.
    @param compiled     bc.compile_battle() result
@@ -639,15 +730,18 @@ def image(compiled: Mapping[str, Any], bag: Mapping[int, Sequence[tuple[int, int
    @param party        the party's records
    @param values       {script variable name: value} written into the script banks (F3: step effect counters;
                        script_values()), or None: all zero
-   @param nursery      {nursery slot: (level, gained, record bytes)} (B2), or None: an empty nursery
-   @param nursery_result  the nursery's waiting result (B2: an egg's record), or None
+   @param nursery      the first nursery's {nursery slot: (level, gained, record bytes)} (B2), or None: empty
+   @param nursery_result  its waiting result (B2: an egg's record), or None
+   @param nurseries    the others' contents (nursery_payload() others), or None: empty
+   @param contacts     the contact lists' contents (contacts_payload()), or None: empty
    @return the bytes
    """
    data = script_values(banks, values) if values else None
    return assemble({"bag": bag_payload(compiled, bag), "party": party_payload(compiled, party),
                     "boxes": boxes_payload(compiled, boxes or {}, current_box), "script": script_payload(banks, data),
-                    "nursery": nursery_payload(compiled, nursery or {}, nursery_result)},
-                   sequence)
+                    "nursery": nursery_payload(compiled, nursery or {}, nursery_result, nurseries),
+                    "contacts": contacts_payload(compiled, contacts)},
+                   sequence, {"nursery": section_version(compiled, "nursery")})
 
 
 def report(result: Mapping[str, Any], battle: str) -> str:

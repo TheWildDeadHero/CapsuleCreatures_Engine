@@ -183,6 +183,13 @@ script mix {
     combine open pair -> var(out);
 }
 
+// The statements about one of several results (test_combine_results: the stub answers with the result's place)
+script mix_results {
+    combine options pair (0, 1) -> var(v16);
+    combine option pair (0, 1) at 2 -> var(v8);
+    combine run pair (1, 0) at var(v8) -> var(answer);
+}
+
 // F1: the timed field effects of the battle manifest's structure (tests/data/battle_stats3: ward by steps, refused
 // while it runs; glow by minutes, added up; lure by steps, started over); tests/script_tests.cpp test_field_effects
 script fx {

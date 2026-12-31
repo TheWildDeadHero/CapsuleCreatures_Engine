@@ -548,8 +548,8 @@
    "name": "Combine",
    "kind": "generic",
    "doc": "Run or ask a combination method (B1).",
-   "bytes": "kind8 (CombineOp), method8, [Run / Preview / Status / Fee: count8, count operands (party slots)], var16",
-   "does": "B1: a combination method (capsule/script/combine_port.h): Open picks the inputs through the menu, previews, asks and combines, Run combines the given members (both wait; var = 0 backed out, 1 combined, 2 refused); Preview: var = the result species + 1 (0: none, kCombineRandom: a random pick), Status: the combine::Status, Fee: the fee",
+   "bytes": "kind8 (CombineOp), method8, [all but Open: count8, [kCombineBoxes in count8: mask8 of the inputs that are storage slots], count operands (party slots; kCombineAt in count8: then the place of one result)], var16",
+   "does": "B1: a combination method (capsule/script/combine_port.h): Open picks the inputs through the menu, previews, asks and combines, Run combines the given members (both wait; var = 0 backed out, 1 combined, 2 refused); Preview: var = the result species + 1 (0: none, kCombineRandom: a random pick), Status: the combine::Status, Fee: the fee, Options: how many results it may give, Option: the one named",
    "module": "combine",
    "handler": "op_combine"
   },
@@ -558,8 +558,8 @@
    "name": "Nursery",
    "kind": "generic",
    "doc": "The nursery: deposit, withdraw, queries, the result, the nickname prompt (B2).",
-   "bytes": "kind8 (NurseryOp), [Deposit / Withdraw / Levels / Fee / Name: operand], [Withdraw: var16 money (or kNoVar)], var16",
-   "does": "B2: the nursery (capsule/script/nursery_port.h): Pick opens the party menu (waits; var = member + 1, 0 backed out), Deposit (var = 1 when it went), Withdraw with the fee taken from the money variable (var = 1 done, 0 refused, kNurseryPoor too poor), Count, Levels (gained), Fee, Ready (var = 1 when a result waits), Odds, Take (var = 1 when it joined the party), Name (the nickname prompt; waits; var = 1 named)",
+   "bytes": "kind8 (NurseryOp), [kNurseryNamed in kind8: nursery8], [Deposit / Withdraw / Levels / Fee / Name: operand], [Withdraw: var16 money (or kNoVar)], var16",
+   "does": "B2: a nursery (capsule/script/nursery_port.h; the first one, or the one named): Pick opens the party menu (waits; var = member + 1, 0 backed out), Deposit (var = 1 when it went), Withdraw with the fee taken from the money variable (var = 1 done, 0 refused, kNurseryPoor too poor), Count, Levels (gained), Fee, Ready (var = 1 when a result waits), Odds, Take (var = 1 when it joined the party), Name (the nickname prompt; waits; var = 1 named)",
    "module": "combine",
    "handler": "op_nursery"
   },
@@ -955,6 +955,16 @@
    "doc": "C29: move the player to the destination a slot remembers, with a transition (the game picks the cell where the slot keeps none).",
    "bytes": "kind8 (WarpSlot), transition8 (Transition, 0xFF the default)",
    "does": "C29: world::warp_to(); waits until the new map is shown (world::warping()), or goes on when nothing is remembered"
+  },
+  {
+   "id": 113,
+   "name": "Contact",
+   "kind": "generic",
+   "doc": "The contact lists: who joins, who is called, who calls, who arrived.",
+   "bytes": "kind8 (ContactOp), index8 (Pick to Role: the contact list; Status to Ignore: the call method), [Add: operand (party member)], [Meet: operand (species), operand (level)], [Drop / Species / Calls / Status / Odds / Fee: operand (contact)], [Role: operand (contact), role8], [Call: operand (contact), var16 money (or kNoVar)], var16",
+   "does": "the contact lists and call methods of the battle data (capsule/script/contact_port.h): Pick opens the contacts' menu (waits; var = the contact + 1, 0 backed out); Count; Add, Meet, Drop, Take (var = 1 when done); Waiting (the first that arrived + 1, 0 none); Species, Calls, Role (one contact's); Status (capsule::call::Standing); Odds; Fee; Call (its fee taken from the money variable; var = capsule::call::Answer); Ringing (the contact that calls + 1, 0 none); Answer, Ignore (capsule::call::Answer)",
+   "module": "call",
+   "handler": "op_contact"
   }
  ],
  "enums": [
@@ -1674,8 +1684,18 @@
     },
     {
      "name": "Fee",
-     "doc": "var = its fee (0 when it does not combine or the result is a random pick).",
+     "doc": "var = its fee (0 when it does not combine; of a result named with `at`: that one's).",
      "word": "fee"
+    },
+    {
+     "name": "Options",
+     "doc": "var = how many results it may give (capsule::combine::Preview::options).",
+     "word": "options"
+    },
+    {
+     "name": "Option",
+     "doc": "var = one of them (`at N`): its species + 1 (0 past the last; kCombineRandom: a random pick).",
+     "word": "option"
     }
    ],
    "count": {
@@ -2562,6 +2582,104 @@
     "name": "NUM_DEX_OPS",
     "doc": "Number of kinds."
    }
+  },
+  {
+   "name": "ContactOp",
+   "type": "uint8_t",
+   "doc": [
+    "Contact op kinds (tools/script_compiler.py CONTACT_KINDS)."
+   ],
+   "values": [
+    {
+     "name": "Pick",
+     "doc": "The contacts' menu (waits): var = the contact + 1, 0 backed out.",
+     "word": "pick"
+    },
+    {
+     "name": "Count",
+     "doc": "var = the contacts the list holds.",
+     "word": "count"
+    },
+    {
+     "name": "Add",
+     "doc": "A party member (operand) joins the list: var = 1 when it did.",
+     "word": "add"
+    },
+    {
+     "name": "Meet",
+     "doc": "A new creature (operands: species, level) joins the list: var = 1 when it did.",
+     "word": "meet"
+    },
+    {
+     "name": "Drop",
+     "doc": "A contact (operand) leaves for good: var = 1 when it did.",
+     "word": "drop"
+    },
+    {
+     "name": "Waiting",
+     "doc": "var = the first contact that arrived + 1, 0 none.",
+     "word": "waiting"
+    },
+    {
+     "name": "Take",
+     "doc": "The first contact that arrived joins the party: var = 1 when it did.",
+     "word": "take"
+    },
+    {
+     "name": "Species",
+     "doc": "var = a contact's species (operand; 0 without it).",
+     "word": "species"
+    },
+    {
+     "name": "Calls",
+     "doc": "var = the answered calls with a contact (operand).",
+     "word": "calls"
+    },
+    {
+     "name": "Role",
+     "doc": "var = a record role of a contact (operand, role8).",
+     "word": "role"
+    },
+    {
+     "name": "Status",
+     "doc": "var = how a contact (operand) stands for the method (capsule::call::Standing).",
+     "word": "status"
+    },
+    {
+     "name": "Odds",
+     "doc": "var = the odds a call to a contact (operand) would have.",
+     "word": "odds"
+    },
+    {
+     "name": "Fee",
+     "doc": "var = what an answered call to a contact (operand) costs.",
+     "word": "fee"
+    },
+    {
+     "name": "Call",
+     "doc": "A call to a contact (operand) paying its fee from a money variable: var = capsule::call::Answer.",
+     "word": "call"
+    },
+    {
+     "name": "Ringing",
+     "doc": "var = the contact calling with the method + 1, 0 none.",
+     "word": "ringing"
+    },
+    {
+     "name": "Answer",
+     "doc": "Answers it: var = capsule::call::Answer (0: none rings).",
+     "word": "answer"
+    },
+    {
+     "name": "Ignore",
+     "doc": "Lets it ring out: var = capsule::call::Answer (0: none rings).",
+     "word": "ignore"
+    }
+   ],
+   "count": {
+    "name": "NUM_CONTACT_OPS",
+    "doc": "Number of kinds."
+   }
   }
  ],
  "constants": [
@@ -3053,6 +3171,13 @@
    "symbol": "poll_nursery",
    "ops": [
     "Nursery"
+   ]
+  },
+  {
+   "wait": "Contact",
+   "symbol": "poll_contact",
+   "ops": [
+    "Contact"
    ]
   },
   {

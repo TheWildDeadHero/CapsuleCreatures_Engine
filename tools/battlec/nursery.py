@@ -1,7 +1,7 @@
-"""!Eggs and the nursery (D-28 sections 2 and 3, package B2): structure.json `eggs` and `nursery`.
+"""!Eggs and the nurseries (D-28 sections 2 and 3, package B2): structure.json `eggs`, `nursery` and `nurseries`.
 
 The engine has no idea of breeding: an egg is an ordinary record with an egg role set and a hatch counter role, and
-the nursery is a few slots where records wait while a combination method of kind "nursery" checks them every N steps.
+a nursery is a few slots where records wait while a combination method of kind "nursery" checks them every N steps.
 Every name and number is the manifest's.
 
 **eggs** is {"role", "counter", "cycles_field", "step_effect", "hatch_script", "name", "sprite", "sprite_field"}:
@@ -24,8 +24,21 @@ Every name and number is the manifest's.
   - check: the step effect whose runs are the nursery's checks: with the slots holding the method's inputs and no
     result waiting, each run draws the method's odds in odds_scale (default DEFAULT_ODDS_SCALE) and, on a hit,
     builds the result (an egg when the method delivers eggs) and keeps it until a script takes it;
-  - gain: whether the held records gain experience per step (the ruleset pipeline nursery_gain; default 1 a step);
-  - fee: whether taking a record back costs (the pipeline nursery_fee over its levels gained; default nothing).
+  - gain: whether the held records gain experience per step (the ruleset pipeline nursery_gain; default 1 a step),
+    or {"value": EXPRESSION}: this nursery's own experience per step;
+  - fee: whether taking a record back costs (the pipeline nursery_fee over its levels gained; default nothing), or
+    {"value": EXPRESSION}: this nursery's own price.
+
+**nurseries** is a list of several (up to the platform's max_nurseries), each the same keys and a "name" (what the
+script statements call it: `nursery count in NAME`). Each has its own slots, method, check step effect, odds and waiting
+result; two may share a method or a step effect. A structure has `nursery` (one, called DEFAULT_NURSERY_NAME) or
+`nurseries`, not both; the first one is what statements without a name mean. The names key the save image's Nursery
+section, so the order may change; what an image holds of a nursery that is gone moves to the others.
+
+A nursery's own EXPRESSION (the ruleset language) reads STAY_PARTS: level (the held record's; a fee: its level now, the
+experience: its level when it was left), levels_gained (0 for the experience), count (the records held there) and slot;
+the record itself as `held.` and what a combination's slot reads of its record (held.species, held.type, held.stat.NAME,
+held.has_type.NAME, a species field, a role); the context values, flag.NAME and var.NAME.
 
 The systems that would use a record refuse eggs unless their own flag allows them (default refused): battle setup
 (structure rules.allow_eggs: an egg is never sent in), field actions (field_actions[].allow_eggs), item use
@@ -40,23 +53,41 @@ C9, transfers: the egg role is keyed by the transfer name EGG_TRANSFER_NAME what
 (TRANSFER_EGGS choices; the flag is emitted without an egg section too).
 
 Emitted inside capsule::combine::kCombine (include/capsule/combine/data.h EggData / NurseryData); battle_ids.h
-NURSERY_SLOTS. egg_record() and nursery_fee() are the Python mirrors (the studio's test saves and the tests).
+NURSERY_SLOTS, and with `nurseries` NURSERY_<NAME>. egg_record(), nursery_fee() and nursery_gain() are the Python
+mirrors (the studio's test saves and the tests).
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import ruleset_compiler as rc
 from sequence_compiler import asset_key
 
-from .common import NONE8, U16_MAX, Json, ManifestError, check_keys, integer, register_keys
-from .layout import role_info, role_key, role_max_value
+from .common import NONE8, U16_MAX, Json, ManifestError, check_keys, ident, integer, register_keys
+from .layout import name_hash, role_info, role_key, role_max_value
 
 ## Key of the egg section in structure.json.
 EGGS_KEY = "eggs"
-## Key of the nursery section in structure.json.
+## Key of the nursery section in structure.json (a game with one).
 NURSERY_KEY = "nursery"
+## Key of the list of nurseries in structure.json (a game with several).
+NURSERIES_KEY = "nurseries"
+## What the one nursery of NURSERY_KEY is called.
+DEFAULT_NURSERY_NAME = "nursery"
+## What a nursery's save key hashes before its name.
+NURSERY_KEY_PREFIX = "nursery:"
+## Longest nursery name (letters).
+MAX_NURSERY_NAME = 24
+## A nursery's name (what the scripts and the command line call it).
+NURSERY_NAME = re.compile(r"[a-z][a-z0-9_]*\Z")
+## The record a nursery's own expressions read (`held.species`, ...).
+STAY_RECORD = "held"
+## What a nursery's own expressions read of the stay, in capsule::combine::Stay order.
+STAY_PARTS = ["level", "levels_gained", "count", "slot"]
+## No expression (the pipeline decides; capsule::combine::kNoExpr).
+NO_EXPR = 0xFFFF
 ## The flag key of every system that may take eggs.
 ALLOW_EGGS = "allow_eggs"
 ## What an egg is called without a name of its own.
@@ -101,6 +132,8 @@ ROLE_INFO_COUNT = 2
 register_keys({
    EGGS_KEY: {"role", "counter", "cycles_field", "step_effect", "hatch_script", "name", "sprite", "sprite_field"},
    NURSERY_KEY: {"slots", "method", "check", "odds_scale", "gain", "fee"},
+   NURSERIES_KEY: {"name", "slots", "method", "check", "odds_scale", "gain", "fee"},
+   "nursery_value": {"value"},
 })
 
 
@@ -269,52 +302,122 @@ def egg_transfer_key(layout: dict[str, Any], eggs: Mapping[str, Any] | None, swh
          c["transfer_key"] = key
 
 
-def compile_nursery(b: Mapping[str, Any], combine: Mapping[str, Any], step_effects: Sequence[Mapping[str, Any]],
-                    limits: Mapping[str, int], swhere: str) -> dict[str, Any] | None:
-   """!The structure's nursery.
-   @param b             the merged battle manifest
-   @param combine       compile_combine() result
-   @param step_effects  compiled step effects
-   @param limits        the platform's limits (max_nursery_slots)
-   @param swhere        location of the structure manifest
-   @return {"slots", "method", "method_name", "check", "check_name", "odds_scale", "gain", "fee", "flags"}, or None
+def nursery_sources(b: Mapping[str, Any], swhere: str = "") -> list[tuple[str, Mapping[str, Any], str]]:
+   """!The structure's nurseries as the manifest has them (the script compiler reads their names with it too).
+   @param b       the merged battle manifest
+   @param swhere  location of the structure manifest
+   @return (name, its object, location) per nursery, in order (none without one)
+   @throws ManifestError for both keys, a list that is none, or a bad or repeated name
    """
-   src = b.get(NURSERY_KEY)
-   if src is None:
-      return None
-   w = f"{swhere}: {NURSERY_KEY}"
-   check_keys(src, NURSERY_KEY, w)
+   one, several = b.get(NURSERY_KEY), b.get(NURSERIES_KEY)
+   if several is None:
+      return [] if one is None else [(DEFAULT_NURSERY_NAME, one, f"{swhere}: {NURSERY_KEY}")]
+   if one is not None:
+      raise ManifestError(f"{swhere}: {NURSERY_KEY} or {NURSERIES_KEY}, not both")
+   if not isinstance(several, list) or not several:
+      raise ManifestError(f"{swhere}: {NURSERIES_KEY}: a list of one or more nurseries")
+   out: list[tuple[str, Mapping[str, Any], str]] = []
+   for k, src in enumerate(several):
+      w = f"{swhere}: {NURSERIES_KEY}[{k}]"
+      check_keys(src, NURSERIES_KEY, w)
+      name = src.get("name")
+      if not isinstance(name, str) or len(name) > MAX_NURSERY_NAME or not NURSERY_NAME.match(name):
+         raise ManifestError(f"{w}.name: 1 to {MAX_NURSERY_NAME} lower-case letters, digits and _ (a letter first)")
+      if name in [n for n, _s, _w in out]:
+         raise ManifestError(f"{w}.name: {name!r} is the name of two nurseries")
+      out.append((name, src, w))
+   return out
+
+
+def nursery_texts(b: Mapping[str, Any]) -> list[str]:
+   """!Every expression of the nurseries, in a fixed order (after combine.expression_texts(): the flags and variables
+   they read are numbered by it). A malformed part is passed over: compiling the nurseries refuses it.
+   @param b  the merged battle manifest
+   @return the expressions
+   """
+   several = b.get(NURSERIES_KEY)
+   out = []
+   for src in [b.get(NURSERY_KEY), *(several if isinstance(several, list) else [])]:
+      for key in ("gain", "fee"):
+         value = src.get(key) if isinstance(src, dict) else None
+         if isinstance(value, dict) and isinstance(value.get("value"), str):
+            out.append(value["value"])
+   return out
+
+
+def nursery_value(src: Mapping[str, Any], key: str, compile_value: Callable[[str, str, str], int], owner: str,
+                  where: str) -> tuple[bool, int]:
+   """!A nursery's `gain` or `fee`: off, the ruleset's pipeline, or the nursery's own expression.
+   @param src            the nursery
+   @param key            "gain" or "fee"
+   @param compile_value  (expression, owner, location) -> its id
+   @param owner          the nursery's name
+   @param where          location
+   @return (whether it is on, the expression's id or NO_EXPR)
+   """
+   value = src.get(key, False)
+   if not isinstance(value, dict):
+      return flag(src, key, where), NO_EXPR
+   check_keys(value, "nursery_value", f"{where}.{key}")
+   return True, compile_value(value.get("value"), f"{owner} {key}", f"{where}.{key}.value")
+
+
+def compile_nurseries(b: Mapping[str, Any], combine: Mapping[str, Any], step_effects: Sequence[Mapping[str, Any]],
+                      limits: Mapping[str, int], swhere: str,
+                      compile_value: Callable[[str, str, str], int]) -> list[dict[str, Any]]:
+   """!The structure's nurseries.
+   @param b              the merged battle manifest
+   @param combine        compile_combine() result
+   @param step_effects   compiled step effects
+   @param limits         the platform's limits (max_nurseries, max_nursery_slots)
+   @param swhere         location of the structure manifest
+   @param compile_value  (expression, owner, location) -> its id: compiles a nursery's own expression
+   @return {"name", "key", "slots", "method", "method_name", "check", "check_name", "odds_scale", "gain", "fee",
+           "gain_expr", "fee_expr", "flags"} per nursery, in order
+   """
+   sources = nursery_sources(b, swhere)
+   if len(sources) > limits["max_nurseries"]:
+      raise ManifestError(f"{swhere}: {NURSERIES_KEY}: {len(sources)} nurseries (at most {limits['max_nurseries']} "
+                          "on this platform)")
    methods = {m["name"]: (k, m) for k, m in enumerate(combine["methods"])}
-   name = src.get("method")
-   if name not in methods or methods[name][1]["kind"] != NURSERY_KIND:
-      kinds = [n for n, (_k, m) in methods.items() if m["kind"] == NURSERY_KIND]
-      raise ManifestError(f"{w}.method: a combination method of kind {NURSERY_KIND!r} "
-                          f"({', '.join(kinds) or 'none declared'})")
-   index, m = methods[name]
-   top = limits["max_nursery_slots"]
-   slots = integer(src.get("slots", m["max"]), m["min"], top, f"{w}.slots")
-   if slots < m["max"]:
-      raise ManifestError(f"{w}.slots: {slots} slots; {name!r} takes up to {m['max']} inputs")
-   check = step_index(step_effects, src.get("check"), f"{w}.check")
-   scale = integer(src.get("odds_scale", DEFAULT_ODDS_SCALE), 1, U16_MAX, f"{w}.odds_scale")
-   gain = flag(src, "gain", w)
-   fee = flag(src, "fee", w)
-   return {"slots": slots, "method": index, "method_name": name, "check": check, "check_name": src["check"],
-           "odds_scale": scale, "gain": gain, "fee": fee,
-           "flags": (NURSERY_FLAG_GAIN if gain else 0) | (NURSERY_FLAG_FEE if fee else 0)}
+   out: list[dict[str, Any]] = []
+   for own, src, w in sources:
+      check_keys(src, NURSERIES_KEY if NURSERIES_KEY in b else NURSERY_KEY, w)
+      name = src.get("method")
+      if name not in methods or methods[name][1]["kind"] != NURSERY_KIND:
+         kinds = [n for n, (_k, m) in methods.items() if m["kind"] == NURSERY_KIND]
+         raise ManifestError(f"{w}.method: a combination method of kind {NURSERY_KIND!r} "
+                             f"({', '.join(kinds) or 'none declared'})")
+      index, m = methods[name]
+      slots = integer(src.get("slots", m["max"]), m["min"], limits["max_nursery_slots"], f"{w}.slots")
+      if slots < m["max"]:
+         raise ManifestError(f"{w}.slots: {slots} slots; {name!r} takes up to {m['max']} inputs")
+      check = step_index(step_effects, src.get("check"), f"{w}.check")
+      scale = integer(src.get("odds_scale", DEFAULT_ODDS_SCALE), 1, U16_MAX, f"{w}.odds_scale")
+      gain, gain_expr = nursery_value(src, "gain", compile_value, own, w)
+      fee, fee_expr = nursery_value(src, "fee", compile_value, own, w)
+      key = name_hash(NURSERY_KEY_PREFIX + own)
+      if key in [n["key"] for n in out]:
+         raise ManifestError(f"{w}.name: {own!r} has another nursery's save key; rename one")
+      out.append({"name": own, "key": key, "slots": slots, "method": index, "method_name": name, "check": check,
+                  "check_name": src["check"], "odds_scale": scale, "gain": gain, "fee": fee, "gain_expr": gain_expr,
+                  "fee_expr": fee_expr,
+                  "flags": (NURSERY_FLAG_GAIN if gain else 0) | (NURSERY_FLAG_FEE if fee else 0)})
+   return out
 
 
-def check_nursery_methods(combine: Mapping[str, Any], nursery: Mapping[str, Any] | None, swhere: str) -> None:
-   """!A nursery method needs the nursery that runs it.
-   @param combine  compile_combine() result
-   @param nursery  compile_nursery() result
-   @param swhere   location
+def check_nursery_methods(combine: Mapping[str, Any], nurseries: Sequence[Mapping[str, Any]], swhere: str) -> None:
+   """!A nursery method needs a nursery that runs it.
+   @param combine    compile_combine() result
+   @param nurseries  compile_nurseries() result
+   @param swhere     location
    @return None
    """
+   run = {n["method_name"] for n in nurseries}
    for m in combine["methods"]:
-      if m["kind"] == NURSERY_KIND and (nursery is None or nursery["method_name"] != m["name"]):
+      if m["kind"] == NURSERY_KIND and m["name"] not in run:
          raise ManifestError(f"{swhere}: combine_methods {m['name']!r} is a nursery method: the structure's "
-                             f"{NURSERY_KEY} must run it")
+                             f"{NURSERY_KEY} must run it (or one of its {NURSERIES_KEY})")
 
 
 # -- C++ -------------------------------------------------------------------------------------------------------
@@ -335,26 +438,38 @@ def egg_initializer(eggs: Mapping[str, Any] | None, flags: int = 0) -> tuple[lis
                   f"0x{eggs['sprite_field']:02X}, {eggs['step_effect']}, {eggs['flags']}}}")
 
 
-def nursery_initializer(nursery: Mapping[str, Any] | None) -> str:
-   """!The NurseryData initializer.
-   @param nursery  compile_nursery() result
-   @return the initializer
+def nursery_rows(nurseries: Sequence[Mapping[str, Any]]) -> list[str]:
+   """!The nurseries' tables (NurseryData kNurseries[], NurseryOwnData kNurseryOwn[]; nothing without one).
+   @param nurseries  compile_nurseries() result
+   @return the lines before kCombine
    """
-   if nursery is None:
-      return "{0, 0, 0, kNoStepEffect, 0, {0, 0}}"
-   return (f"{{{nursery['odds_scale']}, {nursery['slots']}, {nursery['method']}, {nursery['check']}, "
-           f"{nursery['flags']}, {{0, 0}}}}")
+   if not nurseries:
+      return []
+   return ["const NurseryData kNurseries[] = {",
+           *(f"    {{{n['odds_scale']}, {n['slots']}, {n['method']}, {n['check']}, {n['flags']}, {{0, 0}}}},   "
+             f"// {n['name']}" for n in nurseries),
+           "};",
+           "const NurseryOwnData kNurseryOwn[] = {",
+           *(f"    {{0x{n['key']:08X}u, 0x{n['gain_expr']:04X}, 0x{n['fee_expr']:04X}}},   // {n['name']}"
+             for n in nurseries),
+           "};", f"static_assert({len(nurseries)} <= kMaxNurseries, \"more nurseries than the engine holds\");"]
 
 
 def nursery_ids(c: Mapping[str, Any]) -> list[str]:
-   """!battle_ids.h NURSERY_SLOTS (only with a nursery).
+   """!battle_ids.h NURSERY_SLOTS (the first nursery's), and for a structure with `nurseries` NURSERY_<NAME> (its index)
+   and NUM_NURSERIES (only with a nursery).
    @param c  compile_battle() result
    @return lines
    """
-   n = c["combine"].get("nursery")
-   if n is None:
+   nurseries = c["combine"].get("nurseries") or []
+   if not nurseries:
       return []
-   return [f"inline constexpr uint8_t NURSERY_SLOTS = {n['slots']};   ///< The nursery's slots.", ""]
+   lines = [f"inline constexpr uint8_t NURSERY_SLOTS = {nurseries[0]['slots']};   ///< The nursery's slots."]
+   if c["combine"]["nurseries_named"]:
+      lines += [f"inline constexpr uint8_t NURSERY_{ident(n['name'])} = {k};   ///< Nursery {n['name']} "
+                f"({n['slots']} slots)." for k, n in enumerate(nurseries)]
+      lines.append(f"inline constexpr int NUM_NURSERIES = {len(nurseries)};")
+   return [*lines, ""]
 
 
 # -- Python mirrors -----------------------------------------------------------------------------------------------
@@ -384,31 +499,68 @@ def egg_record(c: Mapping[str, Any], record: Mapping[str, Any], steps: int) -> d
    return {**record, eggs["role_name"]: 1, eggs["counter_name"]: max(0, min(eggs["counter_max"], int(steps)))}
 
 
-def nursery_fee(c: Mapping[str, Any], levels_gained: int, level: int, count: int) -> int:
-   """!What taking a record back costs (rules::nursery_fee(); 0 without a fee).
+def nursery_of(c: Mapping[str, Any], nursery: int | str) -> Mapping[str, Any] | None:
+   """!A compiled nursery.
+   @param c        compile_battle() result
+   @param nursery  its index or name
+   @return it, or None
+   """
+   return next((n for k, n in enumerate(c["combine"].get("nurseries") or []) if nursery in (k, n["name"])), None)
+
+
+def nursery_fee(c: Mapping[str, Any], levels_gained: int, level: int, count: int, nursery: int | str = 0,
+                record: Mapping[str, Any] | None = None, slot: int = 0) -> int:
+   """!What taking a record back costs (combine::nursery::fee(); 0 without a fee).
    @param c              compile_battle() result
    @param levels_gained  the levels it gained there
    @param level          its level now
-   @param count          the records held
+   @param count          the records held there
+   @param nursery        the nursery's index or name
+   @param record         the held record (what a nursery's own expression reads of it), or None
+   @param slot           its slot
    @return the fee
    """
-   n = c["combine"].get("nursery")
+   n = nursery_of(c, nursery)
    if n is None or not n["fee"]:
       return 0
+   if n["fee_expr"] != NO_EXPR:
+      return own_value(c, n["fee_expr"], [level, levels_gained, count, slot], record, rc.COMBINE_VALUE_MAX)
    got = rc.run_pipeline(c["pipelines"], "nursery_fee", {"levels_gained": levels_gained, "level": level,
                                                           "count": count})
    return int(got["outputs"]["fee"])
 
 
-def nursery_gain(c: Mapping[str, Any], level: int, slot: int) -> int:
-   """!The experience per step a held record gains (rules::nursery_gain(); 0 without gain).
-   @param c      compile_battle() result
-   @param level  its level when left there
-   @param slot   its slot
+def nursery_gain(c: Mapping[str, Any], level: int, slot: int, nursery: int | str = 0,
+                 record: Mapping[str, Any] | None = None, count: int = 1) -> int:
+   """!The experience per step a held record gains (combine::nursery::walked(); 0 without gain).
+   @param c        compile_battle() result
+   @param level    its level when left there
+   @param slot     its slot
+   @param nursery  the nursery's index or name
+   @param record   the held record (what a nursery's own expression reads of it), or None
+   @param count    the records held there
    @return experience per step
    """
-   n = c["combine"].get("nursery")
+   n = nursery_of(c, nursery)
    if n is None or not n["gain"]:
       return 0
+   if n["gain_expr"] != NO_EXPR:
+      return own_value(c, n["gain_expr"], [level, 0, count, slot], record, U16_MAX)
    got = rc.run_pipeline(c["pipelines"], "nursery_gain", {"level": level, "slot": slot})
    return int(got["outputs"]["gain"])
+
+
+def own_value(c: Mapping[str, Any], expr: int, stay: Sequence[int], record: Mapping[str, Any] | None,
+              top: int) -> int:
+   """!A nursery's own expression over a held record (0 to the most it may give).
+   @param c       compile_battle() result
+   @param expr    the expression's id
+   @param stay    STAY_PARTS' values
+   @param record  the held record, or None (what the expression reads of it is 0)
+   @param top     the most it may give
+   @return the value
+   """
+   from .combine import input_values, value_of
+   records = [] if record is None else [record]
+   values = {**input_values(c, {"roles": [STAY_RECORD], "records": [0]}, records), **dict(zip(STAY_PARTS, stay))}
+   return max(0, min(top, value_of(c, expr, values)))

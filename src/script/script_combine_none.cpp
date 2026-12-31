@@ -18,6 +18,11 @@ CAPSULE_WEAK void attach(battle::State* lent, monster::Party* party, storage::St
    (void)rng;
 }
 
+CAPSULE_WEAK void attach_bag(inventory::Bag* bag)
+{
+   (void)bag;
+}
+
 CAPSULE_WEAK void set_menus(bool on)
 {
    (void)on;
@@ -35,6 +40,21 @@ CAPSULE_WEAK void run(uint8_t method, const uint8_t* slots, uint8_t count)
    (void)count;
 }
 
+CAPSULE_WEAK void run_inputs(uint8_t method, const uint16_t* inputs, uint8_t count)
+{
+   (void)method;
+   (void)inputs;
+   (void)count;
+}
+
+CAPSULE_WEAK void run_option(uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option)
+{
+   (void)method;
+   (void)inputs;
+   (void)count;
+   (void)option;
+}
+
 CAPSULE_WEAK int16_t poll()
 {
    return kCombineBack;
@@ -46,6 +66,39 @@ CAPSULE_WEAK int32_t query(CombineOp kind, uint8_t method, const uint8_t* slots,
    (void)method;
    (void)slots;
    (void)count;
+   return 0;
+}
+
+CAPSULE_WEAK int32_t query_inputs(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count)
+{
+   (void)kind;
+   (void)method;
+   (void)inputs;
+   (void)count;
+   return 0;
+}
+
+CAPSULE_WEAK int32_t query_option(CombineOp kind, uint8_t method, const uint16_t* inputs, uint8_t count, uint8_t option)
+{
+   (void)kind;
+   (void)method;
+   (void)inputs;
+   (void)count;
+   (void)option;
+   return 0;
+}
+
+CAPSULE_WEAK void run_given(uint8_t method, const Given& given)
+{
+   (void)method;
+   (void)given;
+}
+
+CAPSULE_WEAK int32_t query_given(CombineOp kind, uint8_t method, const Given& given)
+{
+   (void)kind;
+   (void)method;
+   (void)given;
    return 0;
 }
 

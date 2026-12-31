@@ -72,7 +72,8 @@ def stage_ids(stats: Sequence[Mapping[str, Any]], indices: Sequence[int]) -> tup
 def bind_pipelines(ruleset: Mapping[str, Any], rs_name: str, rules: Mapping[str, Any],
                    categories: Sequence[Mapping[str, int]], stats: Sequence[Mapping[str, Any]],
                    moves: Sequence[Mapping[str, Any]], stages: Sequence[Mapping[str, Any]],
-                   chart: Mapping[str, Any], recruit: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                   chart: Mapping[str, Any], recruit: Mapping[str, Any] | None = None,
+                   fewest_records: int = rc.PAIR_COUNT) -> dict[str, Any]:
    """!Analyses the ruleset's pipelines against this battle: its stages (ranges, tables, formulas, crit odds), its
    type chart (tiers, combine mode, types per battler), caps and the ranges of what the engine passes (stats from
    their analysed bounds, the moves' power, accuracy and crit stages, the stage ids of the stats the categories
@@ -87,6 +88,7 @@ def bind_pipelines(ruleset: Mapping[str, Any], rs_name: str, rules: Mapping[str,
    @param chart       compiled chart (chart.compile_chart())
    @param recruit     compiled recruit section (battlec/recruit.py; G3: the recruit_odds pipeline's recruit_rate
                       and status_bonus ranges), or None
+   @param fewest_records  the fewest records a combination method is given (combine.fewest_records())
    @return the bound ruleset (ruleset_compiler.bind)
    """
    formula_moves = [m for m in moves if m["formula"]]
@@ -112,6 +114,9 @@ def bind_pipelines(ruleset: Mapping[str, Any], rs_name: str, rules: Mapping[str,
       "effect_odds": {"user_stat": odds_stat, "target_stat": odds_stat},
       # G3: the species field read as the recruit rate, the status bonuses the section gives
       "recruit_odds": recruit_inputs(recruit),
+      # A method may take one record, or items alone
+      "combine_odds": {"count": (fewest_records, rc.MAX_COMBINE_COUNT)},
+      "combine_fee": {"count": (fewest_records, rc.MAX_COMBINE_COUNT)},
    }
    battle = {"stat_cap": rules["stat_cap"], "level_max": rules["level_max"], **stage_battle_values(stages),
              "chart": chart_battle_values(chart), "inputs": inputs}

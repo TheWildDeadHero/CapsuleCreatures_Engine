@@ -89,7 +89,7 @@ reads as `(a & MASK) == 0`. Every binary level is left-associative.
 Generated C++ parenthesizes every operation, so it follows the tree, not
 C's precedence.
 
-Names may carry one dot (`species.gender_ratio`): a caller that declares such
+Names may carry dotted parts (`species.gender_ratio`, `a.stat.power`, `a.marks.0`): a caller that declares such
 inputs (battlec/progression.py: the species fields in derived expressions)
 reads them like any other input.
 
@@ -393,8 +393,9 @@ class RulesetError(Exception):
 
 # -- parsing ----------------------------------------------------------------------------
 
-## Token pattern: numbers, names (one dot allowed: species.gender_ratio), two-character operators, single characters.
-TOKEN = re.compile(r"\s*(?:(\d+)|([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)"
+## Token pattern: numbers, names (dotted parts allowed: species.gender_ratio, a.stat.power; a part after
+## the first may be an element number: a.marks.0), two-character operators, single characters.
+TOKEN = re.compile(r"\s*(?:(\d+)|([A-Za-z_][A-Za-z0-9_]*(?:\.(?:[A-Za-z_][A-Za-z0-9_]*|\d+))*)"
                    r"|(<<|>>|<=|>=|==|!=|&&|\|\|)|(.))")
 ## Single-character operators and punctuation of the language.
 SINGLE_OPS = "+-*/%()<>!,&|^~"

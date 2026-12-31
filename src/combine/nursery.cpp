@@ -1,5 +1,5 @@
 /// @file
-/// The nursery (D-28 section 2, package B2): deposit / withdraw, experience per step, fees, the checks and the
+/// The nurseries (D-28 section 2, package B2): deposit / withdraw, experience per step, fees, the checks and the
 /// waiting result (see capsule/combine/nursery.h).
 #include "capsule/combine/nursery.h"
 
@@ -7,6 +7,7 @@
 #include "capsule/battle/pipeline.h"
 #include "capsule/combine/eggs.h"
 #include "capsule/core/memory.h"
+#include "capsule/core/saturate.h"
 
 #include <new>
 
@@ -51,14 +52,18 @@ constexpr int kMaxOrders = all_arrangements();
 /// The highest experience a held record gains (the 32-bit counter stays below its top).
 constexpr uint32_t kMaxGained = 0x7FFFFFFFu;
 
-/// The nursery (EWRAM on the GBA: a few records; zero at start-up).
-CAPSULE_EWRAM_BSS State g;
+/// The nurseries (EWRAM on the GBA: a few records each; zero at start-up).
+CAPSULE_EWRAM_BSS State g_states[kMaxNurseries];
 
-/// The nursery's rules.
+/// The rules of a nursery the build does not have: no slots.
+constexpr NurseryData kNoNursery = {0, 0, kNone, kNoStepEffect, 0, {0, 0}};
+
+/// A nursery's rules.
+/// @param nursery  the nursery
 /// @return them
-const NurseryData& rules_of()
+const NurseryData& rules_of(uint8_t nursery)
 {
-   return kCombine.nursery;
+   return nursery < nursery_count() ? kCombine.nurseries[nursery] : kNoNursery;
 }
 
 /// A slot's bit.
@@ -70,11 +75,23 @@ uint8_t bit_of(uint8_t slot)
 }
 
 /// Whether a slot holds a record.
-/// @param slot  nursery slot
+/// @param slot     nursery slot
+/// @param nursery  the nursery
 /// @return true when it does
-bool held(uint8_t slot)
+bool held(uint8_t slot, uint8_t nursery)
 {
-   return slot < slot_count() && (g.used & bit_of(slot)) != 0;
+   return slot < slot_count(nursery) && (g_states[nursery].used & bit_of(slot)) != 0;
+}
+
+/// Empties a slot.
+/// @param g     the nursery
+/// @param slot  its slot
+void empty_slot(State& g, uint8_t slot)
+{
+   g.records[slot] = monster::Record{};
+   g.gained[slot] = 0;
+   g.level[slot] = 0;
+   g.used = static_cast<uint8_t>(g.used & ~bit_of(slot));
 }
 
 /// The party's room.
@@ -107,14 +124,15 @@ battle::PipelineCtx pipeline_ctx()
 }
 
 /// The held slots in slot order.
+/// @param nursery   the nursery
 /// @param[out] out  their indices
 /// @return how many
-uint8_t held_slots(uint8_t* out)
+uint8_t held_slots(uint8_t nursery, uint8_t* out)
 {
    uint8_t n = 0;
-   for (uint8_t k = 0; k < slot_count(); ++k)
+   for (uint8_t k = 0; k < slot_count(nursery); ++k)
    {
-      if (held(k))
+      if (held(k, nursery))
       {
          out[n++] = k;
       }
@@ -183,17 +201,19 @@ bool next_subset(uint8_t* idx, uint8_t k, uint8_t n)
 /// takes, its subsets too): the largest subsets first (the method's most inputs down to its fewest), each subset in
 /// slot order first, then its other orders. An order whose only fault is an unfit slot may fit in another order;
 /// any other answer (incompatible, refused) holds for the whole subset, and the next subset is tried.
+/// @param nursery     the nursery
 /// @param[out] order  the slots in input order
 /// @param[out] count  how many
 /// @param[out] out    the preview of that order (the last one tried when none fits)
 /// @return true when one fits (status Ok)
-bool fitting_order(uint8_t* order, uint8_t& count, Preview& out)
+bool fitting_order(uint8_t nursery, uint8_t* order, uint8_t& count, Preview& out)
 {
-   const MethodData* m = method_at(rules_of().method);
+   const uint8_t method = rules_of(nursery).method;
+   const MethodData* m = method_at(method);
    uint8_t slots[kMaxNurserySlots] = {};
-   const uint8_t held_count = held_slots(slots);
+   const uint8_t held_count = held_slots(nursery, slots);
    count = 0;
-   out = Preview{Status::WrongCount, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0};
+   out = Preview{Status::WrongCount, kNone, kNone, 0, kNoSpecies, kNoGroup, 0, 0, false, 0};
    if (m == nullptr || held_count < m->min_inputs)
    {
       return false;
@@ -222,9 +242,9 @@ bool fitting_order(uint8_t* order, uint8_t& count, Preview& out)
             const monster::Record* recs[kMaxInputs] = {};
             for (uint8_t j = 0; j < k; ++j)
             {
-               recs[j] = &g.records[order[j]];
+               recs[j] = &g_states[nursery].records[order[j]];
             }
-            out = preview(rules_of().method, recs, k);
+            out = preview(method, recs, k);
             if (out.status == Status::Ok)
             {
                count = k;
@@ -238,11 +258,30 @@ bool fitting_order(uint8_t* order, uint8_t& count, Preview& out)
 }
 
 /// The experience a held record has gained, within what its curve takes.
-/// @param slot  nursery slot
+/// @param slot     nursery slot
+/// @param nursery  the nursery
 /// @return experience
-uint32_t gained_of(uint8_t slot)
+uint32_t gained_of(uint8_t slot, uint8_t nursery)
 {
-   return held(slot) ? g.gained[slot] : 0;
+   return held(slot, nursery) ? g_states[nursery].gained[slot] : 0;
+}
+
+/// The experience a held record gains per step (its nursery's own expression, else the pipeline).
+/// @param slot     nursery slot (it holds a record)
+/// @param nursery  the nursery
+/// @return experience
+int32_t gain_per_step(uint8_t slot, uint8_t nursery)
+{
+   const uint16_t expr = kCombine.nursery_own[nursery].gain;
+   const State& g = g_states[nursery];
+   if (expr != kNoExpr)
+   {
+      return clamp_to<int32_t>(stay_value(expr, g.records[slot], Stay{g.level[slot], 0, count(nursery), slot}),
+                               0, UINT16_MAX);
+   }
+   battle::PipelineCtx c = pipeline_ctx();
+   const battle::NurseryGainInputs in{g.level[slot], slot};
+   return rules::nursery_gain(c, in);
 }
 
 /// The room a check's Combination is built in (EWRAM on the GBA; one check at a time).
@@ -284,44 +323,53 @@ private:
 
 } // namespace
 
-State& state()
+State& state(uint8_t nursery)
 {
-   return g;
+   return g_states[nursery < kMaxNurseries ? nursery : 0];
+}
+
+uint8_t nursery_count()
+{
+   return kCombine.nursery_count < kMaxNurseries ? kCombine.nursery_count : static_cast<uint8_t>(kMaxNurseries);
 }
 
 void clear()
 {
-   g = State{};
+   for (State& one : g_states)
+   {
+      one = State{};
+   }
 }
 
-bool exists()
+bool exists(uint8_t nursery)
 {
-   return rules_of().slots != 0;
+   return rules_of(nursery).slots != 0;
 }
 
-uint8_t slot_count()
+uint8_t slot_count(uint8_t nursery)
 {
-   return rules_of().slots < kMaxNurserySlots ? rules_of().slots : static_cast<uint8_t>(kMaxNurserySlots);
+   const uint8_t slots = rules_of(nursery).slots;
+   return slots < kMaxNurserySlots ? slots : static_cast<uint8_t>(kMaxNurserySlots);
 }
 
-uint8_t count()
+uint8_t count(uint8_t nursery)
 {
    uint8_t n = 0;
-   for (uint8_t k = 0; k < slot_count(); ++k)
+   for (uint8_t k = 0; k < slot_count(nursery); ++k)
    {
-      n = static_cast<uint8_t>(n + (held(k) ? 1 : 0));
+      n = static_cast<uint8_t>(n + (held(k, nursery) ? 1 : 0));
    }
    return n;
 }
 
-const monster::Record* record(uint8_t slot)
+const monster::Record* record(uint8_t slot, uint8_t nursery)
 {
-   return held(slot) ? &g.records[slot] : nullptr;
+   return held(slot, nursery) ? &g_states[nursery].records[slot] : nullptr;
 }
 
-Result deposit(monster::Party& party, uint8_t member, uint8_t* slot)
+Result deposit(monster::Party& party, uint8_t member, uint8_t* slot, uint8_t nursery)
 {
-   if (!exists())
+   if (!exists(nursery))
    {
       return Result::NoNursery;
    }
@@ -329,7 +377,7 @@ Result deposit(monster::Party& party, uint8_t member, uint8_t* slot)
    {
       return Result::BadSlot;
    }
-   const MethodData* m = method_at(rules_of().method);
+   const MethodData* m = method_at(rules_of(nursery).method);
    const monster::Record& rec = party.members[member];
    const bool egg = is_egg(rec);
    // an egg the method does not take, or the last member that could battle, stays
@@ -338,14 +386,15 @@ Result deposit(monster::Party& party, uint8_t member, uint8_t* slot)
       return Result::Refused;
    }
    uint8_t free_slot = kNone;
-   for (uint8_t k = 0; k < slot_count() && free_slot == kNone; ++k)
+   for (uint8_t k = 0; k < slot_count(nursery) && free_slot == kNone; ++k)
    {
-      free_slot = held(k) ? kNone : k;
+      free_slot = held(k, nursery) ? kNone : k;
    }
    if (free_slot == kNone)
    {
       return Result::Full;
    }
+   State& g = g_states[nursery];
    g.records[free_slot] = rec;
    g.gained[free_slot] = 0;
    g.level[free_slot] = static_cast<uint8_t>(battle::record_value(rec, monster::id_of(monster::Role::Level)));
@@ -364,39 +413,53 @@ Result deposit(monster::Party& party, uint8_t member, uint8_t* slot)
    return Result::Ok;
 }
 
-uint8_t level_now(uint8_t slot)
+uint8_t level_now(uint8_t slot, uint8_t nursery)
 {
-   return held(slot) ? battle::level_with(g.records[slot], gained_of(slot)) : 0;
+   return held(slot, nursery) ? battle::level_with(g_states[nursery].records[slot], gained_of(slot, nursery)) : 0;
 }
 
-uint8_t levels_gained(uint8_t slot)
+uint8_t levels_gained(uint8_t slot, uint8_t nursery)
 {
-   const uint8_t now = level_now(slot);
-   return held(slot) && now > g.level[slot] ? static_cast<uint8_t>(now - g.level[slot]) : 0;
-}
-
-int32_t fee(uint8_t slot)
-{
-   if (!held(slot) || (rules_of().flags & kNurseryFee) == 0)
+   if (!held(slot, nursery))
    {
       return 0;
    }
+   const uint8_t now = level_now(slot, nursery);
+   const uint8_t left_at = g_states[nursery].level[slot];
+   return now > left_at ? static_cast<uint8_t>(now - left_at) : 0;
+}
+
+int32_t fee(uint8_t slot, uint8_t nursery)
+{
+   const NurseryData& own = rules_of(nursery);
+   if (!held(slot, nursery) || (own.flags & kNurseryFee) == 0)
+   {
+      return 0;
+   }
+   const uint8_t gained = levels_gained(slot, nursery);
+   const uint8_t now = level_now(slot, nursery);
+   const uint8_t there = count(nursery);
+   const uint16_t expr = kCombine.nursery_own[nursery].fee;
+   if (expr != kNoExpr)
+   {
+      return stay_value(expr, g_states[nursery].records[slot], Stay{now, gained, there, slot});
+   }
    battle::PipelineCtx c = pipeline_ctx();
-   const battle::NurseryFeeInputs in{levels_gained(slot), level_now(slot), count()};
+   const battle::NurseryFeeInputs in{gained, now, there};
    return rules::nursery_fee(c, in);
 }
 
-Result withdraw(monster::Party& party, uint8_t slot)
+Result withdraw(monster::Party& party, uint8_t slot, uint8_t nursery)
 {
-   if (!exists())
+   if (!exists(nursery))
    {
       return Result::NoNursery;
    }
-   if (slot >= slot_count())
+   if (slot >= slot_count(nursery))
    {
       return Result::BadSlot;
    }
-   if (!held(slot))
+   if (!held(slot, nursery))
    {
       return Result::Empty;
    }
@@ -404,40 +467,38 @@ Result withdraw(monster::Party& party, uint8_t slot)
    {
       return Result::NoRoom;
    }
-   monster::Record rec = g.records[slot];
-   battle::grow_record(rec, gained_of(slot));
+   monster::Record rec = g_states[nursery].records[slot];
+   battle::grow_record(rec, gained_of(slot, nursery));
    party.members[party.count++] = rec;
-   g.records[slot] = monster::Record{};
-   g.gained[slot] = 0;
-   g.level[slot] = 0;
-   g.used = static_cast<uint8_t>(g.used & ~bit_of(slot));
+   empty_slot(g_states[nursery], slot);
    return Result::Ok;
 }
 
-int32_t odds()
+int32_t odds(uint8_t nursery)
 {
    uint8_t order[kMaxNurserySlots] = {};
    uint8_t n = 0;
    Preview p{};
-   return fitting_order(order, n, p) ? p.odds : 0;
+   return fitting_order(nursery, order, n, p) ? p.odds : 0;
 }
 
-bool result_ready()
+bool result_ready(uint8_t nursery)
 {
-   return exists() && g.pending != 0;
+   return exists(nursery) && g_states[nursery].pending != 0;
 }
 
-const monster::Record* result()
+const monster::Record* result(uint8_t nursery)
 {
-   return result_ready() ? &g.result : nullptr;
+   return result_ready(nursery) ? &g_states[nursery].result : nullptr;
 }
 
-Result take_result(monster::Party& party)
+Result take_result(monster::Party& party, uint8_t nursery)
 {
-   if (!exists())
+   if (!exists(nursery))
    {
       return Result::NoNursery;
    }
+   State& g = g_states[nursery];
    if (g.pending == 0)
    {
       return Result::Empty;
@@ -454,40 +515,43 @@ Result take_result(monster::Party& party)
 
 void walked(uint32_t steps)
 {
-   if (!exists() || (rules_of().flags & kNurseryGain) == 0 || steps == 0)
+   for (uint8_t nursery = 0; steps != 0 && nursery < nursery_count(); ++nursery)
    {
-      return;
-   }
-   battle::PipelineCtx c = pipeline_ctx();
-   for (uint8_t k = 0; k < slot_count(); ++k)
-   {
-      if (!held(k) || is_egg(g.records[k]))
+      if ((rules_of(nursery).flags & kNurseryGain) == 0)
       {
-         continue;   // C9: an egg left there (a method that takes eggs) gains nothing
+         continue;
       }
-      const battle::NurseryGainInputs in{g.level[k], k};
-      const int32_t per_step = rules::nursery_gain(c, in);
-      const uint64_t add = static_cast<uint64_t>(per_step > 0 ? per_step : 0) * steps;
-      const uint64_t total = g.gained[k] + add;
-      g.gained[k] = static_cast<uint32_t>(total < kMaxGained ? total : kMaxGained);
+      State& g = g_states[nursery];
+      for (uint8_t k = 0; k < slot_count(nursery); ++k)
+      {
+         if (!held(k, nursery) || is_egg(g.records[k]))
+         {
+            continue;   // C9: an egg left there (a method that takes eggs) gains nothing
+         }
+         const int32_t per_step = gain_per_step(k, nursery);
+         const uint64_t add = static_cast<uint64_t>(per_step > 0 ? per_step : 0) * steps;
+         const uint64_t total = g.gained[k] + add;
+         g.gained[k] = static_cast<uint32_t>(total < kMaxGained ? total : kMaxGained);
+      }
    }
 }
 
-bool check(battle::State& lent, monster::Party& party, rng::Stream& rng)
+bool check(battle::State& lent, monster::Party& party, rng::Stream& rng, uint8_t nursery)
 {
-   if (!exists() || g.pending != 0)
+   if (!exists(nursery) || g_states[nursery].pending != 0)
    {
       return false;
    }
+   const NurseryData& own = rules_of(nursery);
    uint8_t order[kMaxNurserySlots] = {};
    uint8_t n = 0;
    Preview p{};
-   if (!fitting_order(order, n, p) || p.odds <= 0)
+   if (!fitting_order(nursery, order, n, p) || p.odds <= 0)
    {
       return false;
    }
    // the check's draw: the odds in the nursery's scale
-   const uint32_t scale = rules_of().odds_scale != 0 ? rules_of().odds_scale : 1u;
+   const uint32_t scale = own.odds_scale != 0 ? own.odds_scale : 1u;
    if (rng::below(rng, scale) >= static_cast<uint32_t>(p.odds))
    {
       return false;
@@ -495,35 +559,39 @@ bool check(battle::State& lent, monster::Party& party, rng::Stream& rng)
    InputRef refs[kMaxInputs] = {};
    for (uint8_t k = 0; k < n; ++k)
    {
-      refs[k] = InputRef{From::Nursery, 0, order[k]};
+      refs[k] = InputRef{From::Nursery, 0, ref_index(order[k], nursery)};
    }
    // the combination in its own static room (two parties: too large for the GBA's stack), ended in scope
-   const CombinationRoom room(lent, party, rules_of().method, refs, n, rng);
+   const CombinationRoom room(lent, party, own.method, refs, n, rng);
    Combination& combo = room.get();
+   combo.choose_result_random();   // nothing asks while walking
    if (combo.stage() == Stage::Choosing)
    {
-      combo.choose_random();   // nothing asks while walking
+      combo.choose_random();
    }
    if (combo.stage() != Stage::Ready)
    {
       return false;
    }
-   const MethodData& m = *method_at(rules_of().method);
+   const MethodData& m = *method_at(own.method);
+   State& g = g_states[nursery];
    g.result = combo.record();
    if (m.delivery == Delivery::Egg)
    {
       make_egg(g.result, m.cycle_steps);
    }
    g.pending = 1;
-   if (m.afterwards == Afterwards::Consumed)
+   // consumed inputs leave their slots once the result is kept, changed ones stay as the logic left them
+   for (uint8_t k = 0; k < n; ++k)
    {
-      // consumed inputs leave their slots once the result is kept
-      for (uint8_t k = 0; k < n; ++k)
+      const Afterwards after = slot_at(own.method, k)->afterwards;
+      if (after == Afterwards::Changed)
       {
-         g.records[order[k]] = monster::Record{};
-         g.gained[order[k]] = 0;
-         g.level[order[k]] = 0;
-         g.used = static_cast<uint8_t>(g.used & ~bit_of(order[k]));
+         g.records[order[k]] = *combo.input(k);
+      }
+      if (after == Afterwards::Consumed)
+      {
+         empty_slot(g, order[k]);
       }
    }
    return true;

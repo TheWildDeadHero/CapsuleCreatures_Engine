@@ -684,6 +684,18 @@ STEP_TEST_SETS = [("steps", "steps/battle.json")]
 ## The combination's leftover: the combination fixture (cmake/parts/combine_tests.cmake combine_tests / nursery_tests),
 ## apart from BATTLE_TEST_SETS so the earlier packages' recorded changes do not name it.
 COMBINE_TEST_SETS = [("combine", "combine/battle.json")]
+## The combination's conditions fixture (cmake/parts/combine_tests.cmake combine_condition_tests), apart from the
+## others so their recorded changes do not name it.
+CONDITION_TEST_SETS = [("combine_conditions", "combine_conditions/battle.json")]
+## The combination's ingredients fixture (cmake/parts/combine_tests.cmake combine_ingredient_tests), apart from the
+## others so their recorded changes do not name it.
+INGREDIENT_TEST_SETS = [("combine_ingredients", "combine_ingredients/battle.json")]
+## The combination results fixture (cmake/parts/combine_tests.cmake combine_result_tests), apart for the same reason.
+RESULT_TEST_SETS = [("combine_results", "combine_results/battle.json")]
+## The inherited lists fixture (cmake/parts/combine_tests.cmake combine_list_tests), apart for the same reason.
+LIST_TEST_SETS = [("combine_lists", "combine_lists/battle.json")]
+## The nurseries fixture (cmake/parts/combine_tests.cmake nurseries_tests), apart for the same reason.
+NURSERIES_TEST_SETS = [("combine_nurseries", "combine_nurseries/battle.json")]
 ## D-51: the recruit context fixture (cmake/parts/recruit_tests.cmake recruit_context_tests), apart from the others so
 ## their recorded changes do not name it.
 CAPTURE_TEST_SETS = [("recruit_context", "recruit_context/battle.json")]
@@ -1538,6 +1550,71 @@ RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RE
                                            "test_script.cpp": RESEARCH_SCRIPTS,
                                            "test_script_ids.h": RESEARCH_SCRIPTS}.items()})
 
+## Why every battle output changed for the combination's conditions (a result rule's chance).
+COMBINE_CHANCE = ("Each combine RuleData gains its chance expression and what it is out of (0xFFFF, 1 without a "
+                  "chance; 20 bytes); no other line changes")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {
+                            **{f"{folder}/test_battle.cpp": COMBINE_CHANCE
+                               for folder, _m in BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS +
+                               CAPTURE_TEST_SETS},
+                            **{f"{app}/battle.cpp": COMBINE_CHANCE
+                               for app in ("sandbox_map", "sandbox_party", "starter_battle", "test_battle")},
+                            "starter/test_battle.cpp": COMBINE_CHANCE}.items()})
+
+## Why every battle output changed for the combination's ingredients (items, quantities, held items).
+COMBINE_INGREDIENTS = ("Each combine SlotData gains its quantity, items, kind, afterwards and record place (12 bytes), "
+                       "each MethodData held_items and the not_enough message, and kItems lists the item slots' items "
+                       "({0} without one); no other line changes")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {
+                            **{f"{folder}/test_battle.cpp": COMBINE_INGREDIENTS
+                               for folder, _m in BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS +
+                               CONDITION_TEST_SETS + CAPTURE_TEST_SETS},
+                            **{f"{app}/battle.cpp": COMBINE_INGREDIENTS
+                               for app in ("sandbox_map", "sandbox_party", "starter_battle", "test_battle")},
+                            "starter/test_battle.cpp": COMBINE_INGREDIENTS,
+                            "test_effects_vm.cpp": "The effect host's check names Ref::CombineItem"}.items()})
+
+## Combination results: a method says who picks among its results, and a result rule weighs its own.
+COMBINE_RESULTS = ("Each combine MethodData gains result_chooser after held_items, each RuleData its weight in the "
+                   "last two reserved bytes; no other line changes")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {
+                            **{f"{folder}/test_battle.cpp": COMBINE_RESULTS
+                               for folder, _m in BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS +
+                               CONDITION_TEST_SETS + INGREDIENT_TEST_SETS + CAPTURE_TEST_SETS},
+                            **{f"{app}/battle.cpp": COMBINE_RESULTS
+                               for app in ("sandbox_map", "sandbox_party", "starter_battle", "test_battle")},
+                            "starter/test_battle.cpp": COMBINE_RESULTS,
+                            "test_script.cpp": "The combine statements about one of several results"}.items()})
+
+## Combination lists: what a result inherits by choice besides its moves.
+COMBINE_LISTS = ("Each combine MethodData gains first_list / list_count at its end (0, 0), kCombine the lists' pointer "
+                 "(nullptr); no other line changes")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {
+                            **{f"{folder}/test_battle.cpp": COMBINE_LISTS
+                               for folder, _m in BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS +
+                               CONDITION_TEST_SETS + INGREDIENT_TEST_SETS + RESULT_TEST_SETS + CAPTURE_TEST_SETS},
+                            **{f"{app}/battle.cpp": COMBINE_LISTS
+                               for app in ("sandbox_map", "sandbox_party", "starter_battle", "test_battle")},
+                            "starter/test_battle.cpp": COMBINE_LISTS}.items()})
+
+## Several nurseries: the one NurseryData inside kCombine becomes a table.
+COMBINE_NURSERIES = ("kCombine names the nurseries' tables and their count where the one nursery's row was; that row "
+                     "is now kNurseries[] with its key and expressions (none) in kNurseryOwn[], nullptr and 0 without "
+                     "a nursery; no other line changes")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {
+                            **{f"{folder}/test_battle.cpp": COMBINE_NURSERIES
+                               for folder, _m in BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS +
+                               CONDITION_TEST_SETS + INGREDIENT_TEST_SETS + RESULT_TEST_SETS + LIST_TEST_SETS +
+                               CAPTURE_TEST_SETS},
+                            **{f"{app}/battle.cpp": COMBINE_NURSERIES
+                               for app in ("sandbox_map", "sandbox_party", "starter_battle", "test_battle")},
+                            "starter/test_battle.cpp": COMBINE_NURSERIES}.items()})
+
 
 ## Why the map sample's and the bestiary sandbox's worlds changed (the worlds tree): the generated world ends with the
 ## tree's tables (kMapSubregions, kSubregions, kRegions, debug names, kTree, capsule::world_tree::data()) after
@@ -1594,7 +1671,9 @@ def engine_runs() -> list[Run]:
        ["test_map_scripts.cpp", "test_map_script_ids.h"]),
    ]
    # the other battle data sets of the battle tests (cmake/parts/battle_tests.cmake)
-   for folder, manifest in BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS + CAPTURE_TEST_SETS:
+   for folder, manifest in (BATTLE_TEST_SETS + STEP_TEST_SETS + COMBINE_TEST_SETS + CAPTURE_TEST_SETS +
+                            CONDITION_TEST_SETS + INGREDIENT_TEST_SETS + RESULT_TEST_SETS + LIST_TEST_SETS +
+                            NURSERIES_TEST_SETS):
       runs.append(("battle_compiler.py", [str(t / manifest), "{out}/" + folder + "/test_battle.cpp",
                                           "--ids", "{out}/" + folder + "/battle_ids.h",
                                           "--depfile", "{out}/" + folder + "/test_battle.d"] + PLATFORM_ARGS,
@@ -1623,6 +1702,11 @@ def engine_runs() -> list[Run]:
       ("script_compiler.py", [str(t / "combine" / "scripts.json"), "{out}/combine_script.cpp",
                               "--ids", "{out}/combine_script_ids.h", "--depfile", "{out}/combine_script.d"],
        ["combine_script.cpp", "combine_script_ids.h"]),
+      # The combination conditions fixture's scripts (the flag and the variable its methods read)
+      ("script_compiler.py", [str(t / "combine_conditions" / "scripts.json"), "{out}/combine_conditions_script.cpp",
+                              "--ids", "{out}/combine_conditions_script_ids.h",
+                              "--depfile", "{out}/combine_conditions_script.d"],
+       ["combine_conditions_script.cpp", "combine_conditions_script_ids.h"]),
       ("asset_compiler.py", [str(t / "scripts" / "assets.json"), "{out}/test_script_assets.cpp"],
        ["test_script_assets.cpp"]),
       # D-45: the bestiary fixture (cmake/parts/bestiary.cmake)

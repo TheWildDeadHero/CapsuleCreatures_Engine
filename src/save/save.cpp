@@ -11,6 +11,7 @@
 #include "capsule/save/save.h"
 
 #include "capsule/bestiary/bestiary.h"
+#include "capsule/call/data.h"
 #include "capsule/core/memory.h"
 #include "capsule/dex/dex.h"
 #include "capsule/exclude_config.h"
@@ -50,7 +51,8 @@ constexpr uint8_t kBagVersionEntries = 1;   ///< The bag's filled slots as entri
 constexpr uint8_t kPartyVersion = 1;      ///< Party with its layout hash.
 constexpr uint8_t kBoxesVersion = 1;      ///< Boxes with their geometry.
 constexpr uint8_t kScriptVersion = 1;     ///< Script sub-banks with their shape hashes.
-constexpr uint8_t kNurseryVersion = 1;    ///< B2: the nursery with its geometry.
+constexpr uint8_t kNurseryVersion = 1;    ///< B2: one nursery with its geometry.
+constexpr uint8_t kNurseryVersionSeveral = 2;   ///< Several nurseries by key (a build with one loads it too).
 constexpr uint8_t kGameVersion = 1;       ///< N3: the game's block with its own version and size.
 constexpr uint8_t kClockVersion = 2;      ///< M6a K1: the clock's saved state (M6a K4: the last events day).
 constexpr uint8_t kClockVersionNoEvents = 1;   ///< M6a K4: the Clock section before the last events day (loads).
@@ -58,6 +60,7 @@ constexpr uint8_t kPlotsVersion = 1;      ///< M6a K2: the plots' records.
 constexpr uint8_t kStatsVersion = 1;      ///< G2: the game statistics by key.
 constexpr uint8_t kDexVersion = 1;        ///< G3: the dex's two sets.
 constexpr uint8_t kBestiaryVersion = 1;   ///< D-45: the bestiary's save parameters by key.
+constexpr uint8_t kContactsVersion = 1;   ///< The contact lists by key.
 ///@}
 /// Copies of the image a medium keeps at most (the older one takes the next write).
 constexpr int kMaxCopies = 2;
@@ -98,8 +101,17 @@ constexpr int kU16Bytes = 2;
 constexpr int kU32Bytes = 4;
 /// Bits of a 32-bit value.
 constexpr uint32_t kU32Bits = 32;
+/// Most nurseries an image's Nursery section may list (the most any platform's build has).
+constexpr uint8_t kMaxImageNurseries = 8;
+static_assert(combine::kMaxNurseries <= kMaxImageNurseries, "a build's own nurseries load");
+static_assert(combine::kMaxNurserySlots <= 8, "a nursery's used bits are one byte");
+/// NurseryPlan: no such nursery in this build.
+constexpr uint8_t kNowhere = 0xFF;
 /// D-45: the most save parameters an image's Bestiary section may list (the bestiary compiler's parameter limit).
 constexpr uint8_t kMaxBestiaryParams = 64;
+/// Most contact lists an image's Contacts section may name (the most any platform's build has).
+constexpr uint8_t kMaxImageContactLists = 8;
+static_assert(call::kMaxLists <= kMaxImageContactLists, "a build's own contact lists load");
 
 /// FNV-1a 32 step.
 /// @param h  hash so far
@@ -1232,38 +1244,90 @@ Status decode_bestiary(Source& s, bool store, Notes* notes)
 
 // -- Nursery (B2) --------------------------------------------------------------------------------------------------
 
-/// The build's nursery slots (its data only: a program that saves needs no nursery code).
-/// @return 0 to combine::kMaxNurserySlots
-uint8_t nursery_slots()
+/// The build's nurseries (its data only: a program that saves needs no nursery code).
+/// @return 0 to combine::kMaxNurseries
+uint8_t nursery_count()
 {
    if constexpr (exclude::kCombine)
    {
-      return 0;   // D-36 package 3: without the combination module the nursery is empty (combine_empty.cpp's)
+      return 0;   // D-36 package 3: without the combination module there is no nursery (combine_empty.cpp's)
    }
    else
    {
-      const uint8_t n = combine::kCombine.nursery.slots;
-      return n < combine::kMaxNurserySlots ? n : static_cast<uint8_t>(combine::kMaxNurserySlots);
+      const uint8_t n = combine::kCombine.nursery_count;
+      return n < combine::kMaxNurseries ? n : static_cast<uint8_t>(combine::kMaxNurseries);
    }
 }
 
-/// The nursery: record hash and bytes, its slots, the used bits, whether a result waits, then each used slot's
-/// level, gained experience and record (slot order), then the waiting result's record.
-/// @param s  the sink
-/// @param n  the nursery, or nullptr: empty
-void encode_nursery(Sink& s, const combine::nursery::State* n)
+/// A nursery's slots.
+/// @param nursery  the nursery
+/// @return 0 to combine::kMaxNurserySlots
+uint8_t nursery_slots(uint8_t nursery)
 {
-   const uint8_t slots = nursery_slots();
-   const uint8_t used = n != nullptr ? static_cast<uint8_t>(n->used & ((1u << slots) - 1u)) : uint8_t{0};
-   const bool pending = n != nullptr && n->pending != 0;
-   put_le(s, monster::kLayout.record_hash, kU32Bytes);
-   put_le(s, monster::kLayout.record_bytes, kU16Bytes);
-   put(s, slots);
-   put(s, used);
-   put(s, pending ? 1 : 0);
-   for (uint8_t k = 0; k < slots; ++k)
+   if (nursery >= nursery_count())
    {
-      if ((used >> k & 1u) == 0)
+      return 0;
+   }
+   const uint8_t n = combine::kCombine.nurseries[nursery].slots;
+   return n < combine::kMaxNurserySlots ? n : static_cast<uint8_t>(combine::kMaxNurserySlots);
+}
+
+/// The version of the Nursery section this build writes: one nursery's saves stay as they were.
+/// @return kNurseryVersion or kNurseryVersionSeveral
+uint8_t nursery_version()
+{
+   return nursery_count() > 1 ? kNurseryVersionSeveral : kNurseryVersion;
+}
+
+/// The used bits of a nursery's first slots.
+/// @param slots  how many
+/// @return their bits
+constexpr uint8_t slot_bits(uint8_t slots)
+{
+   return static_cast<uint8_t>((1u << slots) - 1u);
+}
+
+/// What the Nursery section says of one nursery before its records.
+struct NurseryHead
+{
+   uint32_t key;   ///< The key of its name (version 2).
+   uint8_t slots;  ///< Its slots.
+   uint8_t used;   ///< Bit per used slot.
+   bool pending;   ///< Whether a result waits.
+};
+
+/// Where the nurseries of an image go in this build.
+struct NurseryPlan
+{
+   NurseryHead heads[kMaxImageNurseries];   ///< The image's nurseries.
+   uint8_t to[kMaxImageNurseries];          ///< Per nursery of the image: the build's, or kNowhere.
+   uint8_t result_to[kMaxImageNurseries];   ///< Per nursery of the image: the build's its result goes to.
+   uint8_t taken[combine::kMaxNurseries];   ///< Per nursery of the build: the slots taken.
+   uint8_t count;                           ///< The image's nurseries.
+};
+
+/// What a nursery's section holds before its records.
+/// @param n        the nurseries, or nullptr: empty
+/// @param nursery  the nursery
+/// @return its head
+NurseryHead nursery_head(const combine::nursery::State* n, uint8_t nursery)
+{
+   const uint8_t slots = nursery_slots(nursery);
+   const uint8_t used = n != nullptr ? static_cast<uint8_t>(n[nursery].used & slot_bits(slots)) : uint8_t{0};
+   return NurseryHead{slots != 0 ? combine::kCombine.nursery_own[nursery].key : 0, slots, used,
+                      slots != 0 && n != nullptr && n[nursery].pending != 0};
+}
+
+/// A nursery's records: each used slot's level, gained experience and record (slot order), then the waiting result's
+/// record.
+/// @param s     the sink
+/// @param head  its head
+/// @param n     the nursery (nullptr: head has nothing used)
+void encode_nursery_records(Sink& s, const NurseryHead& head, const combine::nursery::State* n)
+{
+   for (uint8_t k = 0; k < head.slots; ++k)
+   {
+      if ((head.used >> k & 1u) == 0)
       {
          continue;
       }
@@ -1271,92 +1335,254 @@ void encode_nursery(Sink& s, const combine::nursery::State* n)
       put_le(s, n->gained[k], kU32Bytes);
       put_block(s, n->records[k].bytes, monster::kLayout.record_bytes);
    }
-   if (pending)
+   if (head.pending)
    {
       put_block(s, n->result.bytes, monster::kLayout.record_bytes);
    }
 }
 
-/// Loads (or only checks) the nursery: a record keeps its slot when the build has it, else it goes into the first
-/// free slot (Notes::moved_records); refused for another record layout or more records than the build's slots.
-/// @param s      the source over the section
-/// @param n      the nursery, or nullptr: only checked
-/// @param notes  what migrating changed, or nullptr
-/// @return Ok or OtherShape
-Status decode_nursery(Source& s, combine::nursery::State* n, Notes* notes)
+/// The nurseries: record hash and bytes, (version 2: how many), every nursery's head ((version 2: its key), its slots,
+/// the used bits, whether a result waits), then every nursery's records.
+/// @param s  the sink
+/// @param n  the first nursery (the others after it), or nullptr: empty
+void encode_nursery(Sink& s, const combine::nursery::State* n)
+{
+   const uint8_t count = nursery_count();
+   put_le(s, monster::kLayout.record_hash, kU32Bytes);
+   put_le(s, monster::kLayout.record_bytes, kU16Bytes);
+   if (count > 1)
+   {
+      put(s, count);
+   }
+   const uint8_t heads = count > 1 ? count : uint8_t{1};   // without a nursery: an empty one's head
+   for (uint8_t k = 0; k < heads; ++k)
+   {
+      const NurseryHead head = nursery_head(n, k);
+      if (count > 1)
+      {
+         put_le(s, head.key, kU32Bytes);
+      }
+      put(s, head.slots);
+      put(s, head.used);
+      put(s, head.pending ? 1 : 0);
+   }
+   for (uint8_t k = 0; k < count; ++k)
+   {
+      encode_nursery_records(s, nursery_head(n, k), n != nullptr ? n + k : nullptr);
+   }
+}
+
+/// Reads the heads of the image's nurseries.
+/// @param s          the source over the section
+/// @param version    the section's version
+/// @param[out] plan  heads and count
+/// @return false when it holds records of another shape, or more nurseries or slots than any build has
+bool read_nursery_heads(Source& s, uint8_t version, NurseryPlan& plan)
 {
    const uint32_t layout = next_le(s, kU32Bytes);
    const uint32_t bytes = next_le(s, kU16Bytes);
-   const uint8_t old_slots = next(s);
-   const uint8_t used = next(s);
-   const bool pending = next(s) != 0;
-   const uint8_t slots = nursery_slots();
-   uint8_t records = 0;
-   for (uint8_t k = 0; k < old_slots && k < kByteBits; ++k)
+   plan.count = version == kNurseryVersionSeveral ? next(s) : uint8_t{1};
+   if (!same_records(layout) || bytes != monster::kLayout.record_bytes || plan.count > kMaxImageNurseries)
    {
-      records = static_cast<uint8_t>(records + ((used >> k & 1u) != 0 ? 1 : 0));
+      return false;
    }
-   if (!same_records(layout) || bytes != monster::kLayout.record_bytes || old_slots > kByteBits ||
-       records > slots || (pending && slots == 0))
+   for (uint8_t k = 0; k < plan.count; ++k)
+   {
+      NurseryHead& head = plan.heads[k];
+      head.key = version == kNurseryVersionSeveral ? next_le(s, kU32Bytes) : 0;
+      head.slots = next(s);
+      head.used = next(s);
+      head.pending = next(s) != 0;
+      if (head.slots > kByteBits)
+      {
+         return false;
+      }
+      head.used = static_cast<uint8_t>(head.used & slot_bits(head.slots));
+   }
+   return true;
+}
+
+/// The build's nursery an image's one is: the first for a version-1 section, else the one with its key.
+/// @param plan     the image's nurseries (those before it placed)
+/// @param k        which one
+/// @param version  the section's version
+/// @return its index, or kNowhere
+uint8_t nursery_of_image(const NurseryPlan& plan, uint8_t k, uint8_t version)
+{
+   for (uint8_t b = 0; b < nursery_count(); ++b)
+   {
+      bool same = version != kNurseryVersionSeveral || combine::kCombine.nursery_own[b].key == plan.heads[k].key;
+      for (uint8_t j = 0; j < k; ++j)
+      {
+         same = same && plan.to[j] != b;
+      }
+      if (same)
+      {
+         return b;
+      }
+   }
+   return kNowhere;
+}
+
+/// Places the image's nurseries: each in its own, the results of the ones the build does not have where none waits.
+/// @param version  the section's version
+/// @param plan     the heads read (to, result_to and taken are written)
+/// @return false when the build has no room for a result or for every record
+bool place_nurseries(uint8_t version, NurseryPlan& plan)
+{
+   uint8_t records = 0;
+   uint8_t room = 0;
+   uint8_t waiting = 0;   // a bit per nursery of the build a result goes to
+   for (uint8_t k = 0; k < plan.count; ++k)
+   {
+      const NurseryHead& head = plan.heads[k];
+      for (uint8_t slot = 0; slot < head.slots; ++slot)
+      {
+         records = static_cast<uint8_t>(records + (head.used >> slot & 1u));
+      }
+      const uint8_t to = nursery_of_image(plan, k, version);
+      plan.to[k] = to;
+      plan.result_to[k] = to;
+      if (to != kNowhere)
+      {
+         // the records that keep their slot first, so a moved one cannot take it
+         plan.taken[to] = static_cast<uint8_t>(head.used & slot_bits(nursery_slots(to)));
+         waiting = static_cast<uint8_t>(waiting | (head.pending ? 1u << to : 0u));
+      }
+   }
+   for (uint8_t b = 0; b < nursery_count(); ++b)
+   {
+      room = static_cast<uint8_t>(room + nursery_slots(b));
+   }
+   for (uint8_t k = 0; k < plan.count; ++k)
+   {
+      for (uint8_t b = 0; plan.heads[k].pending && plan.result_to[k] == kNowhere && b < nursery_count(); ++b)
+      {
+         if ((waiting >> b & 1u) == 0)
+         {
+            plan.result_to[k] = b;
+            waiting = static_cast<uint8_t>(waiting | 1u << b);
+         }
+      }
+      if (plan.heads[k].pending && plan.result_to[k] == kNowhere)
+      {
+         return false;
+      }
+   }
+   return records <= room;
+}
+
+/// A free slot for a record without its own: in its nursery when it can be, else in the first with one.
+/// @param plan          the plan (the slot is taken)
+/// @param[in,out] into  the record's nursery in this build, or kNowhere; receives the slot's
+/// @return the slot (place_nurseries() made sure one is left)
+uint8_t take_free_slot(NurseryPlan& plan, uint8_t& into)
+{
+   const uint8_t own = into;
+   for (uint8_t tried = 0; tried <= nursery_count(); ++tried)
+   {
+      const uint8_t b = tried == 0 ? own : static_cast<uint8_t>(tried - 1);
+      for (uint8_t slot = 0; b != kNowhere && slot < nursery_slots(b); ++slot)
+      {
+         if ((plan.taken[b] >> slot & 1u) == 0)
+         {
+            plan.taken[b] = static_cast<uint8_t>(plan.taken[b] | 1u << slot);
+            into = b;
+            return slot;
+         }
+      }
+   }
+   return 0;
+}
+
+/// Reads a record's bytes.
+/// @param s   the source
+/// @param to  the record, or nullptr: passed over
+void next_record(Source& s, monster::Record* to)
+{
+   for (uint32_t b = 0; b < monster::kLayout.record_bytes; ++b)
+   {
+      const uint8_t v = next(s);
+      if (to != nullptr)
+      {
+         to->bytes[b] = v;
+      }
+   }
+}
+
+/// Empties the build's nurseries.
+/// @param n  the first one
+void clear_nurseries(combine::nursery::State* n)
+{
+   n[0] = combine::nursery::State{};
+   for (uint8_t k = 1; k < nursery_count(); ++k)
+   {
+      n[k] = combine::nursery::State{};
+   }
+}
+
+/// Loads (or only checks) the nurseries: a record keeps its nursery and slot when the build has them, else it goes
+/// into a free slot (Notes::moved_records); refused for another record layout, more records than the build's slots or
+/// more waiting results than its nurseries.
+/// @param s        the source over the section
+/// @param n        the first nursery (the build's others after it), or nullptr: only checked
+/// @param notes    what migrating changed, or nullptr
+/// @param version  the section's version
+/// @return Ok or OtherShape
+Status decode_nursery(Source& s, combine::nursery::State* n, Notes* notes, uint8_t version)
+{
+   NurseryPlan plan{};
+   if (!read_nursery_heads(s, version, plan) || !place_nurseries(version, plan))
    {
       return Status::OtherShape;
    }
    if (n != nullptr)
    {
-      *n = combine::nursery::State{};
-      // the records that keep their slot first, so a moved one cannot take it
-      n->used = static_cast<uint8_t>(used & ((1u << slots) - 1u) & ((1u << old_slots) - 1u));
+      clear_nurseries(n);
    }
-   uint8_t free_from = 0;
-   for (uint8_t k = 0; k < old_slots; ++k)
+   for (uint8_t k = 0; k < plan.count; ++k)
    {
-      if ((used >> k & 1u) == 0)
+      const NurseryHead& head = plan.heads[k];
+      for (uint8_t slot = 0; slot < head.slots; ++slot)
       {
-         continue;
-      }
-      uint8_t to = k;
-      if (n != nullptr && k >= slots)
-      {
-         while ((n->used >> free_from & 1u) != 0)
+         if ((head.used >> slot & 1u) == 0)
          {
-            ++free_from;   // records <= slots: a free slot is left
+            continue;
          }
-         to = free_from;
-         n->used = static_cast<uint8_t>(n->used | 1u << to);
-         if (notes != nullptr)
+         uint8_t into = plan.to[k];
+         uint8_t at = slot;
+         const bool moved = into == kNowhere || slot >= nursery_slots(into);
+         if (moved)
+         {
+            at = take_free_slot(plan, into);
+         }
+         if (moved && notes != nullptr)
          {
             ++notes->moved_records;
          }
-      }
-      const uint8_t level = next(s);
-      const uint32_t gained = next_le(s, kU32Bytes);
-      if (n != nullptr)
-      {
-         n->level[to] = level;
-         n->gained[to] = gained;
-      }
-      for (uint32_t b = 0; b < bytes; ++b)
-      {
-         const uint8_t v = next(s);
+         const uint8_t level = next(s);
+         const uint32_t gained = next_le(s, kU32Bytes);
          if (n != nullptr)
          {
-            n->records[to].bytes[b] = v;
+            n[into].level[at] = level;
+            n[into].gained[at] = gained;
+            n[into].used = static_cast<uint8_t>(n[into].used | 1u << at);
          }
+         next_record(s, n != nullptr ? &n[into].records[at] : nullptr);
       }
-   }
-   if (pending)
-   {
-      for (uint32_t b = 0; b < bytes; ++b)
+      if (!head.pending)
       {
-         const uint8_t v = next(s);
-         if (n != nullptr)
-         {
-            n->result.bytes[b] = v;
-         }
+         continue;
       }
+      const uint8_t into = plan.result_to[k];
+      next_record(s, n != nullptr ? &n[into].result : nullptr);
       if (n != nullptr)
       {
-         n->pending = 1;
+         n[into].pending = 1;
+      }
+      if (into != plan.to[k] && notes != nullptr)
+      {
+         ++notes->moved_records;
       }
    }
    return Status::Ok;
@@ -1806,6 +2032,204 @@ Status decode_script(Source& s, bool store, Notes* notes)
    return Status::Ok;
 }
 
+// -- Contacts ------------------------------------------------------------------------------------------------------
+
+/// The contact lists: record hash and bytes, how many, each one's key and contacts, then every contact.
+/// @param s  the sink
+void encode_contacts(Sink& s)
+{
+   const call::CallData& d = call::kCalls;
+   const uint32_t bytes = monster::kLayout.record_bytes;
+   put_le(s, monster::kLayout.record_hash, kU32Bytes);
+   put_le(s, bytes, kU16Bytes);
+   put(s, d.list_count);
+   for (uint8_t k = 0; k < d.list_count; ++k)
+   {
+      put_le(s, d.lists[k].key, kU32Bytes);
+      put(s, d.counts[k]);
+   }
+   for (uint8_t k = 0; k < d.list_count; ++k)
+   {
+      for (uint32_t at = d.lists[k].first; at < static_cast<uint32_t>(d.lists[k].first) + d.counts[k]; ++at)
+      {
+         const call::ContactInfo& one = d.info[at];
+         put_le(s, one.calls, kU16Bytes);
+         put_le(s, one.rest, kU16Bytes);
+         put_le(s, one.steps, kU16Bytes);
+         put(s, static_cast<uint8_t>(one.state));
+         put(s, one.told);
+         put_le(s, one.method < d.method_count ? d.methods[one.method].key : 0, kU32Bytes);
+         for (uint32_t b = 0; b < bytes; ++b)
+         {
+            put(s, d.records[at * bytes + b]);
+         }
+      }
+   }
+}
+
+/// Empties the build's contact lists (and ends a call that rings).
+void clear_contacts()
+{
+   const call::CallData& d = call::kCalls;
+   for (uint8_t k = 0; k < d.list_count; ++k)
+   {
+      d.counts[k] = 0;
+   }
+   if (d.ringing != nullptr)
+   {
+      *d.ringing = call::Ringing{0, call::kNone, call::kNone, 0};
+   }
+}
+
+/// Where the image's contacts go.
+struct ContactPlan
+{
+   uint8_t counts[kMaxImageContactLists];   ///< Per list of the image: its contacts.
+   uint8_t to[kMaxImageContactLists];       ///< Per list of the image: the build's, or kNowhere.
+   uint8_t used[call::kMaxLists];           ///< Per list of the build: its contacts so far (those that stay first).
+   uint8_t count;                           ///< The image's lists.
+};
+
+/// Reads the section's head and finds each list's place.
+/// @param s     the source
+/// @param plan  the plan (out)
+/// @return false for another record layout, or more lists or contacts than the build holds
+bool plan_contacts(Source& s, ContactPlan& plan)
+{
+   const call::CallData& d = call::kCalls;
+   const uint32_t layout = next_le(s, kU32Bytes);
+   const uint32_t bytes = next_le(s, kU16Bytes);
+   plan.count = next(s);
+   if (layout != monster::kLayout.record_hash || bytes != monster::kLayout.record_bytes ||
+       plan.count > kMaxImageContactLists)
+   {
+      return false;
+   }
+   uint32_t contacts = 0;
+   for (uint8_t k = 0; k < plan.count; ++k)
+   {
+      const uint32_t key = next_le(s, kU32Bytes);
+      plan.counts[k] = next(s);
+      plan.to[k] = kNowhere;
+      contacts += plan.counts[k];
+      for (uint8_t b = 0; b < d.list_count; ++b)
+      {
+         if (d.lists[b].key == key)
+         {
+            plan.to[k] = b;
+            plan.used[b] = plan.counts[k] < d.lists[b].capacity ? plan.counts[k] : d.lists[b].capacity;
+         }
+      }
+   }
+   return contacts <= d.contacts;
+}
+
+/// The end of the first list with room, for a contact without its own place.
+/// @param plan      the plan (the place is taken)
+/// @param[out] to   the list
+/// @return the place there (plan_contacts() made sure one is left)
+uint8_t take_free_contact(ContactPlan& plan, uint8_t& to)
+{
+   const call::CallData& d = call::kCalls;
+   for (uint8_t b = 0; b < d.list_count; ++b)
+   {
+      if (plan.used[b] < d.lists[b].capacity)
+      {
+         to = b;
+         return plan.used[b]++;
+      }
+   }
+   to = 0;
+   return 0;
+}
+
+/// The method an image's contact was called by.
+/// @param key   its key
+/// @param list  the contact's list in this build
+/// @return its index, or call::kNone (none, gone, or one of another list)
+uint8_t contact_method(uint32_t key, uint8_t list)
+{
+   const call::CallData& d = call::kCalls;
+   for (uint8_t k = 0; k < d.method_count; ++k)
+   {
+      if (d.methods[k].key == key && d.methods[k].list == list)
+      {
+         return k;
+      }
+   }
+   return call::kNone;
+}
+
+/// Loads (or only checks) the contact lists: see save.h.
+/// @param s      the source over the section
+/// @param store  false: only checked
+/// @param notes  what migrating changed, or nullptr
+/// @return Ok or OtherShape
+Status decode_contacts(Source& s, bool store, Notes* notes)
+{
+   const call::CallData& d = call::kCalls;
+   const uint32_t bytes = monster::kLayout.record_bytes;
+   ContactPlan plan{};
+   if (!plan_contacts(s, plan))
+   {
+      return Status::OtherShape;
+   }
+   if (store)
+   {
+      clear_contacts();
+   }
+   for (uint8_t k = 0; k < plan.count; ++k)
+   {
+      for (uint8_t c = 0; c < plan.counts[k]; ++c)
+      {
+         uint8_t list = plan.to[k];
+         uint8_t place = c;
+         if (list == kNowhere || c >= d.lists[list].capacity)
+         {
+            place = take_free_contact(plan, list);
+            if (notes != nullptr)
+            {
+               ++notes->moved_records;
+            }
+         }
+         call::ContactInfo one{};
+         one.calls = static_cast<uint16_t>(next_le(s, kU16Bytes));
+         one.rest = static_cast<uint16_t>(next_le(s, kU16Bytes));
+         one.steps = static_cast<uint16_t>(next_le(s, kU16Bytes));
+         const uint8_t state = next(s);
+         one.told = next(s);
+         one.method = contact_method(next_le(s, kU32Bytes), list);
+         one.state = state < static_cast<uint8_t>(call::State::NUM_STATES) ? static_cast<call::State>(state)
+                                                                          : call::State::Idle;
+         if (one.method == call::kNone)
+         {
+            // its method is gone: one on its way is free again, one that arrived still waits, no script is told
+            one.state = one.state == call::State::Coming ? call::State::Idle : one.state;
+            one.steps = 0;
+            one.told = call::kNothingToTell;
+         }
+         const uint32_t at = store ? d.lists[list].first + static_cast<uint32_t>(place) : 0;
+         for (uint32_t b = 0; b < bytes; ++b)
+         {
+            const uint8_t v = next(s);
+            if (store)
+            {
+               d.records[at * bytes + b] = v;
+            }
+         }
+         if (store)
+         {
+            d.info[at] = one;
+         }
+      }
+   }
+   for (uint8_t b = 0; store && b < d.list_count; ++b)
+   {
+      d.counts[b] = plan.used[b];
+   }
+   return Status::Ok;
+}
+
 // -- sections ------------------------------------------------------------------------------------------------------
 
 /// The version this build writes and reads of a section.
@@ -1822,7 +2246,7 @@ uint8_t version_of(Section id)
    case Section::Boxes:
       return kBoxesVersion;
    case Section::Nursery:
-      return kNurseryVersion;
+      return nursery_version();
    case Section::Game:
       return kGameVersion;
    case Section::Clock:
@@ -1835,6 +2259,8 @@ uint8_t version_of(Section id)
       return kDexVersion;
    case Section::Bestiary:
       return kBestiaryVersion;
+   case Section::Contacts:
+      return kContactsVersion;
    default:
       return kScriptVersion;
    }
@@ -1878,6 +2304,9 @@ void encode(Sink& s, Section id, const Sources& src)
    case Section::Bestiary:
       encode_bestiary(s);   // D-45: the build's bestiary (bestiary::data())
       break;
+   case Section::Contacts:
+      encode_contacts(s);   // the build's contact lists (call::kCalls)
+      break;
    default:
       encode_script(s);
       break;
@@ -1911,14 +2340,16 @@ bool has_source(Section id, const Sources& src)
    }
 }
 
-/// Whether this build loads a section's version: its own, or (M6a K4) a version-1 Clock section.
+/// Whether this build loads a section's version: its own, or an older one of the sections that changed
+/// (the Nursery section: one nursery's or several).
 /// @param id       the section
 /// @param version  the image's version of it
 /// @return true when it loads
 bool accepted_version(Section id, uint8_t version)
 {
    return version == version_of(id) || (id == Section::Clock && version == kClockVersionNoEvents) ||
-          (id == Section::Bag && version == kBagVersionEntries);
+          (id == Section::Bag && version == kBagVersionEntries) ||
+          (id == Section::Nursery && (version == kNurseryVersion || version == kNurseryVersionSeveral));
 }
 
 /// Decodes a section (store: into its destination; else only checks that it loads).
@@ -1941,7 +2372,7 @@ Status decode(Source& s, Section id, const Sources& dst, bool store, Notes* note
    case Section::Boxes:
       return decode_boxes(s, store ? dst.storage : nullptr, store ? notes : nullptr);
    case Section::Nursery:
-      return decode_nursery(s, store ? dst.nursery : nullptr, store ? notes : nullptr);
+      return decode_nursery(s, store ? dst.nursery : nullptr, store ? notes : nullptr, version);
    case Section::Game:
       return decode_game(s, dst, store, notes);
    case Section::Clock:
@@ -1957,6 +2388,8 @@ Status decode(Source& s, Section id, const Sources& dst, bool store, Notes* note
       return Status::Ok;
    case Section::Bestiary:
       return decode_bestiary(s, store, notes);
+   case Section::Contacts:
+      return decode_contacts(s, store, store ? notes : nullptr);
    default:
       return decode_script(s, store, notes);
    }
@@ -1979,7 +2412,7 @@ void load_empty(Section id, const Sources& dst)
       clear_boxes(*dst.storage);
       break;
    case Section::Nursery:
-      *dst.nursery = combine::nursery::State{};
+      clear_nurseries(dst.nursery);
       break;
    case Section::Game:
       for (uint32_t b = 0; b < dst.game.size; ++b)
@@ -2004,6 +2437,9 @@ void load_empty(Section id, const Sources& dst)
       break;
    case Section::Bestiary:
       bestiary::clear();   // D-45: a save from before the save parameters: each at its default
+      break;
+   case Section::Contacts:
+      clear_contacts();   // a save from before the contact lists: nobody in them
       break;
    default:
    {
@@ -2065,10 +2501,16 @@ uint32_t section_size(Section s)
    }
    case Section::Nursery:
    {
-      // B2: the head, then per slot its level, gained experience and record, then the result's record
-      const uint32_t slots = nursery_slots();
+      // B2: the head, then per slot its level, gained experience and record, then the result's record (several
+      // nurseries: their count and an entry each in the head)
+      const uint8_t count = nursery_count();
       const uint32_t rb = monster::kLayout.record_bytes;
-      return slots == 0 ? 0 : kNurseryHeadBytes + slots * (kNurserySlotBytes + rb) + rb;
+      uint32_t bytes = count == 0 ? 0 : count == 1 ? kNurseryHeadBytes : kNurseriesHeadBytes + count * kNurseryEntryBytes;
+      for (uint8_t k = 0; k < count; ++k)
+      {
+         bytes += nursery_slots(k) * (kNurserySlotBytes + rb) + rb;
+      }
+      return bytes;
    }
    case Section::Game:
    {
@@ -2095,6 +2537,14 @@ uint32_t section_size(Section s)
       // D-45: only a build whose bestiary declares save parameters
       const uint32_t n = bestiary_save_params();
       return n == 0 ? 0 : kBestiaryHeadBytes + n * kBestiaryParamBytes + bestiary::data()->save_bytes;
+   }
+   case Section::Contacts:
+   {
+      // only a build whose structure has contact lists
+      const call::CallData& d = call::kCalls;
+      return d.list_count == 0 ? 0
+                               : kContactsHeadBytes + d.list_count * kContactListBytes +
+                                    d.contacts * (kContactBytes + monster::kLayout.record_bytes);
    }
    case Section::Script:
    {

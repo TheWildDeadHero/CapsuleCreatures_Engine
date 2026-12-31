@@ -31,7 +31,12 @@
 ///     - Nursery (B2): the record hash, the record bytes, the slot count, the used bits, whether a result waits,
 ///       then per used slot its level when left, its gained experience and its record, then the waiting result's
 ///       record. Loading keeps each record's slot when the build has it, else the first free one
-///       (Notes::moved_records); refused for another record layout or more records than the build's slots;
+///       (Notes::moved_records); refused for another record layout or more records than the build's slots. A build
+///       with several nurseries writes version 2: the record hash, the record bytes, the nursery count, per nursery its
+///       key (of its name), slot count, used bits and whether a result waits, then nursery by nursery the used slots
+///       and the result as above. Either build loads either version: a version-1 section is the first nursery's; in
+///       version 2 a nursery is found by its key, and what a nursery the build does not have holds goes into the free
+///       slots of the others (its result to one without; else refused);
 ///     - Script: per non-empty sub-bank (capsule/script/data.h kSaveSubBanks: flags and variables per lifetime,
 ///       name slots) its index, shape hash, bytes and storage: copied when the shape is the build's, moved by the
 ///       build's recorded remap otherwise (tools/save_shape.py), reset for a transient lifetime without one,
@@ -57,6 +62,13 @@
 ///       does not have is dropped (Notes::dropped_bestiary counts the non-zero ones), a value past the build's range
 ///       is kept within it, and an entry or parameter the image lacks starts at its default. Present when the
 ///       project's bestiary declares save parameters;
+///   Contacts   record hash (4), record bytes (2), list count (1), then per contact list its key (4) and its contact
+///              count (1), then per contact, list by list: its answered calls (2), rest (2) and arrival (2) steps, its
+///              state (1), what the scripts were not told yet (1), the key of the method that called it (4; 0: none) and
+///              its record. Loading matches the lists by key; the contacts of a list the build does not have (or has
+///              smaller) go to the ends of the lists with room (Notes::moved_records), and more contacts than the build
+///              holds refuse the image. One on its way by a method that is gone is a free contact again. A call that
+///              rings is not saved. Present when the structure has contact lists;
 ///   A section the image does not have loads empty (an older build without boxes: no boxed records; N3: a game
 ///   block of zeros).
 ///
@@ -118,6 +130,10 @@ inline constexpr uint32_t kScriptHeadBytes = 1;       ///< Script: the sub-bank 
 inline constexpr uint32_t kSubBankHeadBytes = 7;      ///< Script: per sub-bank its index (1), hash (4), bytes (2).
 inline constexpr uint32_t kNurseryHeadBytes = 9;      ///< Nursery (B2): record hash (4), record bytes (2), slots (1),
                                                       ///< used bits (1), result waiting (1).
+inline constexpr uint32_t kNurseriesHeadBytes = 7;    ///< Several nurseries (version 2): record hash (4), record
+                                                      ///< bytes (2), nurseries (1).
+inline constexpr uint32_t kNurseryEntryBytes = 7;     ///< Version 2: per nursery its key (4), slots (1), used bits
+                                                      ///< (1), result waiting (1), all before the first record.
 inline constexpr uint32_t kNurserySlotBytes = 5;      ///< Nursery: per used slot its level (1) and gained
                                                       ///< experience (4), before its record.
 inline constexpr uint32_t kGameHeadBytes = 6;         ///< Game (N3): the block's version (2) and bytes (4).
@@ -132,6 +148,10 @@ inline constexpr uint32_t kDexHeadBytes = 2;        ///< G3: Dex: the entry coun
 inline constexpr uint32_t kDexSets = 2;             ///< G3: Dex: its sets (seen, caught).
 inline constexpr uint32_t kBestiaryHeadBytes = 3;   ///< D-45: Bestiary: the entry count (2), the parameter count (1).
 inline constexpr uint32_t kBestiaryParamBytes = 5;  ///< D-45: Bestiary: per save parameter its key (4), width (1).
+inline constexpr uint32_t kContactsHeadBytes = 7;   ///< Contacts: record hash (4), record bytes (2), lists (1).
+inline constexpr uint32_t kContactListBytes = 5;    ///< Contacts: per list its key (4), its contacts (1).
+inline constexpr uint32_t kContactBytes = 12;       ///< Contacts: per contact its calls, rest and steps (2 each), state,
+                                                    ///< told (1 each) and method key (4), before its record.
 ///@}
 
 /// The save budget of this platform (build_settings PLATFORM_LIMITS max_save_bytes; tools/save_layout.py media).
@@ -157,6 +177,7 @@ enum class Section : uint8_t
    Stats,        ///< G2: the game statistics the engine holds (absent without them: capsule/stats/stats.h).
    Dex,          ///< G3: the dex's seen and caught sets (absent without a dex: capsule/dex/dex.h).
    Bestiary,     ///< D-45: the bestiary's save parameters (absent without them: capsule/bestiary/bestiary.h).
+   Contacts,     ///< The contact lists (absent without them: capsule/call/call.h).
    NUM_SECTIONS  ///< Number of sections.
 };
 /// Number of sections.
@@ -184,7 +205,8 @@ struct Sources
    inventory::Bag* bag;          ///< The bag, or nullptr.
    monster::Party* party;        ///< The party, or nullptr.
    storage::Storage* storage;    ///< The storage boxes (G3), or nullptr.
-   combine::nursery::State* nursery;   ///< The nursery (B2; combine::nursery::state()), or nullptr.
+   combine::nursery::State* nursery;   ///< The first nursery (B2; combine::nursery::state(): the build's others lie
+                                       ///< after it), or nullptr.
    GameBlock game = {};          ///< N3: the game's block, or none.
    clock::Saved* clock = nullptr;   ///< M6a K1: the clock's state (clock::saved(); commit() it first), or nullptr.
    plots::PlotRecord* plots = nullptr;   ///< M6a K2: the plots' records (plots::data()->records), or nullptr.
@@ -214,7 +236,7 @@ struct Notes
 {
    uint16_t dropped_items;    ///< Bag entries dropped: an unknown item, or no room in its pocket.
    uint16_t clamped_items;    ///< Bag entries clamped to their pocket's quantity_max.
-   uint16_t moved_records;    ///< Boxed records put into another slot (their box or place is gone).
+   uint16_t moved_records;    ///< Boxed, nursery and contact records put into another place (theirs is gone).
    uint8_t migrated_banks;    ///< Script sub-banks moved by a recorded remap.
    uint8_t reset_banks;       ///< Transient script sub-banks reset (no remap).
    uint16_t dropped_flags;    ///< Set flags a remap dropped (renamed or removed since; C7).
@@ -290,7 +312,8 @@ inline Status load(const Sources& dst, Notes* notes = nullptr, const Stage& stag
 /// only: nothing may be written), then, once every section loads, with `store` true (write `dst.game` and any other
 /// destination the old block held, e.g. a party or boxes kept in the block before they had sections of their own).
 /// The Game section loads after the Bag, Party, Boxes, Script and Nursery sections, so what a migration writes into
-/// those destinations stands; the Clock, Plots, Stats, Dex and Bestiary sections load after it.
+/// those destinations stands; the Clock, Plots, Stats, Dex, Bestiary and Contacts sections load
+/// after it.
 /// @param version  the image's version of the block
 /// @param bytes    the old block (staged; size bytes)
 /// @param size     its bytes

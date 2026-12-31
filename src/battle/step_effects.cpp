@@ -6,6 +6,7 @@
 
 #include "capsule/battle/effect.h"
 #include "capsule/battle/field_context.h"
+#include "capsule/call/call.h"
 #include "capsule/combine/eggs.h"
 #include "capsule/combine/nursery.h"
 #include "capsule/field/field.h"
@@ -263,7 +264,7 @@ void egg_cycle(const script::StepEffectInfo& info)
    }
 }
 
-/// B2: what a run does after its members besides its script: the nursery's check, the egg cycle.
+/// B2: what a run does after its members besides its script: the nurseries' checks, the calls that come, the egg cycle.
 void after_run()
 {
    const script::StepEffectInfo* info = script::step_effects::info(g_run.effect);
@@ -271,14 +272,43 @@ void after_run()
    {
       return;
    }
-   if (combine::kCombine.nursery.slots != 0 && g_run.effect == combine::kCombine.nursery.check)
+   for (uint8_t k = 0; k < combine::kCombine.nursery_count; ++k)
    {
-      combine::nursery::check(*g_attached.state, *g_attached.party, *g_attached.rng);
+      if (g_run.effect == combine::kCombine.nurseries[k].check)
+      {
+         combine::nursery::check(*g_attached.state, *g_attached.party, *g_attached.rng, k);
+      }
    }
+   call::check(g_run.effect, g_attached.party, *g_attached.rng);
    if (combine::eggs_on() && g_run.effect == combine::kCombine.eggs.step_effect)
    {
       egg_cycle(*info);
    }
+}
+
+/// Starts the scripts of the contacts' events (a call rings, a contact arrived or was lost), one after the other.
+/// @return false while the runner cannot start the next one yet
+bool start_call_scripts()
+{
+   call::Notice notice{};
+   while (call::next_event(notice))
+   {
+      const uint16_t script = script::step_effects::call_script(static_cast<uint8_t>(notice.event));
+      if (script != script::kNoStepScript)
+      {
+         if (!overworld::can_run_script())
+         {
+            return false;   // a script runs (perhaps the last event's): its variables stay as they are
+         }
+         script::step_effects::set_call(notice.method, notice.contact);
+         if (!overworld::run_script(script, field::kNoObject))
+         {
+            return false;
+         }
+      }
+      call::told(notice);
+   }
+   return true;
 }
 
 /// B2: starts the hatch script of the next egg that hatched (its party slot in egg_member).
@@ -360,10 +390,17 @@ bool step_next(StepEvent& out)
    {
       return false;
    }
-   // B2: the steps walked since the last call count into the nursery's experience
-   combine::nursery::walked(script::step_effects::take_walked());
+   // B2: the steps walked since the last call count into the nurseries' experience
+   const uint32_t steps = script::step_effects::take_walked();
+   combine::nursery::walked(steps);
+   // the contacts rest, and those on their way come nearer
+   call::walked(steps, g_attached.party, *g_attached.rng);
    for (;;)
    {
+      if (!start_call_scripts())
+      {
+         return false;   // the runner is busy: the event's script waits
+      }
       if (g_hatched != 0 && !start_hatch_script())
       {
          return false;   // the runner is busy: the hatch script waits

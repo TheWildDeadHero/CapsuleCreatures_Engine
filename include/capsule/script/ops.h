@@ -66,8 +66,8 @@
 /// | Escape | transition8, var16 (or kNoVar) | warps to the escape point when one is recorded (world::escape(); waits); var = 1 when it warped |
 /// | FieldAction | kind8 (FieldActionOp), action8, var16 | Available: var = the first party member the action's requirement holds for, plus 1 (0: none; actions::available()) |
 /// | ObjectMoveChecked | operand (object), dir8, operand (steps), var16 (or kNoVar) | C8: as ObjectMove when every step of the walk is allowed by the field's movement rules (world::path_clear(): terrain, elevation, vehicle class, objects); else nothing moves; var = 1 when it walks (waits until it stands), 0 when blocked |
-/// | Combine | kind8 (CombineOp), method8, [Run / Preview / Status / Fee: count8, count operands (party slots)], var16 | B1: a combination method (capsule/script/combine_port.h): Open picks the inputs through the menu, previews, asks and combines, Run combines the given members (both wait; var = 0 backed out, 1 combined, 2 refused); Preview: var = the result species + 1 (0: none, kCombineRandom: a random pick), Status: the combine::Status, Fee: the fee |
-/// | Nursery | kind8 (NurseryOp), [Deposit / Withdraw / Levels / Fee / Name: operand], [Withdraw: var16 money (or kNoVar)], var16 | B2: the nursery (capsule/script/nursery_port.h): Pick opens the party menu (waits; var = member + 1, 0 backed out), Deposit (var = 1 when it went), Withdraw with the fee taken from the money variable (var = 1 done, 0 refused, kNurseryPoor too poor), Count, Levels (gained), Fee, Ready (var = 1 when a result waits), Odds, Take (var = 1 when it joined the party), Name (the nickname prompt; waits; var = 1 named) |
+/// | Combine | kind8 (CombineOp), method8, [all but Open: count8, [kCombineBoxes in count8: mask8 of the inputs that are storage slots], count operands (party slots; kCombineAt in count8: then the place of one result)], var16 | B1: a combination method (capsule/script/combine_port.h): Open picks the inputs through the menu, previews, asks and combines, Run combines the given members (both wait; var = 0 backed out, 1 combined, 2 refused); Preview: var = the result species + 1 (0: none, kCombineRandom: a random pick), Status: the combine::Status, Fee: the fee, Options: how many results it may give, Option: the one named |
+/// | Nursery | kind8 (NurseryOp), [kNurseryNamed in kind8: nursery8], [Deposit / Withdraw / Levels / Fee / Name: operand], [Withdraw: var16 money (or kNoVar)], var16 | B2: a nursery (capsule/script/nursery_port.h; the first one, or the one named): Pick opens the party menu (waits; var = member + 1, 0 backed out), Deposit (var = 1 when it went), Withdraw with the fee taken from the money variable (var = 1 done, 0 refused, kNurseryPoor too poor), Count, Levels (gained), Fee, Ready (var = 1 when a result waits), Odds, Take (var = 1 when it joined the party), Name (the nickname prompt; waits; var = 1 named) |
 /// | Jump | id16 | I4: goes on in another script in the same frame (nothing returns here; a `goto` naming a script) |
 /// | Lock / Release | kind8 (kLockSelf, kLockAll) | I4: stops / lets go the objects' own movement (world::lock() / release()) |
 /// | MessageEx | flags8 (kMessage... bits), text | I4: as Message, typed at once (kMessageInstant), scrolling on by itself (kMessageAutoScroll), or without waiting for the typing (kMessageNoWait) |
@@ -114,6 +114,7 @@
 /// | SetMetatiles | operand (behavior), operand (metatile), operand (solid) | C27: world::set_metatiles(): until the next map, without drawing |
 /// | FlickerMetatile | operand x, operand y, operand (first), operand (second), operand (times), operand (frames), operand (solid) | C27: world::flicker_metatile(); the script goes on at once |
 /// | WarpTo | kind8 (WarpSlot), transition8 (Transition, 0xFF the default) | C29: world::warp_to(); waits until the new map is shown (world::warping()), or goes on when nothing is remembered |
+/// | Contact | kind8 (ContactOp), index8 (Pick to Role: the contact list; Status to Ignore: the call method), [Add: operand (party member)], [Meet: operand (species), operand (level)], [Drop / Species / Calls / Status / Odds / Fee: operand (contact)], [Role: operand (contact), role8], [Call: operand (contact), var16 money (or kNoVar)], var16 | the contact lists and call methods of the battle data (capsule/script/contact_port.h): Pick opens the contacts' menu (waits; var = the contact + 1, 0 backed out); Count; Add, Meet, Drop, Take (var = 1 when done); Waiting (the first that arrived + 1, 0 none); Species, Calls, Role (one contact's); Status (capsule::call::Standing); Odds; Fee; Call (its fee taken from the money variable; var = capsule::call::Answer); Ringing (the contact that calls + 1, 0 none); Answer, Ignore (capsule::call::Answer) |
 #pragma once
 
 #include <cstdint>
@@ -238,6 +239,7 @@ enum class Op : uint8_t
    SetMetatiles,   ///< C27: change every cell of the shown map with a behavior.
    FlickerMetatile,   ///< C27: flip a cell between two metatiles in the background, the view drawn each time.
    WarpTo,   ///< C29: move the player to the destination a slot remembers, with a transition (the game picks the cell where the slot keeps none).
+   Contact,   ///< The contact lists: who joins, who is called, who calls, who arrived.
    NUM_OPS   ///< Number of opcodes.
 };
 
@@ -435,7 +437,9 @@ enum class CombineOp : uint8_t
    Run,   ///< Combine the given party members (waits: the move picks).
    Preview,   ///< var = the result species + 1 (0: it does not combine; kCombineRandom: a random pick).
    Status,   ///< var = what a combination would say (capsule::combine::Status).
-   Fee,   ///< var = its fee (0 when it does not combine or the result is a random pick).
+   Fee,   ///< var = its fee (0 when it does not combine; of a result named with `at`: that one's).
+   Options,   ///< var = how many results it may give (capsule::combine::Preview::options).
+   Option,   ///< var = one of them (`at N`): its species + 1 (0 past the last; kCombineRandom: a random pick).
    NUM_COMBINE_OPS   ///< Number of kinds.
 };
 
@@ -682,6 +686,29 @@ enum class DexOp : uint8_t
    InRegion,   ///< Whether its habitat lists an area in a region (`dex in region <entry> <region> -> var(v);`).
    InWorld,   ///< Whether its habitat lists an area in a world (`dex in world <entry> <world> -> var(v);`).
    NUM_DEX_OPS   ///< Number of kinds.
+};
+
+/// Contact op kinds (tools/script_compiler.py CONTACT_KINDS).
+enum class ContactOp : uint8_t
+{
+   Pick,   ///< The contacts' menu (waits): var = the contact + 1, 0 backed out.
+   Count,   ///< var = the contacts the list holds.
+   Add,   ///< A party member (operand) joins the list: var = 1 when it did.
+   Meet,   ///< A new creature (operands: species, level) joins the list: var = 1 when it did.
+   Drop,   ///< A contact (operand) leaves for good: var = 1 when it did.
+   Waiting,   ///< var = the first contact that arrived + 1, 0 none.
+   Take,   ///< The first contact that arrived joins the party: var = 1 when it did.
+   Species,   ///< var = a contact's species (operand; 0 without it).
+   Calls,   ///< var = the answered calls with a contact (operand).
+   Role,   ///< var = a record role of a contact (operand, role8).
+   Status,   ///< var = how a contact (operand) stands for the method (capsule::call::Standing).
+   Odds,   ///< var = the odds a call to a contact (operand) would have.
+   Fee,   ///< var = what an answered call to a contact (operand) costs.
+   Call,   ///< A call to a contact (operand) paying its fee from a money variable: var = capsule::call::Answer.
+   Ringing,   ///< var = the contact calling with the method + 1, 0 none.
+   Answer,   ///< Answers it: var = capsule::call::Answer (0: none rings).
+   Ignore,   ///< Lets it ring out: var = capsule::call::Answer (0: none rings).
+   NUM_CONTACT_OPS   ///< Number of kinds.
 };
 
 /// @name Operand and text-reference tags

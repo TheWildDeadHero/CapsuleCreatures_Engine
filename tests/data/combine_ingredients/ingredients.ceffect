@@ -1,0 +1,34 @@
+# Neutral fixture logic of the combination's ingredients: item reads, and role writes on changed inputs.
+
+global "ingredient_rules" {
+   on combine {
+      if field.combine_method == brew {
+         # a slot left empty reads none; an item given is read by its name
+         if field.combine_item(extra) == "Point Up" {
+            fail;
+         }
+         if field.combine_item(reagent) == "Ether" {
+            holder.role(bond) = 200;
+         }
+         if field.combine_item("brew.extra") == none {
+            holder.role(plus) = field.combine_inputs;
+         }
+      }
+      if field.combine_method == distill {
+         # items alone: nobody to inherit from, but the result may still be written
+         inherit_pick stat_genes 2;
+         inherit_add plus 7;
+      }
+      if field.combine_method == drill {
+         input.student.role(bond) = 99;
+      }
+      if field.combine_method == merge {
+         # only the heir's write lasts: the mentor is kept as it was
+         input.mentor.role(bond) = 11;
+         input.heir.role(bond) = 22;
+      }
+      if field.combine_method == nest {
+         input.nest.a.role(bond) = 33;
+      }
+   }
+}

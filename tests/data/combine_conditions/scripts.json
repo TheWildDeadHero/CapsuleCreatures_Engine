@@ -1,0 +1,10 @@
+{
+ "schema": "capsule.scripts/1",
+ "editor": {
+  "notes": "Scripts of the combination conditions fixture: the flag and the variable its methods read (tests/combine_condition_tests.cpp)."
+ },
+ "sources": [
+  "gate.cscript"
+ ],
+ "battle": "battle.json"
+}
