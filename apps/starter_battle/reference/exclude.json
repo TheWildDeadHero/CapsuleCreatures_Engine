@@ -387,6 +387,10 @@
   {
    "name": "caught",
    "reason": "no effect program uses it"
+  },
+  {
+   "name": "combine_item",
+   "reason": "no effect program uses it"
   }
  ],
  "effect_hooks": [

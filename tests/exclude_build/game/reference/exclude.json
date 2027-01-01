@@ -1088,6 +1088,10 @@
   {
    "name": "base_stat",
    "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "combine_item",
+   "reason": "the fixture leaves every effect item out"
   }
  ],
  "effect_hooks": [

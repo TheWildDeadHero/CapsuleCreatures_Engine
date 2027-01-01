@@ -1437,7 +1437,12 @@ int32_t host_get(HostState& host, const EffectRun& r, Ref ref, Place at, uint8_t
    int32_t v = 0;
    if (ref == Ref::CombineItem)
    {
-      return combine_item(arg);
+      if constexpr (!ref_cut(Ref::CombineItem))
+      {
+         // the item given to input slot arg of the running combination (src/battle/combine_battle.cpp)
+         return combine_item(arg);
+      }
+      return 0;
    }
    if (field_effect_read(ref, arg, v))
    {
