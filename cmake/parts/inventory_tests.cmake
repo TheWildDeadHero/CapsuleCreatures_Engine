@@ -26,3 +26,9 @@ add_executable(capsule_bag_rules_tests tests/bag_rules_tests.cpp ${CAPSULE_GENER
 target_include_directories(capsule_bag_rules_tests PRIVATE ${CAPSULE_GENERATED_DIR})
 target_link_libraries(capsule_bag_rules_tests PRIVATE capsule_engine)
 add_test(NAME bag_rules_tests COMMAND capsule_bag_rules_tests)
+
+# D-36 §3.3 N1: the default party searches, stash and PC item storage over a game's own record reads, against the
+# engine library (neither the battle data's reads nor the default stash's buffer is linked)
+add_executable(capsule_script_record_reads_tests tests/script_record_reads_tests.cpp)
+target_link_libraries(capsule_script_record_reads_tests PRIVATE capsule_engine)
+add_test(NAME script_record_reads_tests COMMAND capsule_script_record_reads_tests)

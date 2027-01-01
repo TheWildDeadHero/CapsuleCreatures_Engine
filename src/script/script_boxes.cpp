@@ -30,8 +30,6 @@ constexpr uint8_t kPartyKeeps = 1;
 /// The defaults' state.
 struct Port
 {
-   storage::Storage* storage;                       ///< attach()'s storage.
-   monster::Party* party;                           ///< attach()'s party.
    bool open;                                       ///< The boxes menu is open.
    menu::Paged page;                                ///< Its pages (C6).
 };
@@ -54,7 +52,7 @@ void option_text(int box, text::Code* out)
    {
       out[n++] = text::kCodeSpace;
    }
-   int number = g.storage != nullptr ? storage::box_count(*g.storage, box) : 0;
+   int number = attached() != nullptr ? storage::box_count(*attached(), box) : 0;
    text::Code digits[kMaxDigits];
    int d = 0;
    do
@@ -72,51 +70,14 @@ void option_text(int box, text::Code* out)
 
 } // namespace
 
-void attach(storage::Storage* st, monster::Party* party)
-{
-   g.storage = st;
-   g.party = party;
-}
-
-storage::Storage* attached()
-{
-   return g.storage;
-}
-
-monster::Party* party()
-{
-   return g.party;
-}
-
-CAPSULE_WEAK int32_t count()
-{
-   return g.storage != nullptr ? storage::count(*g.storage) : 0;
-}
-
-CAPSULE_WEAK int32_t free()
-{
-   if (g.storage == nullptr)
-   {
-      return 0;
-   }
-   const int32_t slots = storage::slot_count();
-   const int32_t used = storage::count(*g.storage);
-   return slots > used ? slots - used : 0;
-}
-
-CAPSULE_WEAK int32_t current()
-{
-   return g.storage != nullptr ? g.storage->current : 0;
-}
-
 bool deposit(int32_t member)
 {
-   monster::Party* p = g.party;
-   if (g.storage == nullptr || p == nullptr || member < 0 || member >= p->count || p->count <= kPartyKeeps)
+   monster::Party* p = party();
+   if (attached() == nullptr || p == nullptr || member < 0 || member >= p->count || p->count <= kPartyKeeps)
    {
       return false;
    }
-   if (storage::deposit(*g.storage, p->members[member]) == storage::kNoSlot)
+   if (storage::deposit(*attached(), p->members[member]) == storage::kNoSlot)
    {
       return false;
    }
@@ -131,13 +92,13 @@ bool deposit(int32_t member)
 
 bool withdraw(int32_t slot)
 {
-   monster::Party* p = g.party;
-   if (g.storage == nullptr || p == nullptr || p->count >= monster::kLayout.party_size ||
-       p->count >= monster::kMaxPartySize || !storage::used(*g.storage, slot))
+   monster::Party* p = party();
+   if (attached() == nullptr || p == nullptr || p->count >= monster::kLayout.party_size ||
+       p->count >= monster::kMaxPartySize || !storage::used(*attached(), slot))
    {
       return false;
    }
-   if (!storage::withdraw(*g.storage, slot, p->members[p->count]))
+   if (!storage::withdraw(*attached(), slot, p->members[p->count]))
    {
       return false;
    }
@@ -147,7 +108,7 @@ bool withdraw(int32_t slot)
 
 void open()
 {
-   const int boxes = g.storage != nullptr ? storage::kStorage.box_count : 0;
+   const int boxes = attached() != nullptr ? storage::kStorage.box_count : 0;
    g.open = boxes != 0;
    if (g.open)
    {

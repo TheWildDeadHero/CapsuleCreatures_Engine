@@ -285,6 +285,7 @@ add_library(capsule_engine STATIC
    src/script/script_port_defaults.cpp
    src/script/script_counter.cpp
    src/script/script_party.cpp
+   src/script/script_party_find.cpp
    # M6a K1: the clocks (capsule/core/clock.h) and the script Clock statements over them
    src/core/clock.cpp
    src/script/script_clock.cpp
@@ -295,6 +296,7 @@ add_library(capsule_engine STATIC
    # D-36 §3.1 G3: the Dex statement's port over the engine's records (capsule/dex/dex.h)
    src/script/script_dex.cpp
    src/script/script_party_stash.cpp
+   src/script/script_party_stash_buffer.cpp
    src/script/script_port_hal.cpp
    src/text/font.cpp
    src/text/print.cpp

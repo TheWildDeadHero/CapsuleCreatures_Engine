@@ -90,9 +90,11 @@ capsule_battle_test(nursery_tests ${CAPSULE_ROOT}/tests/data/combine/battle.json
 target_include_directories(capsule_nursery_tests PRIVATE ${CAPSULE_GENERATED_DIR})
 
 # C7 / C8: the default party statements (src/script/script_party.cpp: give into the party, the boxes, nowhere; an
-# egg; heal; the counts; the move search) on the combination fixture (boxes and eggs).
+# egg; heal; the counts; the move search; the stash) on the combination fixture (boxes and eggs).
 capsule_battle_test(script_party_defaults_tests ${CAPSULE_ROOT}/tests/data/combine/battle.json
                     SOURCES tests/script_party_defaults_tests.cpp src/script/script_party.cpp
+                            src/script/script_party_find.cpp src/script/script_party_stash.cpp
+                            src/script/script_party_stash_buffer.cpp
                     DIR script_party_defaults)
 add_test(NAME battle_nursery_tests
          COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_battle_nursery.py)
@@ -171,7 +173,8 @@ add_custom_command(
 capsule_battle_test(call_tests ${CAPSULE_ROOT}/tests/data/calls/battle.json
                     SOURCES tests/call_tests.cpp src/battle/step_effects.cpp src/script/step_effects.cpp
                             src/script/field_effects.cpp src/script/script_contact.cpp src/script/script_menu.cpp
-                            src/script/script_boxes.cpp src/script/field_actions.cpp
+                            src/script/script_boxes.cpp src/script/script_boxes_store.cpp
+                            src/script/field_actions.cpp
                             src/save/save.cpp src/hal/common/save_memory.cpp
                             ${CAPSULE_GENERATED_DIR}/calls_script.cpp ${CAPSULE_GENERATED_DIR}/calls_script_ids.h
                             ${CAPSULE_GENERATED_DIR}/calls_images.h

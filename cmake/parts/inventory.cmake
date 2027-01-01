@@ -12,7 +12,9 @@ set(CAPSULE_INVENTORY_SOURCES
    src/storage/storage_empty.cpp
    src/save/save.cpp
    src/script/script_items.cpp
+   src/script/script_items_bag.cpp
    src/script/script_boxes.cpp
+   src/script/script_boxes_store.cpp
    src/script/script_menu.cpp
    # C4: the Name op's kinds (the battle data's names)
    src/script/script_names.cpp
@@ -24,7 +26,9 @@ set(CAPSULE_INVENTORY_SOURCES
 # storage, the empty tables and the time of day): programs that build src/script/script.cpp themselves add these.
 set(CAPSULE_SCRIPT_ITEMS_SOURCES
    src/script/script_items.cpp
+   src/script/script_items_bag.cpp
    src/script/script_boxes.cpp
+   src/script/script_boxes_store.cpp
    src/script/script_menu.cpp
    src/script/script_names.cpp
    src/inventory/bag.cpp
@@ -53,6 +57,7 @@ set(CAPSULE_SCRIPT_ITEMS_SOURCES
    # C7: the party statements' port of a program without battle data, and the party stash
    src/script/script_party_none.cpp
    src/script/script_party_stash.cpp
+   src/script/script_party_stash_buffer.cpp
    # M6a K1: the Clock statements' port without the engine library's clocks
    src/script/script_clock_none.cpp
    # M6a K2: the Plot statements' port without the engine library's plots
