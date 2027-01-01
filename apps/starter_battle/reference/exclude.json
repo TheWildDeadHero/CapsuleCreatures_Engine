@@ -8,5 +8,475 @@
    "reason": "no compiler records it; the game's code does not call it"
   }
  ],
- "script_ops": []
+ "script_ops": [],
+ "effect_ops": [
+  {
+   "name": "Push32",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Dup",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Swap",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Mod",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Neg",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Abs",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Clamp",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "MulQ8",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Shl",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Pick",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Not",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Loop",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "ForEach",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Next",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Call",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Ret",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Rand",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "SideOn",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "SideOff",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "FieldOn",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "FieldOff",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Weather",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Switch",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Lock",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Unlock",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "UseMove",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "SetTarget",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Credit",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "SetItem",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "SetPassive",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "SetTypes",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Block",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Say",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Cue",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Ask",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Raise",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "ResetStages",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Delay",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Reward",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "EndBattle",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Teach",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "CallMove",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "DelayHit",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "Absorb",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "TransformsWith",
+   "reason": "no effect program uses it"
+  }
+ ],
+ "effect_refs": [
+  {
+   "name": "stat",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "stage",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "status_aux",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "word",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "type",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "passive",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "item",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "last_move",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "taken_amount",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "taken_from",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "taken_move",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "taken_category",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "taken_turn",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "position",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "side",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "party",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "species_field",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "can_switch",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "move_power",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "move_accuracy",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "move_priority",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "move_base",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "move_field",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "weather_id",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "weather_turns",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "field_turns",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "side_turns",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "side_layers",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "side_active",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "turn",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "hits",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "crit",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "battler",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "move",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "owner",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "acted",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "locked",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "move_cost",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "targeted_by",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "delayed_turns",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "human",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "unowned",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "gene",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "player_side",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "absorbed",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "field_effect_remaining",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "encounter_method",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "map_kind",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "caught",
+   "reason": "no effect program uses it"
+  }
+ ],
+ "effect_hooks": [
+  {
+   "name": "switch_out",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "faint",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "turn_start",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "used_move",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "before_accuracy",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "before_damage",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "after_hit",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "after_move",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "set_status",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "stage_change",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "update",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "order",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "side_residual",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "field_residual",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "use",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "target",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "try_switch",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "redirect",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "land",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "ai_score",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "weather_changed",
+   "reason": "no effect program uses it"
+  },
+  {
+   "name": "encounter_made",
+   "reason": "no effect program uses it"
+  }
+ ]
 }

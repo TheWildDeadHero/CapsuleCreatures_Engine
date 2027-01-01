@@ -6,6 +6,7 @@
 
 #include "capsule/battle/data.h"
 #include "capsule/battle/effect.h"
+#include "capsule/battle/effect_cuts.h"
 #include "capsule/battle/field_context.h"
 #include "capsule/battle/pipeline.h"
 #include "capsule/battle/ruleset.h"
@@ -1551,7 +1552,9 @@ Status Combination::run_logic()
    for (uint16_t k = 0; k < bank.owner_count && !refused; ++k)
    {
       const battle::effect::Owner& o = bank.owners[k];
-      if (o.kind != battle::effect::OwnerKind::Global || !battle::effect::has_hook(o, battle::effect::Hook::Combine))
+      // D-53: a build that leaves the hook out runs no combine handler (capsule/battle/effect_cuts.h)
+      if (!battle::effect::hook_kept(battle::effect::Hook::Combine) || o.kind != battle::effect::OwnerKind::Global ||
+          !battle::effect::has_hook(o, battle::effect::Hook::Combine))
       {
          continue;
       }

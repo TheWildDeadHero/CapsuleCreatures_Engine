@@ -362,7 +362,9 @@ bool lead_roll(uint16_t table, uint8_t method, rng::Stream& r, encounter::Result
    if (lead != kBench)
    {
       lead_level = static_cast<int32_t>(monster::get(g_attached.party->members[lead], monster::Role::Level));
-      if (!run_hook(effect::Hook::Encounter, lead, hook_lead_of(*g_attached.party), method, nullptr, plan, r))
+      // D-53: a hook this build leaves out runs nothing (the roll goes on unchanged)
+      if (hook_kept(effect::Hook::Encounter) &&
+          !run_hook(effect::Hook::Encounter, lead, hook_lead_of(*g_attached.party), method, nullptr, plan, r))
       {
          g_trace.end = EncounterEnd::Blocked;
          return false;
@@ -482,7 +484,8 @@ Made make_encounter(const encounter::Result& r, monster::Party& made, rng::Strea
          return Made::Battle;
       }
       EncounterPlan plan = neutral_plan();
-      if (!run_hook(effect::Hook::EncounterMade, lead, hook_lead, at.level, &made, plan, rng))
+      if (hook_kept(effect::Hook::EncounterMade) &&
+          !run_hook(effect::Hook::EncounterMade, lead, hook_lead, at.level, &made, plan, rng))
       {
          g_trace.end = EncounterEnd::Blocked;
          made.count = 0;

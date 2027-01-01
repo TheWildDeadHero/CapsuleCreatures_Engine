@@ -6,6 +6,7 @@
 
 #include "capsule/battle/battle.h"
 
+#include "capsule/battle/effect_cuts.h"
 #include "capsule/battle/pipeline.h"
 #include "capsule/battle/ruleset.h"
 #include "capsule/core/assert.h"
@@ -19,6 +20,11 @@ struct EncounterPlan;   // capsule/battle/encounter_lead.h (F1)
 /// Battle engine internals: what the src/battle modules share (see src/battle/internal.h).
 namespace capsule::battle::detail
 {
+
+// D-53: the effect VM's cut points (capsule/battle/effect_cuts.h): a hook's dispatch sites read hook_kept()
+using effect::hook_kept;
+using effect::op_cut;
+using effect::ref_cut;
 
 /// @name Value ranges
 ///@{

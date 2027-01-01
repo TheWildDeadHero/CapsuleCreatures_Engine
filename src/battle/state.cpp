@@ -346,7 +346,10 @@ void set_hp(State& s, uint8_t i, int32_t hp)
    // update reacts to HP changes, but not to the ones its own handlers make (the dispatch guard)
    if (b.hp > 0)
    {
-      hook_simple(s, effect::Hook::Update, i, kBench);
+      if constexpr (hook_kept(effect::Hook::Update))
+      {
+         hook_simple(s, effect::Hook::Update, i, kBench);
+      }
    }
 }
 

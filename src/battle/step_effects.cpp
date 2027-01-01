@@ -97,6 +97,10 @@ uint16_t item_owner(const monster::Record& rec)
 template <typename F>
 void for_each_step_owner(const monster::Record& rec, uint16_t species, F&& f)
 {
+   if constexpr (!hook_kept(effect::Hook::Steps))
+   {
+      return;   // D-53: a build that leaves the hook out runs no step handler
+   }
    const effect::Bank& bank = data().effects;
    constexpr effect::Hook kHook = effect::Hook::Steps;
    for (uint16_t k = 0; k < bank.owner_count; ++k)
@@ -197,6 +201,10 @@ bool run_member(const script::StepEffectInfo& info, uint8_t effect, uint8_t memb
 template <typename F>
 void for_each_hatch_owner(const monster::Record& rec, uint16_t species, F&& f)
 {
+   if constexpr (!hook_kept(effect::Hook::Hatch))
+   {
+      return;   // D-53: a build that leaves the hook out asks no hatch handler
+   }
    const effect::Bank& bank = data().effects;
    constexpr effect::Hook kHook = effect::Hook::Hatch;
    for (uint16_t k = 0; k < bank.owner_count; ++k)
