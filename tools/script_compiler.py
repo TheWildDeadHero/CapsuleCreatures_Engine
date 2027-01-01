@@ -643,9 +643,12 @@ MAP_REF_WORD = "map"
 BOXES_WORD = "boxes"
 ## C16: their kinds (capsule::script::BoxesOp, in order).
 BOXES_KINDS = VM.words("BoxesOp")
-## N2: the boxes' move search (`boxes find move <move> -> var(v);`) and its words.
-BOXES_FIND_MOVE = "find move"
-BOXES_FIND_WORD, BOXES_MOVE_WORD = BOXES_FIND_MOVE.split()
+## N2: the first word of the boxes' move search (`boxes find move <move> -> var(v);`).
+BOXES_FIND_WORD = "find"
+## N2: its second word.
+BOXES_MOVE_WORD = "move"
+## N2: its kind (both words, as BOXES_KINDS names it).
+BOXES_FIND_MOVE = f"{BOXES_FIND_WORD} {BOXES_MOVE_WORD}"
 ## The words after `boxes` that start one of its queries.
 BOXES_FIRST_WORDS = {k.split()[0] for k in BOXES_KINDS}
 ## M6a K2: the statement word of the plot statements (`plot <id> <kind> ...;`).
