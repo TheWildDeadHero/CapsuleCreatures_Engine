@@ -9,11 +9,11 @@
 ///   writes the party given to party::attach(); tests link their own.
 /// - namespace items: the bag the bag statements reach, the bag and shop
 ///   menus and the learn question of a move-teaching item; the engine's
-///   defaults (src/script/script_items.cpp) use the attached bag and the
+///   defaults (src/script/script_items.cpp, script_items_bag.cpp) use the attached bag and the
 ///   text box's choice menu; tests link their own.
 /// - namespace boxes: the storage boxes and party the box statements move
 ///   records between, and the boxes menu; the engine's defaults
-///   (src/script/script_boxes.cpp) use the attached storage and party.
+///   (src/script/script_boxes.cpp, script_boxes_store.cpp) use the attached storage and party.
 /// - namespace game: natives, the game's own actions (give an item, start a
 ///   battle, play a cutscene, ...). The engine's default
 ///   (src/script/script_game_default.cpp) knows none; a game builds its own
@@ -628,22 +628,57 @@ void attach(monster::Party* records);
 /// default works on that party).
 void heal();
 
-/// C7: keeps a copy of the party (Party Stash; the default: one party in its own buffer,
-/// src/script/script_party_stash.cpp, linked only when the game keeps the default).
+/// @name D-36 §3.3 N1: the record reads
+/// What the default searches (count(), find_move(), lead(), count_alive(), find_species(), member_field();
+/// src/script/script_party_find.cpp) read of a party. The defaults (src/script/script_party.cpp) ask the battle data
+/// and the egg rules; a game whose records mean something else defines the four and keeps the searches.
+///@{
+
+/// record_species()'s answer for a species the game does not know.
+inline constexpr uint16_t kNoRecordSpecies = 0xFFFF;
+
+/// Whether a party slot holds a member (the default: a slot below the party's count).
+/// @param p     the party
+/// @param slot  the slot, below monster::kMaxPartySize
+/// @return true when it does
+bool record_used(const monster::Party& p, int32_t slot);
+
+/// Whether a record is an egg (the default: combine::is_egg()).
+/// @param rec  the record
+/// @return true for an egg
+bool record_egg(const monster::Record& rec);
+
+/// The species scripts see in a record (the default: the species_key role's species index, an egg's too).
+/// @param rec  the record
+/// @return it, or kNoRecordSpecies
+uint16_t record_species(const monster::Record& rec);
+
+/// The value an empty move slot holds (the default: monster::kNoMove).
+/// @return it
+uint16_t empty_move();
+///@}
+
+/// D-36 §3.3 N1: where stash() keeps its copy (the default: a buffer of its own,
+/// src/script/script_party_stash_buffer.cpp, linked only when the game keeps the default).
+/// @param writing  stash() is about to write it (else restore() is about to read it)
+/// @return the copy, or nullptr when there is none to read
+monster::Party* stash_party(bool writing);
+
+/// C7: keeps a copy of the party (Party Stash; the default: in stash_party()).
 void stash();
 
 /// C7: puts the stashed party back (Party Restore; the default: nothing before a stash).
 void restore();
 
 /// C7: counts the party's members (Party Count).
-/// @param hatched  leave eggs out (the default: combine::is_egg())
+/// @param hatched  leave eggs out (the default: record_egg())
 /// @return how many
 int32_t count(bool hatched);
 
 /// C7: finds the first hatched member knowing a move (Party Find).
 /// @param move     move index
 /// @param slot     its slot, or the party's size (monster::kLayout.party_size) when none knows it
-/// @param species  its species (the default: its species_key role's species index), set when one is found
+/// @param species  its species (the default: record_species()), set when one is found
 /// @return true when one knows it
 bool find_move(uint16_t move, int32_t& slot, int32_t& species);
 
@@ -678,7 +713,7 @@ bool has_type(int32_t type);
 
 /// C13: one member's data (Member).
 /// @param slot   its party slot
-/// @param field  what: its species (the default: the species_key role's species, an egg's too), 1 for an egg, its
+/// @param field  what: its species (the default: record_species()), 1 for an egg, its
 ///               known moves, its friendship (the default: the layout's custom role `friendship`, 0 without one)
 /// @return it, 0 for an empty slot
 int32_t member_field(int32_t slot, MemberField field);
@@ -698,10 +733,10 @@ int32_t find_species(int32_t species);
 
 } // namespace capsule::script::party
 
-/// The bag, shops and move teaching from scripts. The engine's defaults
-/// (src/script/script_items.cpp) work on the bag given to attach() and show the menus in the text box through the
-/// port's choice menu; a game replaces any of them by defining it (link time). give(), take() and count() are
-/// weak, so a game with its own bag rules defines those three and keeps the default menus.
+/// The bag, shops and move teaching from scripts. The engine's defaults work on the bag given to attach()
+/// (src/script/script_items_bag.cpp) and show the menus in the text box through the port's choice menu
+/// (src/script/script_items.cpp); a game replaces any of them by defining it (link time). give(), take() and count()
+/// are weak, so a game with its own bag rules defines those three and keeps the default menus.
 namespace capsule::script::items
 {
 
@@ -741,8 +776,13 @@ bool room(uint16_t item, int32_t n);
 /// @return the pocket
 int32_t pocket(uint16_t item);
 
-/// C30: whether the player's PC item storage holds n of an item (ItemQuery Pc). The default answers false, as the
-/// engine keeps no PC storage of its own.
+/// D-36 §3.3 N1: the attached bag's pocket that is the player's PC item storage (a store: kPocketStore in
+/// capsule/inventory/data.h).
+/// @return its index (the default: inventory::kNoPocket, no PC storage)
+uint8_t pc_pocket();
+
+/// C30: whether the player's PC item storage holds n of an item (ItemQuery Pc). The default looks for one slot of
+/// pc_pocket() holding that many (not the slots' total), and answers false without one.
 /// @param item  item id
 /// @param n     how many
 /// @return true when it holds n
@@ -815,11 +855,11 @@ int32_t count();
 /// @return the count, 0 without storage
 int32_t hatched();
 
-/// C16: the free slots of the boxes (Boxes Free; src/script/script_boxes.cpp).
+/// C16: the free slots of the boxes (Boxes Free; src/script/script_boxes_store.cpp).
 /// @return the count, 0 without storage
 int32_t free();
 
-/// C16: the current box, the one a deposit tries first (Boxes Current; src/script/script_boxes.cpp).
+/// C16: the current box, the one a deposit tries first (Boxes Current; src/script/script_boxes_store.cpp).
 /// @return it, 0 without storage
 int32_t current();
 

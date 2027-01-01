@@ -3,8 +3,9 @@
 /// heal() has no maxima to fill and does nothing; count() counts every member of the party boxes::attach() gave
 /// (no eggs without battle data); find_move() finds nothing (no move table); C8's give() and give_egg() give
 /// nothing (no species data); C13: lead() is slot 0, count_alive() and has_type() find nothing and member_field()
-/// reads 0 (no species or eggs without battle data); C16: boxes::hatched() counts every boxed record. Weak (CAPSULE_WEAK), as the engine
-/// library's defaults (src/script/script_party.cpp), which programs with the battle modules link instead.
+/// reads 0 (no species or eggs without battle data); C16: boxes::hatched() counts every boxed record. Weak
+/// (CAPSULE_WEAK), as the engine library's defaults (src/script/script_party.cpp, script_party_find.cpp), which
+/// programs with the battle modules or records of their own link instead.
 #include "capsule/core/memory.h"
 #include "capsule/monster/monster.h"
 #include "capsule/script/ops.h"

@@ -1,10 +1,9 @@
 /// @file
-/// The engine's default items port (capsule/script/port.h namespace items, G2): the bag statements work on the
-/// bag given to attach(); the bag menu, shop list and learn question are the port's choice menu (the text box)
-/// with the items' names and counts or prices, a page at a time when they are longer than one menu (C6:
-/// capsule/script/menu.h). A game replaces any of them with its own screens by defining them. N1: give(), take() and
-/// count() are weak (CAPSULE_WEAK): a game with its own bag rules (pockets, stack limits) defines them and keeps the
-/// default menus; so are C7's room() and pocket().
+/// The engine's default item menus (capsule/script/port.h namespace items, G2): the bag menu, shop list and learn
+/// question are the port's choice menu (the text box) with the items' names and counts or prices, a page at a time
+/// when they are longer than one menu (C6: capsule/script/menu.h), over the bag given to attach(). A game replaces
+/// any of them with its own screens by defining them. The bag statements (give(), take(), count() and the queries)
+/// are in src/script/script_items_bag.cpp.
 #include "capsule/battle/battle.h"
 #include "capsule/battle/data.h"
 #include "capsule/core/memory.h"
@@ -41,7 +40,6 @@ enum class Menu : uint8_t
 /// The defaults' state.
 struct Port
 {
-   inventory::Bag* bag;                              ///< attach()'s bag.
    Menu menu;                                        ///< Open menu.
    uint8_t shop;                                     ///< Open shop.
    uint8_t member;                                   ///< The learn question's party member.
@@ -49,7 +47,7 @@ struct Port
    menu::Paged page;                                 ///< The open menu's pages (C6).
 };
 
-/// The state (one bag, one menu at a time; zero at start-up; EWRAM on the GBA: menus are not speed-critical).
+/// The state (one menu at a time; zero at start-up; EWRAM on the GBA: menus are not speed-critical).
 CAPSULE_EWRAM_BSS Port g;
 
 /// Copies a name into an option and appends a number after a gap.
@@ -99,10 +97,10 @@ const text::Code* item_name(uint16_t item)
 /// @return its slot, or nullptr past the end
 const inventory::BagSlot* bag_entry(int index)
 {
-   for (uint8_t p = 0; g.bag != nullptr && p < inventory::kInventory.pocket_count; ++p)
+   for (uint8_t p = 0; bag() != nullptr && p < inventory::kInventory.pocket_count; ++p)
    {
       int used = 0;
-      const inventory::BagSlot* s = inventory::pocket_slots(*g.bag, p, used);
+      const inventory::BagSlot* s = inventory::pocket_slots(*bag(), p, used);
       if (index < used)
       {
          return &s[index];
@@ -160,56 +158,13 @@ void learn_option(int index, text::Code* out)
 
 } // namespace
 
-void attach(inventory::Bag* bag)
-{
-   g.bag = bag;
-}
-
-inventory::Bag* bag()
-{
-   return g.bag;
-}
-
-CAPSULE_WEAK bool give(uint16_t item, int32_t n)
-{
-   return g.bag != nullptr && n > 0 && inventory::add(*g.bag, item, static_cast<uint32_t>(n));
-}
-
-CAPSULE_WEAK bool take(uint16_t item, int32_t n)
-{
-   return g.bag != nullptr && n > 0 && inventory::remove(*g.bag, item, static_cast<uint32_t>(n));
-}
-
-CAPSULE_WEAK int32_t count(uint16_t item)
-{
-   return g.bag != nullptr ? static_cast<int32_t>(inventory::count(*g.bag, item)) : 0;
-}
-
-CAPSULE_WEAK bool room(uint16_t item, int32_t n)
-{
-   return g.bag != nullptr && n >= 0 && inventory::room_for(*g.bag, item) >= static_cast<uint32_t>(n);
-}
-
-CAPSULE_WEAK int32_t pocket(uint16_t item)
-{
-   const inventory::ItemInfo* i = inventory::info(item);
-   return i != nullptr ? i->pocket : inventory::kNoPocket;
-}
-
-CAPSULE_WEAK bool in_pc(uint16_t item, int32_t n)
-{
-   (void)item;
-   (void)n;
-   return false;
-}
-
 void bag_open()
 {
    int total = 0;
-   for (uint8_t p = 0; g.bag != nullptr && p < inventory::kInventory.pocket_count; ++p)
+   for (uint8_t p = 0; bag() != nullptr && p < inventory::kInventory.pocket_count; ++p)
    {
       int used = 0;
-      (void)inventory::pocket_slots(*g.bag, p, used);
+      (void)inventory::pocket_slots(*bag(), p, used);
       total += used;
    }
    g.menu = total != 0 ? Menu::Bag : Menu::None;   // nothing to choose: bag_poll() answers "none" at once
