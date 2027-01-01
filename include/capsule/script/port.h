@@ -577,6 +577,12 @@ void counter(CounterOp op, uint8_t box, int32_t value, uint8_t x, uint8_t y, con
 /// @param stat    the scripts manifest's stats index (script_ids.h STAT_...)
 /// @param amount  what to add (the game keeps its own cap)
 void add_stat(uint8_t stat, int32_t amount);
+
+/// D-36 §3.3 N2: a game statistic's value (StatGet; weak: the default reads the engine's counter,
+/// capsule::stats::get(), at most INT32_MAX).
+/// @param stat  the manifest's stat (script_ids.h STAT_...)
+/// @return its value
+int32_t stat(uint8_t stat);
 ///@}
 
 } // namespace capsule::script::world
@@ -610,6 +616,16 @@ namespace capsule::script::party
 ///         does not hold
 int32_t role_get(uint8_t slot, uint8_t role, uint8_t element);
 
+/// D-36 §3.3 N2: some bits of an element of a party record's role (RoleBits): role_get() stops at INT32_MAX, so a role
+/// of 32 bits (a seed, an owner's id) is read in parts.
+/// @param slot     party slot
+/// @param role     the role
+/// @param element  element index
+/// @param first    the lowest bit read
+/// @param count    how many bits (1 to 31)
+/// @return their value; 0 for an empty slot or a role the layout does not hold
+int32_t role_bits(uint8_t slot, uint8_t role, uint8_t element, uint8_t first, uint8_t count);
+
 /// Writes an element of a party record's role (truncated to the role's width; negative values write 0).
 /// Does nothing for an empty slot or a role the layout does not hold.
 /// @param slot     party slot
@@ -631,7 +647,7 @@ void heal();
 /// @name D-36 §3.3 N1: the record reads
 /// What the default searches (count(), find_move(), lead(), count_alive(), find_species(), member_field();
 /// src/script/script_party_find.cpp) read of a party. The defaults (src/script/script_party.cpp) ask the battle data
-/// and the egg rules; a game whose records mean something else defines the four and keeps the searches.
+/// and the egg rules; a game whose records mean something else defines the five and keeps the searches.
 ///@{
 
 /// record_species()'s answer for a species the game does not know.
@@ -652,6 +668,11 @@ bool record_egg(const monster::Record& rec);
 /// @param rec  the record
 /// @return it, or kNoRecordSpecies
 uint16_t record_species(const monster::Record& rec);
+
+/// Whose a record is (`member <slot> owner`; the default: the player's, as the engine keeps no player's name).
+/// @param rec  the record
+/// @return it
+MemberOwner record_owner(const monster::Record& rec);
 
 /// The value an empty move slot holds (the default: monster::kNoMove).
 /// @return it
@@ -717,6 +738,12 @@ bool has_type(int32_t type);
 ///               known moves, its friendship (the default: the layout's custom role `friendship`, 0 without one)
 /// @return it, 0 for an empty slot
 int32_t member_field(int32_t slot, MemberField field);
+
+/// D-36 §3.3 N2: a member forgets the move in a slot (Party Forget): the later ones move up, each with its points and
+/// raises (the default: the Moves, Pp and PpUps roles), and the last slot is empty.
+/// @param slot       its party slot (nothing for an unused one)
+/// @param move_slot  the move slot (nothing past the last)
+void forget_move(int32_t slot, int32_t move_slot);
 
 /// C15: a field of a party member's record by the game's id (Member Data: `member <slot> data <id>`). The engine
 /// library's default reads id as a monster role id (capsule/monster/monster.h RoleId, element 0); a game whose
@@ -846,14 +873,28 @@ monster::Party* party();
 /// @return it, or nullptr
 storage::Storage* attached();
 
+/// D-36 §3.3 N1, N2: whether a storage slot holds a record, which the queries below ask (the default: storage::used();
+/// a game whose code writes its slots in place, without the storage's used marks, answers from the slot itself).
+/// @param st    the storage
+/// @param slot  the slot
+/// @return true when it does
+bool slot_used(const storage::Storage& st, int slot);
+
 /// Records the boxes hold (BoxCount; C16: weak, as the queries below).
 /// @return the count
 int32_t count();
 
 /// C16: the boxed records that are not eggs (Boxes Hatched). The engine library's default reads the attached
-/// storage (src/script/script_party.cpp: eggs need the battle data); without battle data every record counts.
+/// storage (src/script/script_boxes_find.cpp, through party::record_egg()); a program without records' meanings
+/// counts every one (src/script/script_party_none.cpp).
 /// @return the count, 0 without storage
 int32_t hatched();
+
+/// D-36 §3.3 N2: whether a boxed record that is not an egg knows a move (Boxes FindMove;
+/// src/script/script_boxes_find.cpp).
+/// @param move  the move
+/// @return true when one does
+bool find_move(uint16_t move);
 
 /// C16: the free slots of the boxes (Boxes Free; src/script/script_boxes_store.cpp).
 /// @return the count, 0 without storage

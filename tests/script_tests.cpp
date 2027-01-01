@@ -1197,6 +1197,15 @@ void add_stat(uint8_t stat, int32_t amount)
    std::snprintf(b, sizeof b, "stat %u %d;", static_cast<unsigned>(stat), static_cast<int>(amount));
    log(b);
 }
+constexpr int32_t kStubStat = 70;   ///< N2: the stub's statistics: this, and the stat's index.
+
+/// N2: a game statistic the port holds.
+/// @param stat  the statistic
+/// @return kStubStat + its index
+int32_t stat(uint8_t stat)
+{
+   return kStubStat + stat;
+}
 /// Records an override set's apply or clear.
 /// @param set    the set
 /// @param apply  applied
@@ -1452,6 +1461,28 @@ int32_t give(uint16_t species, uint8_t level, uint16_t item)
                  static_cast<unsigned>(item));
    party_log(b);
    return script::kGivenBoxes;
+}
+
+/// N2: what role_bits() answers: its first bit and count.
+constexpr int32_t kStubBitsScale = 10;
+
+/// N2: the bits asked for, whatever the role.
+/// @param first  the first bit
+/// @param count  how many
+/// @return first * kStubBitsScale + count
+int32_t role_bits(uint8_t, uint8_t, uint8_t, uint8_t first, uint8_t count)
+{
+   return first * kStubBitsScale + count;
+}
+
+/// N2: records a forgotten move.
+/// @param slot       the member
+/// @param move_slot  the move slot
+void forget_move(int32_t slot, int32_t move_slot)
+{
+   char b[24];
+   std::snprintf(b, sizeof b, "forget %d %d;", static_cast<int>(slot), static_cast<int>(move_slot));
+   party_log(b);
 }
 
 /// C8: records an egg; it joins the party.
@@ -1802,6 +1833,14 @@ int32_t free()
 int32_t current()
 {
    return kStubCurrent;
+}
+
+/// N2: a boxed record knows kStubKnownMove.
+/// @param move  the move
+/// @return whether it is that one
+bool find_move(uint16_t move)
+{
+   return move == kStubKnownMove;
 }
 
 /// @param member  a member below kStubMembers goes in
@@ -3215,6 +3254,30 @@ void test_boxes_queries()
    CHECK(script::var(VAR_ANSWER) == kStubCurrent);
 }
 
+/// D-36 §3.3 N2: a role's bits, a held statistic and one bound to a variable, the boxes' move search (found, not
+/// found), a member's owner, a forgotten move.
+void test_record_queries()
+{
+   script::clear_all();
+   g_party_log[0] = '\0';
+   script::Context c{};
+   script::start(c, SCRIPT_RECORD_QUERIES);
+   CHECK(run(c) == 0);
+   constexpr int32_t kFirst = 16;
+   constexpr int32_t kCount = 8;
+   CHECK(script::var(VAR_V8) == kFirst * script::party::kStubBitsScale + kCount);
+   CHECK(script::var(VAR_V16) == script::world::kStubStat + STAT_VISITS);
+   CHECK(script::var(VAR_ANSWER) == 1);
+   CHECK(std::strcmp(g_party_log, "forget 2 1;") == 0);
+   script::start(c, SCRIPT_RECORD_ANSWERS);
+   CHECK(run(c) == 0);
+   constexpr int32_t kSteps = 41;   // what the script gives the variable `steps` is bound to
+   CHECK(script::var(VAR_ANSWER) == kSteps);
+   CHECK(script::var(VAR_V8) ==
+         script::party::kStubFieldScale + static_cast<int32_t>(script::MemberField::Owner));
+   CHECK(script::var(VAR_V16) == 0);
+}
+
 /// C7: the item queries: room for 5 more (1) and for 200 more (0) of an item, an item's pocket.
 void test_item_queries()
 {
@@ -3500,6 +3563,7 @@ int main()
    test_party_members();
    test_member_data();
    test_boxes_queries();
+   test_record_queries();
    test_respawn_vehicle();
    test_text_buffers();
    test_dex_queries();

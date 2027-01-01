@@ -28,22 +28,7 @@ namespace
 capsule::monster::Party g_party{};      ///< The party the defaults work on.
 capsule::storage::Buffer<battle_ids::STORAGE_BYTES, battle_ids::STORAGE_USED_BYTES> g_box_bytes{};   ///< The boxes' bytes.
 capsule::storage::Storage g_boxes = capsule::storage::view(g_box_bytes);   ///< Its boxes.
-capsule::storage::Storage* g_attached = &g_boxes;   ///< The boxes the defaults see (nullptr: none).
 } // namespace
-
-/// The box statements' accessors, as script_boxes.cpp's attach() would give them (that file needs the whole VM).
-namespace capsule::script::boxes
-{
-monster::Party* party()
-{
-   return &g_party;
-}
-
-storage::Storage* attached()
-{
-   return g_attached;
-}
-} // namespace capsule::script::boxes
 
 namespace
 {
@@ -78,7 +63,7 @@ void test_give()
 {
    g_party = monster::Party{};
    storage::clear(g_boxes);
-   g_attached = &g_boxes;
+   script::boxes::attach(&g_boxes, &g_party);
    for (int i = 0; i < monster::kLayout.party_size; ++i)
    {
       CHECK(script::party::give(kGiven, kLevel, 0) == script::kGivenParty);
@@ -88,7 +73,7 @@ void test_give()
    CHECK(storage::count(g_boxes) == 1);
    CHECK(script::party::give_egg(kGiven) == script::kGivenBoxes);
    CHECK(script::boxes::hatched() == 1);   // C16: the egg left out
-   g_attached = nullptr;
+   script::boxes::attach(nullptr, &g_party);
    CHECK(script::boxes::hatched() == 0);   // no boxes
    CHECK(script::party::give(kGiven, kLevel, 0) == script::kGivenNone);
    CHECK(script::party::give_egg(kGiven) == script::kGivenNone);   // nowhere for it either
@@ -98,7 +83,7 @@ void test_give()
 void test_egg()
 {
    g_party = monster::Party{};
-   g_attached = &g_boxes;
+   script::boxes::attach(&g_boxes, &g_party);
    CHECK(script::party::give(kGiven, kLevel, 0) == script::kGivenParty);
    CHECK(script::party::give_egg(kGiven) == script::kGivenParty);
    CHECK(script::party::count(false) == 2 && script::party::count(true) == 1);
@@ -108,7 +93,7 @@ void test_egg()
 void test_queries()
 {
    g_party = monster::Party{};
-   g_attached = &g_boxes;
+   script::boxes::attach(&g_boxes, &g_party);
    CHECK(script::party::give(kGiven, kLevel, 0) == script::kGivenParty);
    CHECK(script::party::count(false) == 1 && script::party::count(true) == 1);
    int32_t slot = -1;
@@ -133,7 +118,7 @@ void test_queries()
 void test_stash()
 {
    g_party = monster::Party{};
-   g_attached = &g_boxes;
+   script::boxes::attach(&g_boxes, &g_party);
    CHECK(script::party::give(kGiven, kLevel, 0) == script::kGivenParty);
    script::party::restore();
    CHECK(g_party.count == 1);   // no copy yet: the party stays

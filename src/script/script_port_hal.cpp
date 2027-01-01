@@ -619,6 +619,26 @@ int32_t role_get(uint8_t slot, uint8_t role, uint8_t element)
    }
 }
 
+int32_t role_bits(uint8_t slot, uint8_t role, uint8_t element, uint8_t first, uint8_t count)
+{
+   const monster::Record* rec = record_of(slot);
+   if constexpr (exclude::kMonster)
+   {
+      return 0;   // D-36 package 3: as role_get()
+   }
+   else
+   {
+      constexpr uint8_t kMostBits = 31;    // a signed 32-bit script value holds no more
+      constexpr uint8_t kRoleBits = 32;    // the widest role
+      if (rec == nullptr || first >= kRoleBits || count == 0 || count > kMostBits)
+      {
+         return 0;
+      }
+      const uint32_t mask = (uint32_t{1} << count) - 1;
+      return static_cast<int32_t>((monster::get(*rec, role, element) >> first) & mask);
+   }
+}
+
 void role_set(uint8_t slot, uint8_t role, uint8_t element, int32_t value)
 {
    monster::Record* rec = record_of(slot);

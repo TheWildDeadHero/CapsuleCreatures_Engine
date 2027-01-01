@@ -1,9 +1,9 @@
 /// @file
 /// C7: the engine's default party statements that need the battle data (capsule/script/port.h namespace party:
-/// heal(); C8: give(), give_egg(); C13: has_type(); C15: member_data(); C16: boxes::hatched()) over the party the
-/// box statements were given, and the record reads the searches share (D-36 §3.3 N1: record_used(), record_egg(),
-/// record_species(), empty_move(); the searches: src/script/script_party_find.cpp). Weak (CAPSULE_WEAK): a game that
-/// keeps its own party defines them. The stash is in src/script/script_party_stash.cpp.
+/// heal(); C8: give(), give_egg(); C13: has_type(); C15: member_data()) over the party the box statements were given,
+/// and the record reads the searches share (D-36 §3.3 N1: record_used(), record_egg(), record_species(),
+/// record_owner(), empty_move(); the searches: src/script/script_party_find.cpp, script_boxes_find.cpp). Weak
+/// (CAPSULE_WEAK): a game that keeps its own party defines them. The stash is in src/script/script_party_stash.cpp.
 #include "capsule/battle/battle.h"
 #include "capsule/battle/data.h"
 #include "capsule/combine/data.h"
@@ -74,6 +74,12 @@ CAPSULE_WEAK bool record_egg(const monster::Record& rec)
 CAPSULE_WEAK uint16_t record_species(const monster::Record& rec)
 {
    return species_of(rec);
+}
+
+CAPSULE_WEAK MemberOwner record_owner(const monster::Record& rec)
+{
+   (void)rec;
+   return MemberOwner::Player;   // N2: the engine keeps no player's name to compare
 }
 
 CAPSULE_WEAK uint16_t empty_move()
@@ -147,24 +153,3 @@ CAPSULE_WEAK int32_t member_data(int32_t slot, int32_t id)
 }
 
 } // namespace capsule::script::party
-
-namespace capsule::script::boxes
-{
-
-CAPSULE_WEAK int32_t hatched()
-{
-   // C16: here rather than in src/script/script_boxes_store.cpp, as eggs need the battle data
-   const storage::Storage* st = attached();
-   int32_t n = 0;
-   for (int slot = 0; st != nullptr && slot < storage::slot_count(); ++slot)
-   {
-      monster::Record rec{};
-      if (storage::read(*st, slot, rec) && !combine::is_egg(rec))
-      {
-         ++n;
-      }
-   }
-   return n;
-}
-
-} // namespace capsule::script::boxes

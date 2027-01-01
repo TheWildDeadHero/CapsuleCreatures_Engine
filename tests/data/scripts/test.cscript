@@ -526,6 +526,18 @@ script story_queries {
     item_pc(3, 2) -> var(v8);
     item_pc(3, 9) -> var(answer);
 }
+script record_queries {
+    role_get(1, seed) bits 16 8 -> var(v8);
+    stat get visits -> var(v16);
+    boxes find move 33 -> var(answer);
+    party forget 2 1;
+}
+script record_answers {
+    var(v16) = 41;
+    stat get steps -> var(answer);
+    member 1 owner -> var(v8);
+    boxes find move 34 -> var(v16);
+}
 script lone_battle {
     battle unowned 25 5 -> var(answer);
     battle scripted 3;

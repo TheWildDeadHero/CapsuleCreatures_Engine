@@ -94,7 +94,8 @@ target_include_directories(capsule_nursery_tests PRIVATE ${CAPSULE_GENERATED_DIR
 capsule_battle_test(script_party_defaults_tests ${CAPSULE_ROOT}/tests/data/combine/battle.json
                     SOURCES tests/script_party_defaults_tests.cpp src/script/script_party.cpp
                             src/script/script_party_find.cpp src/script/script_party_stash.cpp
-                            src/script/script_party_stash_buffer.cpp
+                            src/script/script_party_stash_buffer.cpp src/script/script_boxes_find.cpp
+                            src/script/script_boxes_store.cpp
                     DIR script_party_defaults)
 add_test(NAME battle_nursery_tests
          COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_battle_nursery.py)

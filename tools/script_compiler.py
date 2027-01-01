@@ -5,7 +5,7 @@ script bank (capsule::script::kBank, B-1, B-2, B-4).
     script_compiler.py <scripts.json> <out.cpp> [--ids <script_ids.h>]
                        [--depfile <out.d>] [--debug-names] [--code-page <page.json>]
                        [--usage <usage/GAME/scripts.json>] [--exclude <exclude.json>]
-                       [--bestiary <bestiary.json>]
+                       [--bestiary <bestiary.json>] [--record-layout <layout.json>]
 
 The manifest names the sources and the build settings:
 
@@ -88,6 +88,13 @@ compile emitted, the natives its scripts call and the move routes' steps
 
 --exclude reads the game's exclusion manifest (capsule.exclude/1, tools/usage_exclude.py):
 an opcode it leaves out is an error at the statement that emits it.
+
+D-36 §3.3 N2, the record's roles in a game without battle data: the manifest's
+"record_layout" (relative to it) names the capsule.record-layout/1 file whose
+roles role_get / role_set may name; a game with battle data takes them from
+"battle". --record-layout is the layout the game is built with (capsule_game()
+passes the project's "monster_layout"): used when the manifest names none, else
+the two must be the same layout.
 
 D-52, the bestiary's names: --bestiary (capsule_game() passes the project's
 "bestiary"), else the manifest's "bestiary" (relative to it), names the game's
@@ -276,7 +283,9 @@ capsule::battle::Outcome (1 won, 2 lost, 3 drew, 4 ran, 5 recruited).
 `role_set(<slot>, <role>[, <element>], <value>);` (a party record's role:
 slot and element are operands, the role a role name or ID, element 0 when
 left out; the record's value clamps to the variable's range, a written value
-is truncated to the role's width), the map object
+is truncated to the role's width; `role_get(...) bits <first> <count> ->
+var(v);` reads that many of its bits, from bit first on: the only way to read
+all of a 32-bit role), the map object
 commands (B-21) `move <obj> down|up|left|right [<steps>];` (waits until it
 stands; `... [<steps>] checked [-> var(ok)];` walks only when the
 field's movement rules allow every step: terrain, elevation, the walker's
@@ -581,6 +590,8 @@ PARTY_ALIVE_WORD, PARTY_EXCEPT_WORD, PARTY_HAS_WORD, PARTY_TYPE_WORD = "alive", 
 PARTY_COUNT_ALIVE, PARTY_HAS_TYPE = "count alive", "has type"
 ## C15: the species search's kind (`party find species <species> -> var(slot);`).
 PARTY_FIND_SPECIES = "find species"
+## N2: a member forgets a move (`party forget <slot> <move slot>;`).
+PARTY_FORGET = "forget"
 ## C13: the first words of the party kinds (`has type` starts with `has`).
 PARTY_FIRST_WORDS = {k.split()[0] for k in PARTY_KINDS}
 ## C13: `party count alive`'s slot when it leaves no member out (capsule::script::kNoMember).
@@ -632,6 +643,14 @@ MAP_REF_WORD = "map"
 BOXES_WORD = "boxes"
 ## C16: their kinds (capsule::script::BoxesOp, in order).
 BOXES_KINDS = VM.words("BoxesOp")
+## N2: the first word of the boxes' move search (`boxes find move <move> -> var(v);`).
+BOXES_FIND_WORD = "find"
+## N2: its second word.
+BOXES_MOVE_WORD = "move"
+## N2: its kind (both words, as BOXES_KINDS names it).
+BOXES_FIND_MOVE = f"{BOXES_FIND_WORD} {BOXES_MOVE_WORD}"
+## The words after `boxes` that start one of its queries.
+BOXES_FIRST_WORDS = {k.split()[0] for k in BOXES_KINDS}
 ## M6a K2: the statement word of the plot statements (`plot <id> <kind> ...;`).
 PLOT_WORD = "plot"
 ## M6a K2: their kinds (capsule::script::PlotOp, in order).
@@ -822,6 +841,8 @@ STAT_KEY_KIND = "stat"
 STAT_HELD = 1
 ## C6: the stat statement's only kind.
 STAT_ADD_WORD = "add"
+## N2: the word after `stat` that reads one (`stat get <name> -> var(v);`).
+STAT_GET_WORD = "get"
 ## C4: the name statement's sources (capsule::script::NameSource, in order).
 NAME_SOURCES = VM.words("NameSource")
 ## C4: the engine's name kinds (capsule::script::NameKind, in order; a manifest's own follow).
@@ -951,6 +972,8 @@ MAX_CUSTOM_ROLES = 32
 ROLE_GET_TAIL, ROLE_SET_TAIL = 1, 2
 ## Highest element index of a role statement (an 8-bit operand in the VM).
 MAX_ROLE_ELEMENT = 255
+## N2: the word before role_get's bits, the widest role, and the most bits read at once (a variable's value is signed).
+ROLE_BITS_WORD, MAX_ROLE_WIDTH, MAX_ROLE_BITS = "bits", 32, 31
 ## Highest value a variable holds (role values above it clamp).
 MAX_VAR_VALUE = 2**31 - 1
 ## Digits of the largest variable value (2**31 - 1): the most a variable placeholder prints.
@@ -1091,6 +1114,25 @@ def load_record_layout(path: str | PathLike[str], deps: list[str] | None = None)
                             len(stats) if isinstance(stats, list) else DEFAULT_STAT_COUNT, limits["max_party_size"])
    except ManifestError as e:
       raise ScriptError(str(e)) from None
+
+
+def load_layout_file(path: str | PathLike[str], deps: list[str] | None = None) -> dict[str, Any]:
+   """!D-36 §3.3 N2: the record layout of a project without battle data (tools/layout_compiler.py), checked against
+   the most generous platform limits (the layout's own compile checks the target's).
+   @param path  the capsule.record-layout/1 file
+   @param deps  list collecting the files read, or None
+   @return compile_layout() result
+   @throws ScriptError when it cannot be read or is invalid
+   """
+   import layout_compiler
+   from battlec.common import ManifestError
+   try:
+      layout = layout_compiler.compile_file(Path(path), "default")
+   except ManifestError as e:
+      raise ScriptError(str(e)) from None
+   if deps is not None:
+      deps.append(str(path))
+   return layout
 
 
 def load_inventory_names(path: str | PathLike[str]) -> tuple[list[str], list[str]]:
@@ -1580,6 +1622,8 @@ def load_placeholders(path: str | PathLike[str] | None,
    layout = None
    if isinstance(manifest.get("battle"), str):
       layout = load_record_layout(Path(path).parent / manifest["battle"])
+   elif isinstance(manifest.get("record_layout"), str):
+      layout = load_layout_file(Path(path).parent / manifest["record_layout"])
    return FieldPlaceholders(manifest, codepage, layout)
 
 
@@ -2147,7 +2191,8 @@ class Parser:
 
    def party_statement(self, t: Token) -> Node:
       """!C7: `party heal|stash|restore;`, `party count [hatched] -> var(v);`,
-      `party find move <move> -> var(slot) [species var(s)];` (C15: `party find species <species> -> var(slot);`).
+      `party find move <move> -> var(slot) [species var(s)];` (C15: `party find species <species> -> var(slot);`;
+      N2: `party forget <slot> <move slot>;`).
       @param t  the statement's first token
       @return the node
       """
@@ -2179,6 +2224,8 @@ class Parser:
          if kind == "give":
             level = self.operand()
             item = self.operand() if self.accept(PARTY_ITEM_WORD) else None
+      if kind == PARTY_FORGET:   # N2: the member, the move slot
+         given, move = self.operand(), self.operand()
       if kind in ("count", "find", "give", PARTY_GIVE_EGG, "lead", PARTY_COUNT_ALIVE, PARTY_HAS_TYPE,
                   PARTY_FIND_SPECIES):
          self.expect("->")
@@ -2534,13 +2581,17 @@ class Parser:
          result = self.var_ref().text
          self.expect(";")
          return Node("save", t, result=result)
-      if self.at(BOXES_WORD) and nxt.text in BOXES_KINDS:   # C16: `boxes hatched|free|current -> var(v);`
+      if self.at(BOXES_WORD) and nxt.text in BOXES_FIRST_WORDS:   # C16: `boxes hatched|free|current -> var(v);`
          self.take()
          kind = self.take().text
+         move = None
+         if kind == BOXES_FIND_WORD:   # N2: `boxes find move <move> -> var(v);`
+            self.expect(BOXES_MOVE_WORD)
+            kind, move = BOXES_FIND_MOVE, self.operand()
          self.expect("->")
          result = self.var_ref().text
          self.expect(";")
-         return Node("boxes", t, kind=kind, result=result)
+         return Node("boxes", t, kind=kind, result=result, move=move)
       if self.at(PLOT_WORD) and nxt.text == PLOT_AT:   # M6a K3: `plot at <object> -> var(id);`
          self.take()
          self.take()
@@ -3067,10 +3118,14 @@ class Parser:
                              else "role_set takes (slot, role, [element,] value)", t)
          element = rest[0] if len(rest) == most else Node("num", t, value=0)
          if kind == "role_get":
+            bits = None
+            if self.accept(ROLE_BITS_WORD):   # N2: some of its bits
+               bits = (self.number()[0], self.number()[0])
             self.expect("->")
             n = self.var_ref()
             self.expect(";")
-            return Node("role_get", t, slot=slot, role=role, role_name=role_name, element=element, name=n.text)
+            return Node("role_get", t, slot=slot, role=role, role_name=role_name, element=element, name=n.text,
+                        bits=bits)
          self.expect(";")
          return Node("role_set", t, slot=slot, role=role, role_name=role_name, element=element, value=rest[-1])
       if self.accept("vehicle"):
@@ -3199,6 +3254,14 @@ class Parser:
             at = (x, y)
          self.expect(";")
          return Node("counter", t, kind=kind, box=box.text, at=at)
+      if w == "stat" and self.accept(STAT_GET_WORD):   # N2: read a game statistic
+         stat = self.take()
+         if stat.kind != "name":
+            raise self.error(f"stat get: expected a game statistic's name, found {stat.text or 'end of file'!r}")
+         self.expect("->")
+         result = self.var_ref().text
+         self.expect(";")
+         return Node("stat_get", t, stat=stat.text, result=result)
       if w == "stat":   # C6: add to a game statistic
          self.expect(STAT_ADD_WORD)
          stat = self.take()   # a stat may be named by a keyword too (steps)
@@ -3449,6 +3512,8 @@ class Compiler:
       self.vehicle_names = None
       ## The game's record layout (the manifest's "battle"; load_record_layout()), or None: registry roles only.
       self.record_layout = None
+      ## N2: the layout file the game is built with (compile_file(), --record-layout), or None: the manifest's alone.
+      self.record_layout_path = None
       ## The battle manifest's (item names, shop names) for the bag statements, or None without a battle.
       self.inventory_names = None
       ## The battle manifest's timed field effects (F1; load_field_effects()): empty without a battle.
@@ -3586,7 +3651,7 @@ class Compiler:
       m = {k: v for k, v in self.manifest.items() if k != "editor"}
       allowed = {"schema", "sources", "game", "games", "stack_depth", "assets", "world", "placeholders", "terms",
                  "battle", save_shape.HISTORY_KEY, "object_base", "warn_unused", "glitches", "vm", "name_kinds",
-                 "counters", "stats", "stats_port", "bestiary"}
+                 "counters", "stats", "stats_port", "bestiary", "record_layout"}
       for k in m:
          if k not in allowed:
             raise ScriptError(f"unknown manifest key {k!r}")
@@ -3629,6 +3694,8 @@ class Compiler:
       if m.get("battle") is not None:
          if not isinstance(m["battle"], str):
             raise ScriptError("battle must name the game's battle manifest")
+         if self.record_layout_path is not None or m.get("record_layout") is not None:
+            raise ScriptError("a record layout is for a game without battle data: this manifest names \"battle\"")
          self.record_layout = load_record_layout(self.base / m["battle"], self.deps)
          self.inventory_names = load_inventory_names(self.base / m["battle"])
          self.field_effects = load_field_effects(self.base / m["battle"])
@@ -3647,6 +3714,8 @@ class Compiler:
          self.deps.append(str(bestiary))
       self.field_action_file = f"{m.get('battle') or m.get('world')}: field_actions / flight_points"
       self.combine_file = f"{m.get('battle')}: combine_methods"
+      if self.record_layout is None:
+         self.record_layout = self.project_layout(m)   # N2: no battle data
       self.field = FieldPlaceholders(m, self.codepage, self.record_layout)
       # The save history (recorded save shapes; tools/save_shape.py), when the file exists
       if m.get(save_shape.HISTORY_KEY) is not None and not isinstance(m[save_shape.HISTORY_KEY], str):
@@ -4585,6 +4654,9 @@ class Compiler:
             e.u16(self.var_id(s["result"], s))
             e.u16(self.var_id(s["species"], s) if s["species"] is not None else NO_VAR)
             self.emit_operand(e, s["move"])
+         elif s["kind"] == PARTY_FORGET:   # N2: the member, the move slot
+            self.emit_operand(e, s["given"])
+            self.emit_operand(e, s["move"])
          elif s["kind"] in ("give", PARTY_GIVE_EGG):   # C8: the result, the species, [the level, the item]
             e.u16(self.var_id(s["result"], s))
             self.emit_operand(e, s["given"])
@@ -4696,6 +4768,23 @@ class Compiler:
          if element is not None and not 0 <= element < count:
             self.err(f"{k}: element {element} does not exist (0-{count - 1})", s)
          hi = min((1 << shape[0]) - 1, MAX_VAR_VALUE) if shape is not None else MAX_VAR_VALUE
+         if k == "role_get" and s["bits"] is not None:   # N2: some of its bits
+            first, count_bits = s["bits"]
+            width = shape[0] if shape is not None else MAX_ROLE_WIDTH
+            if not 1 <= count_bits <= MAX_ROLE_BITS or not 0 <= first <= width - count_bits:
+               self.err(f"role_get: bits {first} {count_bits} do not fit the role ({width} bits, at most "
+                        f"{MAX_ROLE_BITS} at once)", s)
+               return True
+            vid = self.var_id(s["name"], s)
+            self.check_span(s["name"], s, 0, (1 << count_bits) - 1, f"role_get of {count_bits} bits")
+            e.op("RoleBits")
+            e.u16(vid)
+            self.emit_operand(e, s["slot"])
+            e.u8(rid)
+            self.emit_operand(e, s["element"])
+            e.u8(first)
+            e.u8(count_bits)
+            return True
          if k == "role_get":
             vid = self.var_id(s["name"], s)
             self.check_span(s["name"], s, 0, hi, f"role_get of a {shape[0]}-bit role" if shape else "role_get")
@@ -4803,6 +4892,8 @@ class Compiler:
          e.op("Boxes")
          e.u8(BOXES_KINDS.index(s["kind"]))
          e.u16(self.var_id(s["result"], s))
+         if s["move"] is not None:   # N2: the move looked for
+            self.emit_operand(e, s["move"])
          return True
       if k == "plot":   # M6a K2: the kind, [the result], the plot, [the crop]
          e.op("Plot")
@@ -5087,6 +5178,20 @@ class Compiler:
             label = dict(s)   # an inline text at the statement's position (its errors point there)
             label.update(k="inline", text=c["label"])
             self.emit_text(e, label)
+         return True
+      if k == "stat_get":   # N2: a statistic's value
+         if s["stat"] not in self.stats:
+            self.err(f"stat: {s['stat']!r} is no statistic of the manifest's stats", s)
+            return True
+         var = self.stats[s["stat"]]
+         if var is not None:   # bound to a variable: a copy
+            e.op("SetVar")
+            e.u16(self.var_id(s["result"], s))
+            self.emit_operand(e, Node("varop", Token("name", var, s["line"], s["col"]), name=var))
+         else:   # held without a variable: world::stat()
+            e.op("StatGet")
+            e.u8(list(self.stats).index(s["stat"]))
+            e.u16(self.var_id(s["result"], s))
          return True
       if k == "stat":
          if s["stat"] not in self.stats:
@@ -5415,6 +5520,23 @@ class Compiler:
       if kind == CONTACT_CALL_KIND:
          e.u16(self.var_id(s["money"], s) if s["money"] is not None else NO_VAR)
       e.u16(self.var_id(s["result"], s))
+
+   def project_layout(self, m: Mapping[str, Any]) -> dict[str, Any] | None:
+      """!N2: the record layout of a game without battle data: the manifest's "record_layout", checked against the
+      layout the game is built with (--record-layout), or that one alone.
+      @param m  the manifest
+      @return the layout, or None without either
+      @throws ScriptError when a file is no layout, or the two differ
+      """
+      named = m.get("record_layout")
+      if named is not None and not isinstance(named, str):
+         raise ScriptError("record_layout must name the game's record layout file")
+      own = load_layout_file(self.base / named, self.deps) if named is not None else None
+      built = load_layout_file(self.record_layout_path, self.deps) if self.record_layout_path is not None else None
+      if own is not None and built is not None and own["hash"] != built["hash"]:
+         raise ScriptError(f"record_layout {named} is not the layout the game is built with "
+                           f"({self.record_layout_path}): imported or copied before it changed")
+      return own if own is not None else built
 
    def role_ref(self, s: Node) -> tuple[int, tuple[int, int] | None]:
       """!The role a role statement names: a role name, a constant, or a role ID.
@@ -6352,7 +6474,8 @@ def load_world_uses(path: str | PathLike[str]) -> tuple[set[tuple[str, str]], li
 
 def compile_file(path: str | PathLike[str], sources: Mapping[str, str] | None = None, *,
                  codepage: text_encoder.CodePage = text_encoder.DEFAULT,
-                 excluded_ops: Collection[str] = (), bestiary: str | PathLike[str] | None = None) -> Compiler:
+                 excluded_ops: Collection[str] = (), bestiary: str | PathLike[str] | None = None,
+                 record_layout: str | PathLike[str] | None = None) -> Compiler:
    """!Compiles a manifest file (the editor's entry point).
    @param path      manifest path
    @param sources   {relative path: text} overriding files, or None
@@ -6360,6 +6483,8 @@ def compile_file(path: str | PathLike[str], sources: Mapping[str, str] | None = 
    @param excluded_ops  opcodes the game's exclusion manifest leaves out (Compiler)
    @param bestiary  D-52: the project's bestiary manifest (its names in the dex statements), or None: the scripts
                     manifest's "bestiary", if any
+   @param record_layout  N2: the record layout file the game is built with (no battle data), or None: the scripts
+                    manifest's "record_layout", if any
    @return the Compiler (diags, result)
    """
    path = Path(path)
@@ -6382,6 +6507,7 @@ def compile_file(path: str | PathLike[str], sources: Mapping[str, str] | None = 
          return c
    comp = Compiler(manifest, path.parent, sources, assets, maps, codepage=codepage, excluded_ops=excluded_ops)
    comp.bestiary_path = Path(bestiary) if bestiary is not None else None
+   comp.record_layout_path = Path(record_layout) if record_layout is not None else None
    read = []
    if manifest.get("world"):
       try:
@@ -6441,7 +6567,8 @@ def main(argv: list[str]) -> int:
          return 1
    try:
       with usage.collecting() as shared:   # the route steps the scripts' move routes emit
-         comp = compile_file(manifest, codepage=codepage, excluded_ops=excluded_ops, bestiary=option("--bestiary"))
+         comp = compile_file(manifest, codepage=codepage, excluded_ops=excluded_ops, bestiary=option("--bestiary"),
+                             record_layout=option("--record-layout"))
    except (OSError, ValueError) as e:
       print(f"{manifest}: error: {e}", file=sys.stderr)
       return 1
