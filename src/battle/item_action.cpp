@@ -27,7 +27,10 @@ const inventory::ItemInfo* battle_info(uint16_t item)
 const effect::Owner* use_owner(uint16_t item)
 {
    const effect::Owner* o = item < data().item_count ? owner_at(data().items[item].owner) : nullptr;
-   return o != nullptr && effect::has_hook(*o, effect::Hook::UseBattle) ? o : nullptr;
+   // D-53: a build that leaves the hook out has no item to use in battle (no item handles it)
+   const bool handles =
+      hook_kept(effect::Hook::UseBattle) && o != nullptr && effect::has_hook(*o, effect::Hook::UseBattle);
+   return handles ? o : nullptr;
 }
 
 /// How many of an item a party has left (its bag, or its party data's battle items).
@@ -135,7 +138,9 @@ void item_action(State& s, uint8_t i, const Action& a)
    s.recruit.item = a.item;   // effect `recruit` runs only now
    s.recruit.user = i;
    s.item_kept = 0;           // D-51: `keep_item` keeps it
-   const HookCtx c = run_own(s, data().items[a.item].owner, effect::Hook::UseBattle, holder, i, 0, move);
+   const HookCtx c = hook_kept(effect::Hook::UseBattle)
+                        ? run_own(s, data().items[a.item].owner, effect::Hook::UseBattle, holder, i, 0, move)
+                        : HookCtx{holder, i, move, 0, kVerdictNone, 0, 0};
    s.recruit.item = kNone16;
    s.recruit.user = kBench;
    const bool failed = c.stopped == kRunFailed;

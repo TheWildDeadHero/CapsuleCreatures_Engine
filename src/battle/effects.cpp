@@ -377,7 +377,7 @@ HookCtx run_own(State& s, uint16_t owner, effect::Hook h, uint8_t holder, uint8_
 /// @param i  battler
 void switch_in_hooks(State& s, uint8_t i)
 {
-   if (!alive_active(s, i) || !has_hook(s, i, effect::Hook::SwitchIn))
+   if (!hook_kept(effect::Hook::SwitchIn) || !alive_active(s, i) || !has_hook(s, i, effect::Hook::SwitchIn))
    {
       return;
    }

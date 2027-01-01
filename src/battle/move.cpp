@@ -263,7 +263,10 @@ uint8_t redirected(State& s, uint8_t user, uint16_t move, uint8_t target)
          continue;
       }
       HookCtx c{b, user, move, effect::kNoClaim, kVerdictNone, 0, 0};
-      run_hook(s, effect::Hook::Redirect, c);
+      if constexpr (hook_kept(effect::Hook::Redirect))
+      {
+         run_hook(s, effect::Hook::Redirect, c);
+      }
       const bool valid = c.value >= 0 && c.value < s.battler_count && c.value != user &&
                          alive_active(s, static_cast<uint8_t>(c.value));
       if (valid)
@@ -299,7 +302,7 @@ void move_targets(State& s, uint8_t chosen)
    const MoveData& m = data().moves[move];
    uint8_t targets[kMaxPositions];
    int n = 0;
-   const uint16_t prog = phase_program(move, effect::Hook::Target);
+   const uint16_t prog = hook_kept(effect::Hook::Target) ? phase_program(move, effect::Hook::Target) : kNoProgram;
    if (prog != kNoProgram)
    {
       mc.stage = MoveStage::Targets;
@@ -408,7 +411,10 @@ void begin_move(State& s, uint8_t i, const Action& a)
    {
       // the user's conditions first (a status's lost turn, a volatile's), then its passive and item
       HookCtx before{i, kBench, move, 0, kVerdictNone, 0, 0};
-      run_hook(s, effect::Hook::BeforeMove, before);
+      if constexpr (hook_kept(effect::Hook::BeforeMove))
+      {
+         run_hook(s, effect::Hook::BeforeMove, before);
+      }
       if (before.stopped != 0)
       {
          return;   // a before_move handler stopped: the turn is lost
@@ -428,7 +434,10 @@ void begin_move(State& s, uint8_t i, const Action& a)
       {
          pay(s, i, move, lock_slot);
       }
-      hook_simple(s, effect::Hook::UsedMove, i, kBench, move);
+      if constexpr (hook_kept(effect::Hook::UsedMove))
+      {
+         hook_simple(s, effect::Hook::UsedMove, i, kBench, move);
+      }
    }
    b.last_move = move;
    say(s, Msg::UsedMove, i, kBench, move);
@@ -437,7 +446,7 @@ void begin_move(State& s, uint8_t i, const Action& a)
    mc.move = move;
    mc.chosen = a.target;
    mc.flags = static_cast<uint8_t>(locked ? bit(CURSOR_LOCKED) : 0);
-   if (phase_program(move, effect::Hook::Use) != kNoProgram)
+   if (hook_kept(effect::Hook::Use) && phase_program(move, effect::Hook::Use) != kNoProgram)
    {
       mc.stage = MoveStage::Use;   // the use phase runs before the targets, from the next unit
       return;
@@ -462,7 +471,10 @@ bool target_checks(State& s, uint8_t t)
    }
    Battler& tb = s.battlers[t];
    HookCtx guard{t, i, move, 0, kVerdictNone, 0, 0};
-   run_hook(s, effect::Hook::BeforeAccuracy, guard);
+   if constexpr (hook_kept(effect::Hook::BeforeAccuracy))
+   {
+      run_hook(s, effect::Hook::BeforeAccuracy, guard);
+   }
    if (guard.verdict == kVerdictBlocked)
    {
       return false;   // the handler said why
@@ -475,7 +487,7 @@ bool target_checks(State& s, uint8_t t)
          return false;
       }
    }
-   const uint16_t own = phase_program(move, effect::Hook::TryHit);
+   const uint16_t own = hook_kept(effect::Hook::TryHit) ? phase_program(move, effect::Hook::TryHit) : kNoProgram;
    if (own != kNoProgram)
    {
       effect::Context ctx = move_context(s, t);
@@ -497,7 +509,10 @@ bool target_checks(State& s, uint8_t t)
       }
    }
    HookCtx c{t, i, move, 0, kVerdictNone, 0, 0};
-   run_hook(s, effect::Hook::TryHit, c);
+   if constexpr (hook_kept(effect::Hook::TryHit))
+   {
+      run_hook(s, effect::Hook::TryHit, c);
+   }
    if (c.verdict == kVerdictImmune)
    {
       if (c.heal_q8 > 0 && tb.hp < max_hp(tb))
@@ -541,7 +556,8 @@ void move_unit(State& s)
    {
    case MoveStage::Use:
    {
-      const effect::Status st = move_phase(s, effect::Hook::Use, kBench);
+      const effect::Status st = hook_kept(effect::Hook::Use) ? move_phase(s, effect::Hook::Use, kBench)
+                                                             : effect::Status::Done;
       if (!effect::finished(st))
       {
          return;
@@ -587,7 +603,8 @@ void move_unit(State& s)
    }
    case MoveStage::Hit:
    {
-      const effect::Status st = move_phase(s, effect::Hook::Hit, mc.targets[mc.index]);
+      const effect::Status st = hook_kept(effect::Hook::Hit) ? move_phase(s, effect::Hook::Hit, mc.targets[mc.index])
+                                                             : effect::Status::Done;
       if (!effect::finished(st))
       {
          return;   // the next unit goes on (or the answer to its request)
@@ -607,14 +624,18 @@ void move_unit(State& s)
    }
    case MoveStage::AfterMove:
    {
-      const effect::Status st = move_phase(s, effect::Hook::AfterMove, kBench);
+      const effect::Status st = hook_kept(effect::Hook::AfterMove) ? move_phase(s, effect::Hook::AfterMove, kBench)
+                                                                   : effect::Status::Done;
       if (!effect::finished(st) || s.outcome != Outcome::None)
       {
          return;   // C5: a phase that ended the battle ends the unit (no after_move hooks)
       }
       if (alive_active(s, mc.user))
       {
-         hook_simple(s, effect::Hook::AfterMove, mc.user, kBench, mc.move);
+         if constexpr (hook_kept(effect::Hook::AfterMove))
+         {
+            hook_simple(s, effect::Hook::AfterMove, mc.user, kBench, mc.move);
+         }
       }
       finish_move(s);
       return;

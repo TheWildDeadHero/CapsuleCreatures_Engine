@@ -3,12 +3,15 @@
 objects reference, the manifest generated from a report and those references, its check (errors, stale items,
 suggestions), its shape, the command line, and the script compiler's --exclude (small invented reports and listings;
 the test script app's scripts); D-52: the effect VM items (generated, checked, the CMake lists) and the battle
-compiler's --exclude and effect usage (the Starter sample)."""
+compiler's --exclude and effect usage (the Starter sample); D-53: the lists are every Op, Ref and Hook of effect.h
+(read the same way by cmake/exclude.cmake), each item has a cut point, the samples' manifests match their usage."""
 from __future__ import annotations
 
 import io
 import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,6 +28,10 @@ import script_compiler  # noqa: E402
 import usage  # noqa: E402
 import usage_exclude as ux  # noqa: E402
 
+## D-53: the enum of each effect list (capsule/battle/effect.h).
+EFFECT_ENUMS = {"effect_ops": "Op", "effect_refs": "Ref", "effect_hooks": "Hook"}
+## D-53: the reads with no code in any build (nothing to cut: they read 0).
+NO_CODE_REFS = ("MoveField",)
 ## The script test app's scripts.
 TEST_SCRIPTS = ROOT / "apps" / "test_script" / "data" / "scripts.json"
 ## An `nm -A -P -u` listing: a game object referencing capsule::seq::start() and capsule::rng::next() (the core's), a
@@ -136,40 +143,91 @@ class ExcludeTests(unittest.TestCase):
       battle["used"] = {ux.BATTLE_CATEGORY: {"species": 3}, "effect.op": {"RecruitRate": 2, "Push8": 9},
                         "effect.ref": {"map_kind": 1, "hp": 4}, "effect.hook": {"recruited": 1}}
       manifest = ux.generate(battle, {}, OPS)
-      self.assertEqual(ux.names(manifest, "effect_ops"), ["TransformsWith", "KeepItem"])
-      self.assertEqual(ux.names(manifest, "effect_refs"),
-                       ["encounter_method", "battle_kind", "time_of_day", "caught", "base_stat"])
-      self.assertEqual(ux.names(manifest, "effect_hooks"), [])
+      # D-53: every item but the used ones, in enum order
+      all_ops, all_refs, all_hooks = (ux.EFFECT_LISTS[key][1] for key in ("effect_ops", "effect_refs", "effect_hooks"))
+      self.assertEqual(ux.names(manifest, "effect_ops"), [o for o in all_ops if o not in ("RecruitRate", "Push8")])
+      self.assertEqual(ux.names(manifest, "effect_refs"), [r for r in all_refs if r not in ("map_kind", "hp")])
+      self.assertEqual(ux.names(manifest, "effect_hooks"), [h for h in all_hooks if h != "recruited"])
       self.assertEqual(manifest["effect_ops"][0]["reason"], ux.EFFECT_REASON)
       self.assertEqual(ux.validate(json.loads(ux.manifest_text(manifest))), manifest)
       self.assertEqual(ux.check(manifest, battle, {}, OPS).errors, [])
       for key in ux.EFFECT_LISTS:   # a game without battle data judges none
          self.assertEqual(ux.generate(report(), {}, OPS)[key], [])
-      bad = {"schema": ux.SCHEMA, "effect_ops": [{"name": "RecruitRate"}, {"name": "Damage"}],
+      bad = {"schema": ux.SCHEMA, "effect_ops": [{"name": "RecruitRate"}, {"name": "NoSuchOp"}],
              "effect_refs": [{"name": "caught"}, {"name": "caught"}], "effect_hooks": [{"name": "recruited"}]}
       found = ux.check(bad, battle, {}, OPS)
       self.assertEqual(found.errors, ["effect_refs: caught is listed more than once",
                                       "effect op RecruitRate is excluded but the effect programs use it 2 times",
                                       "effect hook recruited is excluded but the effect programs use it 1 times"])
       self.assertEqual(len(found.warnings), 1)
-      self.assertIn("effect op Damage: this engine cannot exclude it", found.warnings[0])
+      self.assertIn("effect op NoSuchOp: the effect VM has no such item (a stale exclusion)", found.warnings[0])
       self.assertIn("effect read battle_kind: no effect program uses it; it could be excluded", found.suggestions)
       for listed in ("map_kind", "caught"):   # used, or already excluded
          self.assertNotIn(f"effect read {listed}: no effect program uses it; it could be excluded", found.suggestions)
 
-   def test_cmake_effect_lists(self) -> None:
-      """!D-52: cmake/exclude.cmake's CAPSULE_EXCLUDABLE_EFFECT_* are EFFECT_LISTS' names (the header's constants)."""
-      text = (ROOT / "cmake" / "exclude.cmake").read_text(encoding="utf-8")
-      for key, (_category, excludable) in ux.EFFECT_LISTS.items():
-         cmake_name = "CAPSULE_EXCLUDABLE_" + key.upper()
-         found = re.search(rf"^set\({cmake_name} ([^)]*)\)", text, re.MULTILINE)
-         self.assertIsNotNone(found, cmake_name)
-         self.assertEqual(tuple(found[1].split()), excludable)
-      # every name is one the effect compiler knows (an op, a read, a hook)
+   def test_effect_lists(self) -> None:
+      """!D-53: EFFECT_LISTS are every entry of effect.h's Op, Ref and Hook enums, in order, in the effect compiler's
+      spelling (its tables: OPS, REFS, HOOKS); the core ops are ops."""
       ec = battle_compiler.ec
-      self.assertTrue(set(ux.EFFECT_LISTS["effect_ops"][1]) <= set(ec.OP))
-      self.assertTrue(set(ux.EFFECT_LISTS["effect_refs"][1]) <= set(ec.REFS))
-      self.assertTrue(set(ux.EFFECT_LISTS["effect_hooks"][1]) <= set(ec.HOOK))
+      self.assertEqual(ux.EFFECT_LISTS["effect_ops"][1], tuple(name for name, *_rest in ec.OPS))
+      self.assertEqual(ux.EFFECT_LISTS["effect_refs"][1], tuple(ec.REFS))
+      self.assertEqual(ux.EFFECT_LISTS["effect_hooks"][1], tuple(h["name"] for h in ec.HOOKS))
+      for key, enum in EFFECT_ENUMS.items():
+         self.assertEqual(len(ux.EFFECT_LISTS[key][1]), len(ux.effect_enum(enum)), key)
+         self.assertGreater(len(ux.EFFECT_LISTS[key][1]), 0, key)
+      self.assertTrue(set(ux.CORE_EFFECT_OPS) <= set(ux.EFFECT_LISTS["effect_ops"][1]))
+      self.assertEqual(ux.snake_case("FieldEffectActive"), "field_effect_active")
+      self.assertEqual(ux.effect_enum("NoSuchEnum"), [])
+
+   def test_cmake_effect_lists(self) -> None:
+      """!D-53: cmake/exclude.cmake reads the same enums (its capsule_exclude_effect_enum(), run by cmake -P) and has
+      no hand-written list."""
+      text = (ROOT / "cmake" / "exclude.cmake").read_text(encoding="utf-8")
+      self.assertIsNone(re.search(r"^set\(CAPSULE_EXCLUDABLE_EFFECT_", text, re.MULTILINE))
+      cmake = shutil.which("cmake")
+      if cmake is None:
+         self.skipTest("no cmake")
+      start = text.index("function(capsule_exclude_effect_enum")
+      function = text[start:text.index("endfunction()", start) + len("endfunction()")]
+      header = ROOT / "include" / "capsule" / "battle" / "effect.h"
+      calls = "".join(f'capsule_exclude_effect_enum("{header.as_posix()}" {enum} names)\n'
+                      f'message(STATUS "{enum}=${{names}}")\n' for enum in EFFECT_ENUMS.values())
+      with tempfile.TemporaryDirectory() as tmp:
+         script = Path(tmp) / "enums.cmake"
+         script.write_text(function + "\n" + calls, encoding="utf-8")
+         done = subprocess.run([cmake, "-P", str(script)], capture_output=True, text=True, check=False)
+      self.assertEqual(done.returncode, 0, done.stderr)
+      read = dict(line.split("-- ", 1)[1].split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+      for key, enum in EFFECT_ENUMS.items():
+         self.assertEqual(read[enum].split(";"), ux.effect_enum(enum), enum)
+
+   def test_every_item_has_a_cut_point(self) -> None:
+      """!D-53: every effect op, read and hook is named by a cut point in the engine's sources (op_cut() / all_cut(),
+      ref_cut(), hook_kept(): capsule/battle/effect_cuts.h); MoveField has no code in any build."""
+      text = "".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "src").rglob("*.[ch]*")))
+      ops = set(re.findall(r"op_cut\((?:effect::)?Op::(\w+)\)", text))
+      for group in re.findall(r"all_cut\(\{([^}]*)\}\)", text):
+         ops |= set(re.findall(r"Op::(\w+)", group))
+      refs = set(re.findall(r"ref_cut\((?:effect::)?Ref::(\w+)\)", text))
+      hooks = set(re.findall(r"hook_kept\((?:battle::)?(?:effect::)?Hook::(\w+)\)", text))
+      self.assertEqual([o for o in ux.effect_enum("Op") if o not in ops], [])
+      self.assertEqual([r for r in ux.effect_enum("Ref") if r not in refs], list(NO_CODE_REFS))
+      self.assertEqual([h for h in ux.effect_enum("Hook") if h not in hooks], [])
+
+   def test_sample_manifests(self) -> None:
+      """!D-53: the exclusion fixture leaves every effect item out; the Starter's manifest leaves out exactly the effect
+      items its battle data's logic does not use (its check stays clean, and it shows the cut)."""
+      fixture = ux.load(ROOT / "tests" / "exclude_build" / "game" / "reference" / "exclude.json")
+      for key, (_category, items) in ux.EFFECT_LISTS.items():
+         self.assertEqual(tuple(ux.names(fixture, key)), items, key)
+      with usage.collecting() as shared:
+         c = battle_compiler.compile_battle(STARTER, [])
+      used = usage.merge_records([battle_compiler.battle_usage(c), shared.used])
+      starter = ux.load(ROOT / "apps" / "starter_battle" / "reference" / "exclude.json")
+      generated = ux.generate({"used": used}, {}, OPS)
+      for key in ux.EFFECT_LISTS:
+         self.assertEqual(ux.names(starter, key), ux.names(generated, key), key)
+      self.assertEqual(ux.check(starter, {"used": used}, {}, OPS).errors, [])
 
    def test_cmake_list(self) -> None:
       """!cmake/exclude.cmake's CAPSULE_EXCLUDABLE_MODULES is EXCLUDABLE_MODULES (step 3B compiles them out)."""
@@ -229,8 +287,10 @@ class CompilerTests(unittest.TestCase):
       self.assertTrue({"time_of_day", "battle_kind", "base_stat"} <= set(used["effect.ref"]))
       self.assertNotIn("map_kind", used["effect.ref"])
       self.assertIn("recruited", used["effect.hook"])
-      self.assertEqual(ux.generate({"used": used}, {}, OPS)["effect_ops"],
-                       [{"name": "TransformsWith", "reason": ux.EFFECT_REASON}])
+      generated = ux.names(ux.generate({"used": used}, {}, OPS), "effect_ops")
+      self.assertIn("TransformsWith", generated)
+      self.assertNotIn("RecruitRate", generated)
+      self.assertEqual([o for o in generated if o in used["effect.op"]], [])   # D-53: every op it does not use
       with tempfile.TemporaryDirectory() as tmp:
          manifest = Path(tmp) / "exclude.json"
          out = Path(tmp) / "battle.cpp"

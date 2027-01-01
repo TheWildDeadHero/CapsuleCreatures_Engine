@@ -41,7 +41,9 @@ uint32_t status_id_mask()
 /// @return Started, Refused (immune / block) or Failed
 Started try_start(State& s, uint16_t owner, uint8_t holder, uint8_t other, int32_t turns)
 {
-   const HookCtx c = run_own(s, owner, effect::Hook::TryStart, holder, other, turns);
+   // D-53: a hook this build leaves out runs nothing (as an owner without a handler)
+   const HookCtx c = hook_kept(effect::Hook::TryStart) ? run_own(s, owner, effect::Hook::TryStart, holder, other, turns)
+                                                       : HookCtx{holder, other, kNone16, turns, kVerdictNone, 0, 0};
    if (c.stopped == kRunFailed)
    {
       return Started::Failed;
@@ -75,7 +77,9 @@ Started inflict(State& s, uint8_t target, uint8_t status, uint8_t source, bool l
       }
       return Started::Refused;
    }
-   const HookCtx tried = run_own(s, sd.owner, effect::Hook::TryStart, target, source);
+   const HookCtx tried = hook_kept(effect::Hook::TryStart)
+                            ? run_own(s, sd.owner, effect::Hook::TryStart, target, source)
+                            : HookCtx{target, source, kNone16, 0, kVerdictNone, 0, 0};
    if (tried.stopped == kRunFailed)
    {
       return Started::Failed;
@@ -97,7 +101,10 @@ Started inflict(State& s, uint8_t target, uint8_t status, uint8_t source, bool l
       return Started::Refused;
    }
    HookCtx c{target, source, kNone16, status, kVerdictNone, 0, 0};
-   run_hook(s, effect::Hook::SetStatus, c);
+   if constexpr (hook_kept(effect::Hook::SetStatus))
+   {
+      run_hook(s, effect::Hook::SetStatus, c);
+   }
    if (c.verdict != kVerdictNone)
    {
       if (loud)
@@ -111,7 +118,10 @@ Started inflict(State& s, uint8_t target, uint8_t status, uint8_t source, bool l
    t.status_aux = 0;
    emit(s, EventKind::Status, target, kBench, 0, status);
    emit(s, EventKind::StatusText, target, source, kStatusInflicted, status);
-   run_own(s, sd.owner, effect::Hook::Start, target, source);
+   if constexpr (hook_kept(effect::Hook::Start))
+   {
+      run_own(s, sd.owner, effect::Hook::Start, target, source);
+   }
    return Started::Started;
 }
 
@@ -135,7 +145,10 @@ void cure(State& s, uint8_t i, bool quiet)
    {
       emit(s, EventKind::StatusText, i, kBench, kStatusCured, old);
    }
-   run_own(s, data().statuses[old].owner, effect::Hook::End, i, kBench);
+   if constexpr (hook_kept(effect::Hook::End))
+   {
+      run_own(s, data().statuses[old].owner, effect::Hook::End, i, kBench);
+   }
 }
 
 /// Emits a Volatile event for a volatile with VOLATILE_HUD.
@@ -171,7 +184,9 @@ Started volatile_on(State& s, uint8_t i, uint8_t v, uint8_t source, int32_t turn
    if (has_flag(b.vol, v))
    {
       // already on: its already hook (a chain's roll may fail the run that started it)
-      const HookCtx again = run_own(s, vd.owner, effect::Hook::Already, i, source, turns);
+      const HookCtx again = hook_kept(effect::Hook::Already)
+                               ? run_own(s, vd.owner, effect::Hook::Already, i, source, turns)
+                               : HookCtx{i, source, kNone16, turns, kVerdictNone, 0, 0};
       return again.stopped == kRunFailed ? Started::Failed : Started::Already;
    }
    const Started tried = try_start(s, vd.owner, i, source, turns);
@@ -185,7 +200,10 @@ Started volatile_on(State& s, uint8_t i, uint8_t v, uint8_t source, int32_t turn
       b.vsource[vd.source] = source;   // G1: a bound volatile remembers who started it
    }
    volatile_event(s, i, v, true);
-   run_own(s, vd.owner, effect::Hook::Start, i, source, turns);
+   if constexpr (hook_kept(effect::Hook::Start))
+   {
+      run_own(s, vd.owner, effect::Hook::Start, i, source, turns);
+   }
    return Started::Started;
 }
 
@@ -207,7 +225,10 @@ void volatile_off(State& s, uint8_t i, uint8_t v, uint8_t source)
       s.battlers[i].vsource[data().volatiles[v].source] = kBench;
    }
    volatile_event(s, i, v, false);
-   run_own(s, data().volatiles[v].owner, effect::Hook::End, i, source);
+   if constexpr (hook_kept(effect::Hook::End))
+   {
+      run_own(s, data().volatiles[v].owner, effect::Hook::End, i, source);
+   }
 }
 
 /// Clears, silently (no hooks, no events), the volatiles whose record has a flag: at the end of the turn only
@@ -345,7 +366,10 @@ Started side_on(State& s, uint8_t side, uint8_t c, uint8_t holder, int32_t turns
          ++st.layers[c];
          emit(s, EventKind::Side, holder, side, st.turns[c], c, st.layers[c]);
       }
-      run_own(s, cd.owner, effect::Hook::Already, holder, kBench, turns);
+      if constexpr (hook_kept(effect::Hook::Already))
+      {
+         run_own(s, cd.owner, effect::Hook::Already, holder, kBench, turns);
+      }
       return Started::Already;
    }
    const Started tried = try_start(s, cd.owner, holder, kBench, turns);
@@ -357,7 +381,10 @@ Started side_on(State& s, uint8_t side, uint8_t c, uint8_t holder, int32_t turns
    st.turns[c] = turns_byte(turns);
    st.layers[c] = 1;
    emit(s, EventKind::Side, holder, side, st.turns[c], c, st.layers[c]);
-   run_own(s, cd.owner, effect::Hook::Start, holder, kBench, turns);
+   if constexpr (hook_kept(effect::Hook::Start))
+   {
+      run_own(s, cd.owner, effect::Hook::Start, holder, kBench, turns);
+   }
    return Started::Started;
 }
 
@@ -377,7 +404,10 @@ void side_off(State& s, uint8_t side, uint8_t c, uint8_t holder)
    st.turns[c] = 0;
    st.layers[c] = 0;
    emit(s, EventKind::Side, holder, side, 0, c, 0);
-   run_own(s, data().side_conds[c].owner, effect::Hook::End, holder, kBench);
+   if constexpr (hook_kept(effect::Hook::End))
+   {
+      run_own(s, data().side_conds[c].owner, effect::Hook::End, holder, kBench);
+   }
 }
 
 /// Starts a field condition (effect `field_on`): when it is on already its already hook runs; else its
@@ -396,7 +426,10 @@ Started field_on(State& s, uint8_t c, uint8_t holder, int32_t turns)
    const FieldCondData& cd = data().field_conds[c];
    if (has_flag(s.field.cond, c))
    {
-      run_own(s, cd.owner, effect::Hook::Already, holder, kBench, turns);
+      if constexpr (hook_kept(effect::Hook::Already))
+      {
+         run_own(s, cd.owner, effect::Hook::Already, holder, kBench, turns);
+      }
       return Started::Already;
    }
    const Started tried = try_start(s, cd.owner, holder, kBench, turns);
@@ -407,7 +440,10 @@ Started field_on(State& s, uint8_t c, uint8_t holder, int32_t turns)
    s.field.cond = static_cast<uint16_t>(s.field.cond | bit(c));
    s.field.turns[c] = turns_byte(turns);
    emit(s, EventKind::Field, holder, kBench, s.field.turns[c], c, 1);
-   run_own(s, cd.owner, effect::Hook::Start, holder, kBench, turns);
+   if constexpr (hook_kept(effect::Hook::Start))
+   {
+      run_own(s, cd.owner, effect::Hook::Start, holder, kBench, turns);
+   }
    return Started::Started;
 }
 
@@ -424,7 +460,10 @@ void field_off(State& s, uint8_t c, uint8_t holder)
    s.field.cond = static_cast<uint16_t>(s.field.cond & ~bit(c));
    s.field.turns[c] = 0;
    emit(s, EventKind::Field, holder, kBench, 0, c, 0);
-   run_own(s, data().field_conds[c].owner, effect::Hook::End, holder, kBench);
+   if constexpr (hook_kept(effect::Hook::End))
+   {
+      run_own(s, data().field_conds[c].owner, effect::Hook::End, holder, kBench);
+   }
 }
 
 namespace
@@ -492,7 +531,10 @@ void weather_changed(State& s, uint8_t source, uint8_t now)
       if (i != kBench && alive_active(s, i))
       {
          HookCtx c{i, source, kNone16, now, kVerdictNone, 0, 0};
-         run_hook(s, effect::Hook::WeatherChanged, c);
+         if constexpr (hook_kept(effect::Hook::WeatherChanged))
+         {
+            run_hook(s, effect::Hook::WeatherChanged, c);
+         }
       }
    }
 }
@@ -516,7 +558,10 @@ Started weather_on(State& s, uint8_t w, uint8_t holder, int32_t turns)
    const uint16_t owner = data().weathers[w].owner;
    if (s.weather == w)
    {
-      run_own(s, owner, effect::Hook::Already, holder, kBench, turns);
+      if constexpr (hook_kept(effect::Hook::Already))
+      {
+         run_own(s, owner, effect::Hook::Already, holder, kBench, turns);
+      }
       return Started::Already;
    }
    const Started tried = try_start(s, owner, holder, kBench, turns);
@@ -528,13 +573,19 @@ Started weather_on(State& s, uint8_t w, uint8_t holder, int32_t turns)
    if (old < data().weather_count)
    {
       // the old weather ends first: its end hook acts on itself (the weather is still it)
-      run_own(s, data().weathers[old].owner, effect::Hook::End, holder, kBench);
+      if constexpr (hook_kept(effect::Hook::End))
+      {
+         run_own(s, data().weathers[old].owner, effect::Hook::End, holder, kBench);
+      }
    }
    s.weather = w;
    s.weather_turns = turns_byte(turns);
    emit(s, EventKind::Weather, holder, kBench, 0, w);
    emit(s, EventKind::WeatherText, holder, kBench, kWeatherStarted, w);
-   run_own(s, owner, effect::Hook::Start, holder, kBench, s.weather_turns);
+   if constexpr (hook_kept(effect::Hook::Start))
+   {
+      run_own(s, owner, effect::Hook::Start, holder, kBench, s.weather_turns);
+   }
    return Started::Started;
 }
 
@@ -553,7 +604,10 @@ void weather_off(State& s, uint8_t holder)
    emit(s, EventKind::WeatherText, kBench, kBench, kWeatherEnded, old);
    s.weather_turns = 0;
    emit(s, EventKind::Weather, kBench, kBench, 0, kNone8);
-   run_own(s, data().weathers[old].owner, effect::Hook::End, holder, kBench);
+   if constexpr (hook_kept(effect::Hook::End))
+   {
+      run_own(s, data().weathers[old].owner, effect::Hook::End, holder, kBench);
+   }
    // the hook may have set another weather (effect `weather`): only the one that ended goes
    if (s.weather == old)
    {
@@ -592,7 +646,7 @@ bool weather_hurts(const State& s)
       return false;
    }
    const effect::Owner* o = owner_at(data().weathers[w].owner);
-   return o != nullptr && effect::has_hook(*o, effect::Hook::FieldResidual);
+   return hook_kept(effect::Hook::FieldResidual) && o != nullptr && effect::has_hook(*o, effect::Hook::FieldResidual);
 }
 
 /// End of turn, the weather's field_residual phase for one battler (residual damage and its text).
@@ -605,7 +659,10 @@ void end_turn_weather(State& s, uint8_t i)
    {
       return;
    }
-   run_own(s, data().weathers[w].owner, effect::Hook::FieldResidual, i, kBench);
+   if constexpr (hook_kept(effect::Hook::FieldResidual))
+   {
+      run_own(s, data().weathers[w].owner, effect::Hook::FieldResidual, i, kBench);
+   }
    check_faints(s, kBench);
 }
 
@@ -621,7 +678,10 @@ void end_turn_battler(State& s, uint8_t i, const EndPhaseData& phase)
       return;
    }
    HookCtx c{i, kBench, kNone16, 0, kVerdictNone, 0, 0};
-   run_hook_in(s, effect::Hook::Residual, c, SourceOrder{phase.sources, phase.source_count});
+   if constexpr (hook_kept(effect::Hook::Residual))
+   {
+      run_hook_in(s, effect::Hook::Residual, c, SourceOrder{phase.sources, phase.source_count});
+   }
    check_faints(s, kBench);
 }
 
@@ -689,7 +749,9 @@ bool end_turn_conditions(State& s, bool field, uint8_t each)
          {
             i = s.order[s.order_next++];
          }
-         if (i != kBench && alive_active(s, i) && (!on_side || side_of(s, i) == side))
+         // D-53: a residual hook this build leaves out runs nothing
+         const bool kept = on_side ? hook_kept(effect::Hook::SideResidual) : hook_kept(effect::Hook::FieldResidual);
+         if (kept && i != kBench && alive_active(s, i) && (!on_side || side_of(s, i) == side))
          {
             run_own(s, owner, residual, i, kBench);
             check_faints(s, kBench);

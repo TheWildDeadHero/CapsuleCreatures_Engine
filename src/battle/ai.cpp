@@ -151,7 +151,8 @@ bool ai_holder(State& s, uint8_t holder, effect::Context ctx, int32_t& value)
    ctx.holder = holder;
    return for_each_owner(s, holder, [&](Source, const effect::Owner& o)
    {
-      return !effect::has_hook(o, effect::Hook::AiScore) || ai_owner(s, o, ctx, value);
+      return !hook_kept(effect::Hook::AiScore) || !effect::has_hook(o, effect::Hook::AiScore) ||
+             ai_owner(s, o, ctx, value);
    });
 }
 
@@ -166,7 +167,7 @@ bool ai_hook(State& s, uint8_t i, const AiOption& o, int32_t& score)
 {
    const effect::Context ctx{score, 0, o.move, 0, i, o.target, i, o.target};
    const effect::Owner* own = owner_at(data().moves[o.move].owner);
-   if (own != nullptr && effect::has_hook(*own, effect::Hook::AiScore) &&
+   if (hook_kept(effect::Hook::AiScore) && own != nullptr && effect::has_hook(*own, effect::Hook::AiScore) &&
        !ai_owner(s, *own, ctx, score))
    {
       return false;
@@ -374,7 +375,8 @@ Action wants_item(State& s, uint8_t i, int32_t best)
          // the item's own ai_score handler with move none: what using it is worth against the best move
          const effect::Owner* o = owner_at(data().items[item].owner);
          int32_t value = 0;
-         const bool kept = o != nullptr && effect::has_hook(*o, effect::Hook::AiScore) &&
+         const bool kept = hook_kept(effect::Hook::AiScore) && o != nullptr &&
+                           effect::has_hook(*o, effect::Hook::AiScore) &&
                            ai_owner(s, *o, effect::Context{0, 0, kNone16, 0, i, kBench, i, kBench}, value);
          if (kept && value > best + r.arg)
          {

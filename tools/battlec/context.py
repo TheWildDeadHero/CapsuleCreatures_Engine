@@ -1,5 +1,5 @@
 """!What a battle is about (D-51): structure.json `battle_context`, the names effect logic reads the battle's context
-by (`field.encounter_method == surf`, `field.map_kind == underwater`, `field.battle_kind == safari`,
+by (`field.encounter_method == surf`, `field.map_kind == underwater`, `field.battle_kind == exhibition`,
 `field.time_of_day == night`).
 
 The section is {"encounter_methods", "map_kinds", "battle_kinds", "times_of_day"}, each a list of names (every key

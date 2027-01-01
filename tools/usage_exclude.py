@@ -12,8 +12,8 @@ A game names its manifest in `capsule.project/1` (`"exclude": "reference/exclude
 `generate()` lists what can be excluded: an excludable module (EXCLUDABLE_MODULES) that no usage record names and
 that none of the game's object files references (their undefined symbols, by mangled namespace, as the link
 comparison reads them: this finds a game's own C++ that calls an engine module, which no compiler sees), a
-generic script op the game's scripts do not emit, and (D-52) an excludable effect VM item (EFFECT_LISTS: ops,
-reads, hooks with a cut point in the battle module) that none of the game's effect programs uses. `check()` compares
+generic script op the game's scripts do not emit, and (D-52) an effect VM item (EFFECT_LISTS: D-53: every op,
+read and hook, each with a cut point in the engine) that none of the game's effect programs uses. `check()` compares
 a manifest with the report and the objects:
 
 - error: an excluded item the game uses, a module that cannot be excluded, an item listed twice;
@@ -39,16 +39,52 @@ import usage
 
 ## The manifest's schema.
 SCHEMA = "capsule.exclude/1"
-## D-52: the effect VM items a game can exclude, by manifest list: (the usage category its programs' uses are noted
-## under by tools/effect_compiler.py, the excludable names in the compiler's spelling). Each has a cut point in the
-## always-compiled battle module that reads capsule/exclude_config.h (cmake/exclude.cmake writes kEffectOpRecruitRate,
-## kEffectRefMapKind, kEffectHookRecruited, ...; CAPSULE_EXCLUDABLE_EFFECT_* there are the same lists): the D-51
-## ops, the battle context and species reads and the after-recruit hook. Other effect ops have no cut point yet.
+## D-53: the header whose enums are the effect VM's items (cmake/exclude.cmake reads the same).
+EFFECT_HEADER = usage.ENGINE_SOURCES.parent / "include" / "capsule" / "battle" / "effect.h"
+## One `enum class NAME : uint8_t { ... };` of the header (group 1: its body; NAME is filled in).
+ENUM_BLOCK = r"enum class {name} : uint8_t\n\{{\n(.*?)\n\}};"
+## An enum entry: a line of its own with three spaces, a CamelCase name and a comma (not the NUM_ count).
+ENUM_ENTRY = re.compile(r"^   ([A-Z][A-Za-z0-9]*),", re.MULTILINE)
+## The upper-case letters a CamelCase entry starts a word with (snake_case() puts an underscore before them).
+WORD_START = re.compile(r"(?<!^)(?=[A-Z])")
+
+
+def snake_case(name: str) -> str:
+   """!An enum entry in the effect compiler's spelling of reads and hooks (MapKind -> map_kind, AiScore -> ai_score).
+   @param name  the CamelCase entry
+   @return its snake_case
+   """
+   return WORD_START.sub("_", name).lower()
+
+
+def effect_enum(name: str, header: Path = EFFECT_HEADER) -> list[str]:
+   """!The entries of one of effect.h's enums, in order (D-53).
+   @param name    the enum (Op, Ref, Hook)
+   @param header  effect.h
+   @return the CamelCase entries ([] when the header does not read or has no such enum)
+   """
+   try:
+      text = header.read_text(encoding="utf-8")
+   except OSError:
+      return []
+   block = re.search(ENUM_BLOCK.format(name=name), text, re.DOTALL)
+   return [] if block is None else ENUM_ENTRY.findall("\n" + block[1])
+
+
+## D-52 / D-53: the effect VM items a game can exclude, by manifest list: (the usage category the battle compiler
+## notes their uses under, every item in the effect compiler's spelling). D-53: every op, read and hook, read from
+## effect.h's Op, Ref and Hook enums in their order (ops as the enum spells them, reads and hooks in snake_case);
+## each has a cut point in the engine that reads capsule/exclude_config.h (cmake/exclude.cmake reads the same enums
+## and writes kEffectOpDamage, kEffectRefMapKind, kEffectHookRecruited, ...; tests/test_usage_exclude.py compares
+## these with the effect compiler's tables).
 EFFECT_LISTS = {
-   "effect_ops": ("effect.op", ("RecruitRate", "TransformsWith", "KeepItem")),
-   "effect_refs": ("effect.ref", ("encounter_method", "map_kind", "battle_kind", "time_of_day", "caught", "base_stat")),
-   "effect_hooks": ("effect.hook", ("recruited",)),
+   "effect_ops": ("effect.op", tuple(effect_enum("Op"))),
+   "effect_refs": ("effect.ref", tuple(snake_case(n) for n in effect_enum("Ref"))),
+   "effect_hooks": ("effect.hook", tuple(snake_case(n) for n in effect_enum("Hook"))),
 }
+## D-53: the ops nearly every effect program needs (End closes every program; constants, locals, jumps and reads are
+## how any logic is written): they can be excluded, which only a game with no effect logic at all can do.
+CORE_EFFECT_OPS = ("End", "Push8", "Push16", "Load", "Store", "Jmp", "Jz", "Get")
 ## What an effect list's items are called in the findings.
 EFFECT_WORDS = {"effect_ops": "effect op", "effect_refs": "effect read", "effect_hooks": "effect hook"}
 ## The usage category every battle data compile records (tools/battle_compiler.py battle_usage()): a report with it
@@ -352,7 +388,7 @@ def check(manifest: Mapping[str, Any], report: Mapping[str, Any], refs: Mapping[
 
 def check_effect(manifest: Mapping[str, Any], report: Mapping[str, Any], found: Findings) -> None:
    """!The manifest's effect items against the report (D-52): an excluded one the effect programs use is an error,
-   one this engine cannot exclude a warning (a stale or unknown exclusion), one nothing uses a suggestion.
+   one the effect VM does not have a warning (a stale or misspelt exclusion), one nothing uses a suggestion.
    @param manifest  the manifest
    @param report    the usage report
    @param found     the findings to add to
@@ -364,8 +400,7 @@ def check_effect(manifest: Mapping[str, Any], report: Mapping[str, Any], found: 
       used = used_effect(report, key)
       for name in dict.fromkeys(excluded):
          if name not in excludable:
-            found.warnings.append(f"{word} {name}: this engine cannot exclude it (excludable: "
-                                  f"{', '.join(excludable)})")
+            found.warnings.append(f"{word} {name}: the effect VM has no such item (a stale exclusion)")
          elif used is not None and name in used:
             found.errors.append(f"{word} {name} is excluded but the effect programs use it {used[name]} times")
       if used is not None:

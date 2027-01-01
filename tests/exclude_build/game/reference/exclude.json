@@ -404,48 +404,852 @@
  ],
  "effect_ops": [
   {
+   "name": "End",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Push8",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Push16",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Push32",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Dup",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Drop",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Swap",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Load",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Store",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Add",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Sub",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Mul",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Div",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Mod",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Neg",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Abs",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Min",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Max",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Clamp",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "MulQ8",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Shl",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Shr",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Pick",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Eq",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Ne",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Lt",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Le",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Gt",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Ge",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Not",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Jmp",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Jz",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Jnz",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Loop",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "ForEach",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Next",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Call",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Ret",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Yield",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Stop",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Fail",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Get",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Has",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Subj",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "RoleGet",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Set",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "RoleSet",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Rand",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Between",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Chance",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Damage",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "DamageHp",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "SelfHit",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Heal",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Inflict",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Cure",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Stage",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "VolOn",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "VolOff",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "SideOn",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "SideOff",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "FieldOn",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "FieldOff",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Weather",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Switch",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Lock",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Unlock",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "UseMove",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "SetTarget",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Credit",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "ConsumeItem",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "SetItem",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "SetPassive",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "SetTypes",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Modify",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Immune",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Block",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Text",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Say",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Announce",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Cue",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Ask",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "SayAt",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Restore",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Raise",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Odds",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "ResetStages",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Delay",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Reward",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "EndBattle",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Teach",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "CallMove",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "DelayHit",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Absorb",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Recruit",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Form",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Transform",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Train",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Encounter",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "FieldEffect",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "Inherit",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
    "name": "RecruitRate",
-   "reason": "the fixture leaves every excludable effect item out"
+   "reason": "the fixture leaves every effect item out"
   },
   {
    "name": "TransformsWith",
-   "reason": "the fixture leaves every excludable effect item out"
+   "reason": "the fixture leaves every effect item out"
   },
   {
    "name": "KeepItem",
-   "reason": "the fixture leaves every excludable effect item out"
+   "reason": "the fixture leaves every effect item out"
   }
  ],
  "effect_refs": [
   {
+   "name": "hp",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "max_hp",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "level",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "stat",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "stage",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "status",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "status_counter",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "status_aux",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "counter",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "word",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "type",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "passive",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "item",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "species",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "last_move",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "taken_amount",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "taken_from",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "taken_move",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "taken_category",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "taken_turn",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "position",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "side",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "party",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "species_field",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "alive",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "can_switch",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "move_type",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "move_category",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "move_power",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "move_accuracy",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "move_priority",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "move_base",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "move_field",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "weather_id",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "weather_turns",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "field_turns",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "side_turns",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "side_layers",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "side_active",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "turn",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "hits",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "crit",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "battler",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "value",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "dealt",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "move",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "owner",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "acted",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "locked",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "resource",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "resource_max",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "move_cost",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "targeted_by",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "delayed_turns",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "human",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "unowned",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "gene",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "player_side",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "absorbed",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "field_effect_active",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "field_effect_remaining",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
    "name": "encounter_method",
-   "reason": "the fixture leaves every excludable effect item out"
+   "reason": "the fixture leaves every effect item out"
   },
   {
    "name": "map_kind",
-   "reason": "the fixture leaves every excludable effect item out"
+   "reason": "the fixture leaves every effect item out"
   },
   {
    "name": "battle_kind",
-   "reason": "the fixture leaves every excludable effect item out"
+   "reason": "the fixture leaves every effect item out"
   },
   {
    "name": "time_of_day",
-   "reason": "the fixture leaves every excludable effect item out"
+   "reason": "the fixture leaves every effect item out"
   },
   {
    "name": "caught",
-   "reason": "the fixture leaves every excludable effect item out"
+   "reason": "the fixture leaves every effect item out"
   },
   {
    "name": "base_stat",
-   "reason": "the fixture leaves every excludable effect item out"
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "combine_item",
+   "reason": "the fixture leaves every effect item out"
   }
  ],
  "effect_hooks": [
   {
+   "name": "switch_in",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "switch_out",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "faint",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "turn_start",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "before_move",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "used_move",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "before_accuracy",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "try_hit",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "before_damage",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "damaging_hit",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "after_hit",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "after_move",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "set_status",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "stage_change",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "update",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "residual",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "order",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "start",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "already",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "end",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "side_residual",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "field_residual",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "use",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "target",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "hit",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "try_start",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "try_switch",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "redirect",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "land",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "use_field",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "use_battle",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "ai_score",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "weather_changed",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "encounter",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "encounter_made",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "steps",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "combine",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
+   "name": "hatch",
+   "reason": "the fixture leaves every effect item out"
+  },
+  {
    "name": "recruited",
-   "reason": "the fixture leaves every excludable effect item out"
+   "reason": "the fixture leaves every effect item out"
   }
  ]
 }

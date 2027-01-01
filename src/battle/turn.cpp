@@ -95,7 +95,10 @@ int32_t action_key(State& s, uint8_t pos)
              (bracket + kBracketBias) << kBracketShift | (speed_of(s, i) & kMaxU16) << kSpeedShift |
                 s.battlers[i].tiebreak,
              kVerdictNone, 0, 0};
-   run_hook(s, effect::Hook::Order, c);   // order handlers may change the key (and draw)
+   if constexpr (hook_kept(effect::Hook::Order))
+   {
+      run_hook(s, effect::Hook::Order, c);   // order handlers may change the key (and draw)
+   }
    return c.value;
 }
 
@@ -143,7 +146,10 @@ void enter_end_phase(State& s)
 bool trapped(State& s, uint8_t i)
 {
    HookCtx own{i, kBench, kNone16, i, kVerdictNone, 0, 0};
-   run_hook(s, effect::Hook::TrySwitch, own, HandlerPart::OwnOnly);
+   if constexpr (hook_kept(effect::Hook::TrySwitch))
+   {
+      run_hook(s, effect::Hook::TrySwitch, own, HandlerPart::OwnOnly);
+   }
    if (own.verdict == kVerdictBlocked)
    {
       return true;
@@ -156,7 +162,10 @@ bool trapped(State& s, uint8_t i)
          continue;
       }
       HookCtx foe{o, i, kNone16, i, kVerdictNone, 0, 0};
-      run_hook(s, effect::Hook::TrySwitch, foe, HandlerPart::FoesOnly);
+      if constexpr (hook_kept(effect::Hook::TrySwitch))
+      {
+         run_hook(s, effect::Hook::TrySwitch, foe, HandlerPart::FoesOnly);
+      }
       if (foe.verdict == kVerdictBlocked)
       {
          return true;
@@ -261,7 +270,9 @@ bool delayed_unit(State& s)
       d = Delayed{};   // a plain delay: the slot is free for its land phase
    }
    const uint8_t t = s.at[pos];
-   const uint16_t prog = move < data().move_count ? phase_program(move, effect::Hook::Land) : kNoProgram;
+   // D-53: a land phase this build leaves out has no program
+   const bool land = hook_kept(effect::Hook::Land) && move < data().move_count;
+   const uint16_t prog = land ? phase_program(move, effect::Hook::Land) : kNoProgram;
    if (t != kBench && alive_active(s, t) && prog != kNoProgram)
    {
       // the land phase: holder = user = who used the move, target = the battler there, value = the stored amount
@@ -372,7 +383,10 @@ void begin_turn(State& s)
       const uint8_t i = s.at[p];
       if (i != kBench && alive_active(s, i))
       {
-         hook_simple(s, effect::Hook::TurnStart, i, kBench);
+         if constexpr (hook_kept(effect::Hook::TurnStart))
+         {
+            hook_simple(s, effect::Hook::TurnStart, i, kBench);
+         }
       }
    }
    for (uint8_t p = 0; p < format(s).positions; ++p)
@@ -514,7 +528,10 @@ Progress step(State& s)
       // battler of the switch-in order (as a weather an effect sets)
       if (s.weather < data().weather_count && s.order_count > 0)
       {
-         run_own(s, data().weathers[s.weather].owner, effect::Hook::Start, s.order[0], kBench, s.weather_turns);
+         if constexpr (hook_kept(effect::Hook::Start))
+         {
+            run_own(s, data().weathers[s.weather].owner, effect::Hook::Start, s.order[0], kBench, s.weather_turns);
+         }
       }
       s.order_next = 0;
       s.phase = Phase::StartHooks;
