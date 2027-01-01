@@ -61,8 +61,9 @@ Json = Any
 PLUGIN_SCHEMA = "capsule.plugin/1"
 ## Project manifest schema.
 PROJECT_SCHEMA = "capsule.project/1"
-## The plugin API numbers whose connectors this host runs (connectors arrived with plugin API 3).
-CONNECTOR_APIS = (3,)
+## The plugin API numbers whose connectors this host runs (connectors arrived with plugin API 3; API 4 adds panels to
+## the editors and leaves connectors as they were).
+CONNECTOR_APIS = (3, 4)
 ## The key of a record's namespaced blocks.
 EXT_KEY = "ext"
 ## The key of a map file's per-cell blocks.

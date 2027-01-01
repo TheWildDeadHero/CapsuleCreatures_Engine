@@ -27,7 +27,7 @@ Studio has PySide6) cannot tell; the game's headless build can, and refuses it.
 ```
 
 `connector.module` names a module inside the plugin's folder. Its `register(c)` function declares everything; the
-connector API is 3. A game lists its plugin folders in `reference/project.json`: `"plugins": ["plugins/party_moods"]`
+connector API is 3 (`"api": 4`, which adds editor panels, is taken too). A game lists its plugin folders in `reference/project.json`: `"plugins": ["plugins/party_moods"]`
 (relative to the game's folder); plugin ids are unique and run in id order.
 
 ```python
