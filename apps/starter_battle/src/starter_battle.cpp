@@ -11,7 +11,7 @@
 /// cost, the battler's MP and EP, the free fallback Strike). G3: a bag of Orbs and Tonics (BAG; an Orb recruits an
 /// unowned creature into the party, else the storage boxes the menu's "Storage boxes" page shows). D-51: the Dusk and
 /// Care Orbs read the battle's kind (the scenarios' kinds in kGame), the clock (always the evening here) and the
-/// creature's base stats, add to the recruit rate, roll back and act on the recruited record.
+/// creature's base stats, add to the recruit rate, return and act on the recruited record.
 #include "battle_kit.h"
 
 #include "battle_ids.h"

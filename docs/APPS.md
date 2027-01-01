@@ -51,7 +51,7 @@ cannot be paid (with none payable, FIGHT uses Strike). It links the engine's def
 first menu opens the About page (the engine's licence and the devkitPro credit); B, A or SELECT go back. D-51: its
 bag also holds Dusk and Care Orbs, recruit devices that read the battle's context and the clock (each scenario
 names its battle kind, `GameConfig::unowned_kind` / `party_kind` / `exhibition_kind`; the sandbox's clock port says
-evening), base stats, add to the recruit rate, roll back when the creature broke free and act on the recruited
+evening), base stats, add to the recruit rate, return when the creature broke free and act on the recruited
 record (BATTLE.md "Recruit devices").
 
 ## Battle sandbox

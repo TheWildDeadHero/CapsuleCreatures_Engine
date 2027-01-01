@@ -1638,6 +1638,15 @@ RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RE
                                            "test_script.cpp": WORLD_TREE_QUERIES}.items()})
 
 
+## Why the Starter's battle outputs changed when its Orbs became summoned: the message's wording only.
+ORB_SUMMONED = ("The Starter's message orb_thrown is orb_summoned (\"summoned an Orb!\") and care_orb_kept says that "
+                "the Care Orb returned")
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in {n: ORB_SUMMONED for n in (
+                            "sandbox_map/battle.cpp", "sandbox_party/battle.cpp", "starter/test_battle.cpp",
+                            "starter_battle/battle.cpp", "test_battle/battle.cpp")}.items()})
+
+
 def sequence_symbol(name: str) -> str:
    """Symbol CMakeLists.txt gives a test sequence: kSeq + the CamelCased file name.
    @param name  file name without .json

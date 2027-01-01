@@ -90,7 +90,7 @@ item "Remedy" {
 # user): the structure's 3 checks against the ruleset's recruit_odds with a bonus of 5 (README "Recruiting").
 item "Orb" {
    on use_battle {
-      text orb_thrown;
+      text orb_summoned;
       recruit holder 5;
    }
 }
@@ -98,11 +98,11 @@ item "Orb" {
 # D-51 (README "Recruiting"): orbs that read what the battle is about and what the creature is. The Dusk Orb's bonus
 # is 15 in the evening and at night (the game's clock port: the sandbox's battles take place in the evening), else 3,
 # and in an unowned battle (the battle's kind, Setup::context) it adds half the creature's base hit points (at most
-# 100) to its recruit rate; the Care Orb rolls back with odds 1 in 2 when the creature broke free, and a creature it
+# 100) to its recruit rate; the Care Orb returns with odds 1 in 2 when the creature broke free, and a creature it
 # recruits joins healed and cured with a bond of 100.
 item "Dusk Orb" {
    on use_battle {
-      text orb_thrown;
+      text orb_summoned;
       let bonus = 3;
       if field.time_of_day == evening or field.time_of_day == night {
          bonus = 15;
@@ -117,7 +117,7 @@ item "Dusk Orb" {
 
 item "Care Orb" {
    on use_battle {
-      text orb_thrown;
+      text orb_summoned;
       recruit holder 5;
       chance 1/2 {
          keep_item;
