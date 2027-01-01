@@ -148,6 +148,9 @@ if it has one. The game builds as `capsule_<name>` (and
 `capsule_<name>.gba` on the GBA), like an app. A parent repository with the
 engine as a subproject calls `capsule_game(<folder>)` itself instead.
 
+To hand a game to Linux players, `tools/flatpak_game.py` packs it as a
+Flatpak for x86_64 and ARM64: see [Flatpaks of a game](FLATPAK.md).
+
 ## Byte order and alignment (P-19)
 
 Data that crosses a boundary (ROM blobs, saves, link and trade records, the

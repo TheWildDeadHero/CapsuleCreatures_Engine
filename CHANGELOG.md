@@ -5,6 +5,9 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Flatpaks of a game** ([Flatpaks](docs/FLATPAK.md)): `tools/flatpak_game.py GAME --arch all` packs a game for Linux,
+  for x86_64 and ARM64 computers: a file to hand out per processor type, and a repository with both under the game's
+  one ID. The project's optional `"flatpak"` object gives the ID, title, summary, developer, licence and icon.
 - **Scripts read more of a record** ([Scripts](docs/SCRIPTS.md)): `role_get(...) bits <first> <count> -> var(v);` reads
   part of a role (a 32-bit role is only readable in parts), `member <slot> owner -> var(v);` whose a creature is,
   `boxes find move <move> -> var(v);` whether a boxed one knows a move, `party forget <slot> <move slot>;` makes a

@@ -26,6 +26,7 @@ emulator, a flash cart and the desktop. Changes in each release are in
 | Topic | What it covers |
 |---|---|
 | <a href="docs/BUILDING.md">Building and targets</a> | toolchains, the CMake presets, VS Code tasks, what each target builds, byte order |
+| <a href="docs/FLATPAK.md">Flatpaks of a game</a> | packing a game for Linux, for x86_64 and ARM64 computers |
 | <a href="docs/ARCHITECTURE.md">Architecture and modules</a> | the folder layout, VRAM uploads, memory placement, random streams, input targets, text and code pages |
 | <a href="docs/DATA_FORMATS.md">Data and manifest formats</a> | sprite frames, worlds, tilesets and maps, encounters, field rules and actions, map events, objects, eventing, locations, the bestiary |
 | <a href="docs/BATTLE.md">Battle</a> | the battle engine, creature records, battle data and rulesets, the Starter sample and its rules, the bag, item use, the save image, growth |
