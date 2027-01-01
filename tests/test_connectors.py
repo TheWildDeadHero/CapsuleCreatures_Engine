@@ -256,6 +256,8 @@ class ConnectorTests(unittest.TestCase):
          ("import importlib\nQt = importlib.import_module('PySide6.QtCore')\n", 3, "imports PySide6.QtCore"),
          ("__import__('ctypes')\n", 3, "imports ctypes"),
          ("def register(c):\n   c.attach('map', c.block())\n", 2, "for plugin API 2"),
+         ("def register(c):\n   c.attach('map', c.block())\n", 5, "connectors for API 3, 4"),
+         ("def register(c):\n   pass\n", 4, "attaches nowhere"),
          ("def register(c):\n   pass\n", 3, "attaches nowhere"),
          ("def register(c):\n   c.attach('galaxy', c.block())\n", 3, "'galaxy' is no attach point"),
          ("def register(c):\n   c.attach('map', c.block())\n   c.on_transform(print)\n", 3, "transform hooks"),

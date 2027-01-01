@@ -5,6 +5,8 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- Connectors of plugins written for plugin API 4 are taken (`tools/connectors.py`): the API adds panels to the
+  editors, and connectors are as in API 3.
 - **Scripts read more of a record** ([Scripts](docs/SCRIPTS.md)): `role_get(...) bits <first> <count> -> var(v);` reads
   part of a role (a 32-bit role is only readable in parts), `member <slot> owner -> var(v);` whose a creature is,
   `boxes find move <move> -> var(v);` whether a boxed one knows a move, `party forget <slot> <move slot>;` makes a
