@@ -1,13 +1,15 @@
 /// @file
 /// D-36 §3.3 N1: the default party searches (capsule/script/port.h namespace party: C7: count(), find_move(); C13:
-/// lead(), count_alive(), member_field(); C15: find_species()) over the party the box statements were given. What a
-/// record means comes from the record reads (record_used(), record_egg(), record_species(), empty_move()), so a game
-/// whose records are not the battle data's defines those four and keeps the searches; this file needs neither the
-/// battle data nor the egg rules. Weak (CAPSULE_WEAK), as every party default.
+/// lead(), count_alive(), member_field(); C15: find_species(); N2: forget_move()) over the party the box statements
+/// were given. What a record means comes from the record reads (record_used(), record_egg(), record_species(),
+/// record_owner(), empty_move()), so a game whose records are not the battle data's defines those and keeps the
+/// searches; this file needs neither the battle data nor the egg rules. Weak (CAPSULE_WEAK), as every party default.
 #include "capsule/core/memory.h"
 #include "capsule/monster/monster.h"
 #include "capsule/script/ops.h"
 #include "capsule/script/port.h"
+
+#include <initializer_list>
 
 namespace capsule::script::party
 {
@@ -145,11 +147,35 @@ CAPSULE_WEAK int32_t member_field(int32_t slot, MemberField field)
       const monster::RoleId role = monster::find_custom(kFriendshipRole);
       return role != monster::kNoRole ? static_cast<int32_t>(monster::get(*rec, role)) : 0;
    }
+   case MemberField::Owner:
+      return static_cast<int32_t>(record_owner(*rec));
    case MemberField::Data:   // C15: member_data()
    case MemberField::NUM_MEMBER_FIELDS:
       break;
    }
    return 0;
+}
+
+CAPSULE_WEAK void forget_move(int32_t slot, int32_t move_slot)
+{
+   using monster::Role;
+   const int last = monster::count(Role::Moves) - 1;
+   if (member(slot) == nullptr || move_slot < 0 || move_slot > last)
+   {
+      return;
+   }
+   monster::Record& rec = boxes::party()->members[slot];
+   for (int s = move_slot; s < last; ++s)
+   {
+      // the next move up, with its points and raises
+      for (const Role role : {Role::Moves, Role::Pp, Role::PpUps})
+      {
+         monster::set(rec, role, s, monster::get(rec, role, s + 1));
+      }
+   }
+   monster::set(rec, Role::Moves, last, empty_move());
+   monster::set(rec, Role::Pp, last, 0);
+   monster::set(rec, Role::PpUps, last, 0);
 }
 
 } // namespace capsule::script::party

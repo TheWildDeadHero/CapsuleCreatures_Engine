@@ -45,6 +45,7 @@ extern const std::array<WaitPoll, kWaitCount> kModulePolls;
 ///@{
 Outcome op_role_get(Context& c, Op op, const uint8_t* p, const uint8_t* base);      ///< RoleGet.
 Outcome op_role_set(Context& c, Op op, const uint8_t* p, const uint8_t* base);      ///< RoleSet.
+Outcome op_role_bits(Context& c, Op op, const uint8_t* p, const uint8_t* base);     ///< N2: RoleBits.
 Outcome op_item_give(Context& c, Op op, const uint8_t* p, const uint8_t* base);     ///< ItemGive / ItemTake.
 Outcome op_item_count(Context& c, Op op, const uint8_t* p, const uint8_t* base);    ///< ItemCount.
 Outcome op_item_query(Context& c, Op op, const uint8_t* p, const uint8_t* base);    ///< C7: ItemQuery.

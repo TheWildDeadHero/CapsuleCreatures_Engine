@@ -273,6 +273,14 @@ CAPSULE_WEAK void add_stat(uint8_t stat, int32_t amount)
    capsule::stats::add(stat, amount);
 }
 
+// N2: read as a signed 32-bit script value
+CAPSULE_WEAK int32_t stat(uint8_t stat)
+{
+   constexpr uint32_t kMost = INT32_MAX;
+   const uint32_t v = capsule::stats::get(stat);
+   return static_cast<int32_t>(v < kMost ? v : kMost);
+}
+
 // C9: the engine has no visual field animations and draws its cell edits at once.
 CAPSULE_WEAK void redraw_map()
 {

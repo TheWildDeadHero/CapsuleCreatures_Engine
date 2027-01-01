@@ -38,7 +38,8 @@ targets), `return;`, `end;`, `switch` with `case 1, 2 { }` and `default { }`,
 `var(v) = random(n);`, `yesno -> var(v);`, `delay n;`,
 `role_get(slot, role, element) -> var(v);` and `role_set(slot, role, element,
 value);` (a party record's role, engine or custom, by name or ID; element 0
-when left out), the bag statements `give_item` / `take_item` /
+when left out; `role_get(...) bits <first> <count>` reads some of its
+bits), the bag statements `give_item` / `take_item` /
 `count_item`, `open_bag`, `shop "Name" money var(v);` and `time_of_day`
 (G2: see ["Inventory, item use and the save image"](BATTLE.md#inventory-item-use-and-the-save-image-g2-d-26-section-2)), and compile-time
 `when [not] game(a, b) { }` for build variants (the manifest's `game` and
@@ -49,7 +50,9 @@ when left out), the bag statements `give_item` / `take_item` /
 `assets` (checks `text:` references), `world` (checks map names) and
 `battle` (the game's battle manifest: its record layout gives role names,
 custom roles, element counts, widths and the party size for `role_get` /
-`role_set` and record placeholders, and `script_ids.h` `ROLE_<NAME>`).
+`role_set` and record placeholders, and `script_ids.h` `ROLE_<NAME>`; a
+project without battle data names its record layout file in
+`record_layout` instead, the one its `"monster_layout"` names).
 
 **Checks** (build errors): undefined or duplicate names, labels and
 arities; recursion anywhere in the call graph (the cycle is named) and call
@@ -93,7 +96,8 @@ keeps the saved values; a stat removed since is dropped and counted in
 `save::Notes::dropped_stats`). The statement reaches it through
 `world::add_stat()`, whose default is `stats::add()`; `"stats_port": true`
 says the game's port replaces it (the game may keep its own rules over
-`stats::get()` / `set()`).
+`stats::get()` / `set()`). `stat get NAME -> var(v);` reads one: a bound
+stat's variable, else `world::stat()` (default `stats::get()`).
 
 Map events (B-3) run scripts from the field: see ["Map events"](DATA_FORMATS.md#map-events-b-3)
 under Overworld maps. Map objects (B-21) add `move`, `face`, `hide` and `show`

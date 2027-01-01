@@ -459,6 +459,16 @@ class Stats(unittest.TestCase):
       amount = add_one[1 + VAR_ID_BYTES:-1]   # the operand after AddVar's variable, before End
       self.assertEqual(self.code("stat add visits;"), bytes([sc.OP["Stat"], 1]) + amount + bytes([sc.OP["End"]]))
 
+   def test_get(self) -> None:
+      """N2: a bound stat reads its variable; a held one is StatGet with its index and the result."""
+      self.assertEqual(self.code("stat get steps -> var(v);"), self.code("var(v) = var(v);"))
+      var = self.code("var(v) = 0;")[1:1 + VAR_ID_BYTES]
+      self.assertEqual(self.code("stat get visits -> var(v);"),
+                       bytes([sc.OP["StatGet"], 1]) + var + bytes([sc.OP["End"]]))
+      for body, text in (("stat get jumps -> var(v);", "no statistic"), ("stat get visits;", "expected '->'")):
+         errs = errors(compile_text(f"var v : u16;\nscript s {{ {body} }}", **self.MANIFEST))
+         self.assertTrue(any(text in e for e in errs), (body, errs))
+
    def test_refusals(self) -> None:
       """An undeclared stat, a missing add, malformed stats (G2: a max on a bound stat, or out of 32 bits)."""
       for body, text in (("stat add jumps;", "no statistic"), ("stat steps;", "expected 'add'")):
@@ -736,13 +746,18 @@ class BoxesStatements(unittest.TestCase):
       """The op, the kind, the result."""
       end = bytes([sc.OP["End"]])
       var = self.code("var(v) = 0;")[1:1 + VAR_ID_BYTES]
-      for kind in sc.BOXES_KINDS:
+      for kind in (k for k in sc.BOXES_KINDS if k != sc.BOXES_FIND_MOVE):
          self.assertEqual(self.code(f"boxes {kind} -> var(v);"),
                           bytes([sc.OP["Boxes"], sc.BOXES_KINDS.index(kind)]) + var + end)
+      # N2: the move search takes the move
+      move = self.code("var(v) += 33;")[1 + VAR_ID_BYTES:-1]
+      self.assertEqual(self.code("boxes find move 33 -> var(v);"),
+                       bytes([sc.OP["Boxes"], sc.BOXES_KINDS.index(sc.BOXES_FIND_MOVE)]) + var + move + end)
 
    def test_refusals(self) -> None:
       """A query without its result, an unknown kind."""
-      for body in ("boxes free;", "boxes hatched var(v);", "boxes empty -> var(v);"):
+      for body in ("boxes free;", "boxes hatched var(v);", "boxes empty -> var(v);",
+                   "boxes find 33 -> var(v);", "boxes find move -> var(v);"):
          self.assertTrue(errors(compile_text(f"var v : u16;\nscript s {{ {body} }}")), body)
 
 
@@ -1022,12 +1037,15 @@ class MemberStatements(unittest.TestCase):
          self.assertEqual(self.code(f"member 3 {field} -> var(v);"),
                           bytes([sc.OP["Member"], sc.MEMBER_FIELDS.index(field)]) + var + self.operand(3) + end)
       self.assertEqual(self.code("member var(v) egg -> var(v);")[0], sc.OP["Member"])
+      # N2: a move forgotten: the member, the move slot
+      self.assertEqual(self.code("party forget 2 1;"), bytes([party, sc.PARTY_KINDS.index(sc.PARTY_FORGET)])
+                       + self.operand(2) + self.operand(1) + end)
       self.assertEqual(self.code("party count hatched -> var(v);")[1], sc.PARTY_KINDS.index("count"))
 
    def test_refusals(self) -> None:
       """An unknown field, a type without its number, a query without its result, an unknown party kind."""
       for body in ("member 1 level -> var(v);", "party has type -> var(v);", "party lead;", "party has 3 -> var(v);",
-                   "party sing;"):
+                   "party sing;", "party forget 2;"):
          self.assertTrue(errors(compile_text(f"var v : u16;\nscript s {{ {body} }}")), body)
 
 
@@ -1432,6 +1450,54 @@ class Roles(unittest.TestCase):
       # engine roles by name without the battle; custom roles by ID only
       self.assertEqual(self.code("role_get(5, level) -> var(v);")[5], 5)
       self.assertEqual(self.code("role_set(0, 130, 0, 1);")[3], 130)
+
+   def test_bits(self) -> None:
+      """N2: some of a role's bits: RoleBits, as RoleGet with the first bit and the count; the range they fit."""
+      battle = {"battle": str(STATS3)}
+      self.assertEqual(self.code("role_get(1, seed) bits 16 8 -> var(v);", **battle),
+                       bytes([sc.OP["RoleBits"], 0, 0, sc.OPND_CONST8, 1, 1, sc.OPND_CONST8, 0, 16, 8, sc.OP["End"]]))
+      for src, text in (("role_get(0, seed) bits 25 8 -> var(v);", "do not fit the role (32 bits"),
+                        ("role_get(0, seed) bits 0 32 -> var(wide);", "at most 31 at once"),
+                        ("role_get(0, seed) bits 3 0 -> var(v);", "do not fit the role"),
+                        ("role_get(0, seed) bits 0 9 -> var(v);", "outside v's range")):
+         errs = self.errs(src, **battle)
+         self.assertTrue(any(text in e for e in errs), (src, errs))
+
+   def test_record_layout_file(self) -> None:
+      """N2: a project's own roles without battle data: the manifest's "record_layout", or compile_file(record_layout=)
+      with the one the game is built with; the two must agree; dependencies; refused beside a battle, and when a file
+      is no layout."""
+      layout = {"schema": "capsule.record-layout/1", "stats": ["hp", "speed"],
+                "monster_layout": {"party_size": 3, "move_slots": 2,
+                                   "roles": ["species_key", {"custom": "ribbons", "width": 27}]}}
+      with tempfile.TemporaryDirectory() as tmp:
+         d = Path(tmp)
+         manifest = {"schema": "capsule.scripts/1", "sources": ["a.cscript"]}
+         (d / "scripts.json").write_text(json.dumps(manifest), encoding="utf-8")
+         (d / "a.cscript").write_text("var v : u8;\nscript s { role_get(2, ribbons) bits 19 1 -> var(v); }",
+                                      encoding="utf-8")
+         (d / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
+         bare = errors(sc.compile_file(d / "scripts.json"))
+         self.assertTrue(any("'ribbons' is not a record role" in e for e in bare), bare)
+         comp = sc.compile_file(d / "scripts.json", record_layout=d / "layout.json")
+         self.assertEqual(errors(comp), [])
+         self.assertIn(str(d / "layout.json"), comp.deps)
+         self.assertEqual(comp.field.party_size, 3)
+         named = {**manifest, "record_layout": "layout.json"}
+         (d / "scripts.json").write_text(json.dumps(named), encoding="utf-8")
+         for given in (None, d / "layout.json"):
+            comp = sc.compile_file(d / "scripts.json", record_layout=given)
+            self.assertEqual(errors(comp), [])
+            self.assertIn(str(d / "layout.json"), comp.deps)
+         layout["monster_layout"]["roles"].insert(0, {"custom": "marks", "width": 4})
+         (d / "other.json").write_text(json.dumps(layout), encoding="utf-8")
+         self.assertTrue(any("is not the layout the game is built with" in e for e in errors(
+            sc.compile_file(d / "scripts.json", record_layout=d / "other.json"))))
+         (d / "scripts.json").write_text(json.dumps(manifest), encoding="utf-8")
+         self.assertTrue(errors(sc.compile_file(d / "scripts.json", record_layout=d / "scripts.json")))
+         (d / "scripts.json").write_text(json.dumps({**manifest, "battle": str(STATS3)}), encoding="utf-8")
+         self.assertTrue(any("without battle data" in e for e in errors(
+            sc.compile_file(d / "scripts.json", record_layout=d / "layout.json"))))
 
    def test_ids_and_bindings(self) -> None:
       """The fixture's scripts name the stats3 layout: ROLE_ ids, record bindings of custom roles."""

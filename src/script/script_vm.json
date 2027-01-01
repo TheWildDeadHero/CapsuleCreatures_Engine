@@ -807,8 +807,8 @@
    "name": "Party",
    "kind": "generic",
    "doc": "C7: heal, stash or restore the party, count its members, or find one knowing a move; C8: give a creature or an egg.; C13: the lead's slot, count the living members, ask about a type.",
-   "bytes": "kind8 (PartyOp), [Count: hatched8, var16], [Find: var16 (slot), var16 (species, or kNoVar), operand (move)], [Give: var16, operand (species), operand (level), operand (item)], [GiveEgg: var16, operand (species)], [Lead: var16], [CountAlive: var16, operand (slot left out, or kNoMember)], [HasType: var16, operand (type)], [FindSpecies: var16 (slot), operand (species)]",
-   "does": "C7: party::heal() / stash() / restore(); var = party::count(); slot var = party::find_move() (the party's size when none), species var = its species; C8: var = party::give() / give_egg() (kGivenParty, kGivenBoxes, kGivenNone); C13: var = party::lead() / count_alive() / has_type(); C15: slot var = party::find_species() (the party's size when none)",
+   "bytes": "kind8 (PartyOp), [Count: hatched8, var16], [Find: var16 (slot), var16 (species, or kNoVar), operand (move)], [Give: var16, operand (species), operand (level), operand (item)], [GiveEgg: var16, operand (species)], [Lead: var16], [CountAlive: var16, operand (slot left out, or kNoMember)], [HasType: var16, operand (type)], [FindSpecies: var16 (slot), operand (species)], [Forget: operand (slot), operand (move slot)]",
+   "does": "C7: party::heal() / stash() / restore(); var = party::count(); slot var = party::find_move() (the party's size when none), species var = its species; C8: var = party::give() / give_egg() (kGivenParty, kGivenBoxes, kGivenNone); C13: var = party::lead() / count_alive() / has_type(); C15: slot var = party::find_species() (the party's size when none); N2: party::forget_move()",
    "module": "party",
    "handler": "op_party"
   },
@@ -910,9 +910,9 @@
    "id": 107,
    "name": "Boxes",
    "kind": "generic",
-   "doc": "C16: ask the storage boxes for the records that are not eggs, the free slots or the current box.",
-   "bytes": "kind8 (BoxesOp), var16",
-   "does": "C16: var = boxes::hatched() / free() / current()",
+   "doc": "C16: ask the storage boxes for the records that are not eggs, the free slots, the current box or a known move.",
+   "bytes": "kind8 (BoxesOp), var16, [FindMove: operand (move)]",
+   "does": "C16: var = boxes::hatched() / free() / current(); N2: boxes::find_move()",
    "module": "boxes",
    "handler": "op_boxes"
   },
@@ -965,6 +965,24 @@
    "does": "the contact lists and call methods of the battle data (capsule/script/contact_port.h): Pick opens the contacts' menu (waits; var = the contact + 1, 0 backed out); Count; Add, Meet, Drop, Take (var = 1 when done); Waiting (the first that arrived + 1, 0 none); Species, Calls, Role (one contact's); Status (capsule::call::Standing); Odds; Fee; Call (its fee taken from the money variable; var = capsule::call::Answer); Ringing (the contact that calls + 1, 0 none); Answer, Ignore (capsule::call::Answer)",
    "module": "call",
    "handler": "op_contact"
+  },
+  {
+   "id": 114,
+   "name": "RoleBits",
+   "kind": "generic",
+   "doc": "D-36 §3.3 N2: read part of a party record's role: some of its bits.",
+   "bytes": "var16, operand (slot), role8, operand (element), first8, count8",
+   "does": "var = count bits of the element from bit first on (party::role_bits()); a role of 32 bits is read whole only in parts, as RoleGet stops at a signed 32-bit value's most",
+   "module": "party",
+   "handler": "op_role_bits"
+  },
+  {
+   "id": 115,
+   "name": "StatGet",
+   "kind": "generic",
+   "doc": "D-36 §3.3 N2: read a game statistic the game's port holds (a stat bound to a variable compiles to SetVar instead).",
+   "bytes": "stat8 (the manifest's stats index), var16",
+   "does": "var = world::stat() (the default: the engine's counter, capsule/stats/stats.h; clamps to the variable's range)"
   }
  ],
  "enums": [
@@ -2197,6 +2215,11 @@
      "name": "FindSpecies",
      "doc": "C15: the first member of a species (`party find species <species> -> var(slot)`; an egg is none).",
      "word": "find species"
+    },
+    {
+     "name": "Forget",
+     "doc": "D-36 §3.3 N2: a member forgets the move in a slot; the later ones move up (`party forget <slot> <move slot>;`).",
+     "word": "forget"
     }
    ],
    "count": {
@@ -2314,11 +2337,41 @@
      "name": "Data",
      "doc": "C15: a field of the game's record by its id (`member <slot> data <id>`; the engine's default: a monster role id, element 0).",
      "word": "data"
+    },
+    {
+     "name": "Owner",
+     "doc": "D-36 §3.3 N2: whose it is (`member <slot> owner`): MemberOwner, the game's answer.",
+     "word": "owner"
     }
    ],
    "count": {
     "name": "NUM_MEMBER_FIELDS",
     "doc": "Number of fields."
+   }
+  },
+  {
+   "name": "MemberOwner",
+   "type": "uint8_t",
+   "doc": [
+    "D-36 §3.3 N2: what `member <slot> owner` answers."
+   ],
+   "values": [
+    {
+     "name": "Player",
+     "doc": "The player's own."
+    },
+    {
+     "name": "OtherId",
+     "doc": "Another owner's: its owner id is not the player's."
+    },
+    {
+     "name": "OtherName",
+     "doc": "The player's id under another name or language."
+    }
+   ],
+   "count": {
+    "name": "NUM_MEMBER_OWNERS",
+    "doc": "Number of answers."
    }
   },
   {
@@ -2463,6 +2516,11 @@
      "name": "Current",
      "doc": "The current box, the one a deposit tries first (`boxes current -> var(v);`).",
      "word": "current"
+    },
+    {
+     "name": "FindMove",
+     "doc": "D-36 §3.3 N2: 1 when a boxed record that is not an egg knows a move (`boxes find move <move> -> var(v);`).",
+     "word": "find move"
     }
    ],
    "count": {

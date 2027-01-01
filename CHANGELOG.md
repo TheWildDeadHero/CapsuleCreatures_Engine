@@ -5,6 +5,12 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Scripts read more of a record** ([Scripts](docs/SCRIPTS.md)): `role_get(...) bits <first> <count> -> var(v);` reads
+  part of a role (a 32-bit role is only readable in parts), `member <slot> owner -> var(v);` whose a creature is,
+  `boxes find move <move> -> var(v);` whether a boxed one knows a move, `party forget <slot> <move slot>;` makes a
+  member forget one, and `stat get <name> -> var(v);` reads a game statistic. A project without battle data may name
+  its own record roles in scripts: the scripts manifest's `"record_layout"` names the project's layout file, and the
+  build checks that it is the one the game is built with.
 - **Fixed**: a polygon shape's points are checked: each must be `[x, y]` with whole numbers. A coordinate of `true`
   or `false` was drawn as 1 or 0, and other wrong points stopped the build with a Python error instead of naming the
   shape.

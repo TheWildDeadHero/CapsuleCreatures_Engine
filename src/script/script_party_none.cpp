@@ -64,6 +64,22 @@ CAPSULE_WEAK bool has_type(int32_t type)
    return false;
 }
 
+CAPSULE_WEAK void forget_move(int32_t slot, int32_t move_slot)
+{
+   (void)slot;
+   (void)move_slot;   // N2: no move table
+}
+
+CAPSULE_WEAK int32_t role_bits(uint8_t slot, uint8_t role, uint8_t element, uint8_t first, uint8_t count)
+{
+   (void)slot;
+   (void)role;
+   (void)element;
+   (void)first;
+   (void)count;
+   return 0;   // N2: no records (the engine's port reads them: src/script/script_port_hal.cpp)
+}
+
 CAPSULE_WEAK int32_t member_data(int32_t slot, int32_t id)
 {
    (void)slot;
@@ -92,6 +108,12 @@ namespace capsule::script::boxes
 CAPSULE_WEAK int32_t hatched()
 {
    return count();   // C16: no eggs without battle data
+}
+
+CAPSULE_WEAK bool find_move(uint16_t move)
+{
+   (void)move;
+   return false;   // N2: no move table
 }
 
 } // namespace capsule::script::boxes

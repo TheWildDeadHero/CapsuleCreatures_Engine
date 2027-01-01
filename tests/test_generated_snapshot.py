@@ -1380,6 +1380,14 @@ STORY_QUERIES_CHANGES = {"test_script.cpp": STORY_QUERIES_REASON, "test_script_i
 RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
                          for name, why in STORY_QUERIES_CHANGES.items()})
 
+## Why the record queries' outputs changed: the test scripts gain a role's bits, a statistic's value, the boxes' move
+## search, a member's owner and a forgotten move.
+RECORD_QUERIES_REASON = "The test scripts gain the record queries (role bits, stat get, boxes find move, owner, forget)"
+## The files they changed, and why.
+RECORD_QUERIES_CHANGES = {name: RECORD_QUERIES_REASON for name in ("test_script.cpp", "test_script_ids.h")}
+RECORDED_CHANGES.update({name: (RECORDED_CHANGES[name] + "; then " if name in RECORDED_CHANGES else "") + why
+                         for name, why in RECORD_QUERIES_CHANGES.items()})
+
 ## The platform the battle and transfer compiles are checked for, as CMake passes CAPSULE_PLATFORM to each of them
 ## (the host build whose ctest runs this test; the outputs do not depend on it, the limit checks do).
 SNAPSHOT_PLATFORM = "headless"

@@ -3,15 +3,19 @@
 /// this program defines the record reads (a species key that is the species number, 0 for an unused slot, whatever
 /// the party's count says; an egg by a custom role, seen by scripts as the species kEggSpecies; 0 for an empty move
 /// slot) and keeps the stash in its own party, with no battle data and no egg rules. Then the PC item storage
-/// (items::in_pc() over pc_pocket()): one slot holding that many, not the slots' total.
+/// (items::in_pc() over pc_pocket()): one slot holding that many, not the slots' total. N2: the owner, a forgotten
+/// move, and the boxes' queries (src/script/script_boxes_find.cpp, script_boxes_store.cpp) over slots written in
+/// place, which the storage's used marks do not know.
 #include "capsule/inventory/bag.h"
 #include "capsule/inventory/data.h"
 #include "capsule/monster/monster.h"
 #include "capsule/script/ops.h"
 #include "capsule/script/port.h"
+#include "capsule/storage/storage.h"
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace capsule::hal::system
 {
@@ -36,16 +40,20 @@ constexpr uint16_t kMovesAt = 32;                  ///< First bit of the moves (
 constexpr uint16_t kHitPointsAt = 96;              ///< First bit of the hit points.
 constexpr uint16_t kFriendshipAt = 112;            ///< First bit of the friendship.
 constexpr uint16_t kHatchingAt = 120;              ///< First bit of the egg mark.
+constexpr uint16_t kPointsAt = 128;                ///< First bit of the moves' points.
+constexpr uint16_t kRaisesAt = 160;                ///< First bit of their raises.
 constexpr uint8_t kByteBits = 8;                   ///< Bits of each custom role.
-constexpr uint16_t kRecordBytes = 16;              ///< The record's bytes.
+constexpr uint16_t kRecordBytes = 24;              ///< The record's bytes.
 constexpr int kCustomRoles = 2;                    ///< The custom roles.
 constexpr uint16_t kOffsets[] = {
    0,                        // species_key
    capsule::monster::kAbsent, capsule::monster::kAbsent, capsule::monster::kAbsent, capsule::monster::kAbsent,
    capsule::monster::kAbsent,
    kMovesAt,                 // moves
+   kPointsAt,                // pp
+   kRaisesAt,                // pp_ups
    capsule::monster::kAbsent, capsule::monster::kAbsent, capsule::monster::kAbsent, capsule::monster::kAbsent,
-   capsule::monster::kAbsent, capsule::monster::kAbsent, capsule::monster::kAbsent, capsule::monster::kAbsent,
+   capsule::monster::kAbsent, capsule::monster::kAbsent,
    kHitPointsAt,             // current_hp
    capsule::monster::kAbsent, capsule::monster::kAbsent, capsule::monster::kAbsent, capsule::monster::kAbsent,
    capsule::monster::kAbsent, capsule::monster::kAbsent, capsule::monster::kAbsent, capsule::monster::kAbsent};
@@ -69,10 +77,20 @@ constexpr capsule::inventory::PocketData kPockets[] = {
 constexpr capsule::inventory::ItemInfo kItemInfos[kItems] = {};   // every item in the first pocket
 ///@}
 
+/// @name The program's boxes
+///@{
+constexpr uint8_t kBoxes = 2;             ///< Boxes.
+constexpr uint16_t kBoxSlots = 5;         ///< Slots of each.
+constexpr uint32_t kSlotsPerUsedByte = 8;   ///< Used marks a byte holds.
+constexpr uint32_t kUsedBytes = (kBoxes * kBoxSlots + kSlotsPerUsedByte - 1) / kSlotsPerUsedByte;   ///< Their bytes.
+///@}
+
 constexpr uint16_t kEggSpecies = 99;   ///< The species scripts see in an egg.
 
 capsule::monster::Party g_party{};      ///< The party in play.
 capsule::monster::Party g_kept{};       ///< The program's own stash.
+capsule::storage::Buffer<kBoxes * kBoxSlots * kRecordBytes, kUsedBytes> g_box_bytes{};   ///< The boxes' bytes.
+capsule::storage::Storage g_boxes = capsule::storage::view(g_box_bytes);                 ///< The boxes.
 capsule::inventory::Bag g_bag{};        ///< The bag and the store.
 bool g_store = true;                    ///< The program has a PC item storage.
 } // namespace
@@ -82,6 +100,11 @@ namespace capsule::monster
 const Layout kLayout = {kOffsets, nullptr, nullptr, kCustom, 0, kRecordBytes, kRecordBytes, kDefaultStatCount,
                         kMoveSlots, kPartySize, kCustomRoles, 0, {0}, 0};
 } // namespace capsule::monster
+
+namespace capsule::storage
+{
+const StorageData kStorage = {nullptr, kBoxSlots, kBoxes, 0};
+} // namespace capsule::storage
 
 namespace capsule::inventory
 {
@@ -107,6 +130,15 @@ uint16_t record_species(const monster::Record& rec)
    return record_egg(rec) ? kEggSpecies : static_cast<uint16_t>(monster::get(rec, monster::Role::SpeciesKey));
 }
 
+/// A record with this much friendship is another owner's.
+constexpr uint32_t kOthersFriendship = 5;
+
+MemberOwner record_owner(const monster::Record& rec)
+{
+   const bool other = monster::get(rec, monster::find_custom(monster::name_hash("friendship"))) == kOthersFriendship;
+   return other ? MemberOwner::OtherId : MemberOwner::Player;
+}
+
 uint16_t empty_move()
 {
    return 0;
@@ -125,6 +157,17 @@ uint8_t pc_pocket()
    return g_store ? kStorePocket : inventory::kNoPocket;
 }
 } // namespace capsule::script::items
+
+namespace capsule::script::boxes
+{
+/// A slot is used when its record's species key (the first 32 bits) is not 0.
+bool slot_used(const storage::Storage& st, int slot)
+{
+   uint32_t key = 0;
+   std::memcpy(&key, st.bytes + static_cast<uint32_t>(slot) * kRecordBytes, sizeof key);
+   return key != 0;
+}
+} // namespace capsule::script::boxes
 
 namespace
 {
@@ -261,6 +304,53 @@ void test_store()
    CHECK(!script::items::in_pc(kItem, 1));    // a game without one
 }
 
+/// N2: whose a member is, and a move forgotten: the later ones up with their points and raises.
+void test_owner_and_forget()
+{
+   constexpr uint32_t kPoints[kMoveSlots] = {11, 12, 13, 14};   // each move's points
+   constexpr uint32_t kRaises[kMoveSlots] = {1, 2, 3, 0};       // and raises
+   build();
+   CHECK(script::party::member_field(1, MemberField::Owner) == static_cast<int32_t>(script::MemberOwner::Player));
+   monster::set(g_party.members[1], monster::find_custom(monster::name_hash("friendship")), 0,
+                script::party::kOthersFriendship);
+   CHECK(script::party::member_field(1, MemberField::Owner) == static_cast<int32_t>(script::MemberOwner::OtherId));
+   monster::Record& rec = g_party.members[2];
+   for (int s = 0; s < kMoveSlots; ++s)
+   {
+      monster::set(rec, monster::id_of(Role::Moves), s, static_cast<uint32_t>(s + 1));
+      monster::set(rec, monster::id_of(Role::Pp), s, kPoints[s]);
+      monster::set(rec, monster::id_of(Role::PpUps), s, kRaises[s]);
+   }
+   script::party::forget_move(2, 1);
+   CHECK(monster::get(rec, Role::Moves, 0) == 1 && monster::get(rec, Role::Moves, 1) == 3);
+   CHECK(monster::get(rec, Role::Moves, 2) == 4 && monster::get(rec, Role::Moves, 3) == 0);
+   CHECK(monster::get(rec, Role::Pp, 1) == kPoints[2] && monster::get(rec, Role::Pp, 2) == kPoints[3]);
+   CHECK(monster::get(rec, Role::Pp, 3) == 0);
+   CHECK(monster::get(rec, Role::PpUps, 1) == kRaises[2] && monster::get(rec, Role::PpUps, 3) == 0);
+   script::party::forget_move(2, kMoveSlots);    // no such move slot
+   script::party::forget_move(kMembers, 0);      // no such member
+   CHECK(script::party::member_field(2, MemberField::Moves) == kMoveSlots - 1);
+}
+
+/// N2: the boxes' queries over slots written in place.
+void test_boxes()
+{
+   constexpr int32_t kSlots = kBoxes * kBoxSlots;
+   constexpr int kEggSlot = 1;
+   constexpr int kHatchedSlot = 4;
+   build();
+   std::memset(g_box_bytes.bytes, 0, sizeof g_box_bytes.bytes);
+   script::boxes::attach(&g_boxes, &g_party);
+   CHECK(script::boxes::count() == 0 && script::boxes::free() == kSlots && !script::boxes::find_move(kSharedMove));
+   std::memcpy(g_box_bytes.bytes + kEggSlot * kRecordBytes, g_party.members[0].bytes, kRecordBytes);
+   std::memcpy(g_box_bytes.bytes + kHatchedSlot * kRecordBytes, g_party.members[1].bytes, kRecordBytes);
+   CHECK(storage::count(g_boxes) == 0);   // the used marks know nothing of them
+   CHECK(script::boxes::count() == 2 && script::boxes::hatched() == 1 && script::boxes::free() == kSlots - 2);
+   CHECK(script::boxes::find_move(kSharedMove));
+   CHECK(!script::boxes::find_move(kEggMove));   // only an egg's
+   CHECK(!script::boxes::find_move(0));          // an empty slot is no move
+}
+
 } // namespace
 
 int main()
@@ -270,6 +360,8 @@ int main()
    test_stash();
    test_nothing();
    test_store();
+   test_owner_and_forget();
+   test_boxes();
    std::printf("script_record_reads_tests: %d checks, %d failed\n", g_checks, g_failures);
    return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

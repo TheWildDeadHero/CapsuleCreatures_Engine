@@ -1024,6 +1024,16 @@ Outcome execute_port(Context& c, Op op, const uint8_t* p, const uint8_t* base)
       world::add_stat(stat, amount);
       return Outcome::Continue;
    }
+   case Op::StatGet:
+   {
+      // stat8, var16
+      const uint8_t stat = *p++;
+      const VarId v{load_le16(p)};
+      p += kU16Bytes;
+      next();
+      set_var(v, world::stat(stat));
+      return Outcome::Continue;
+   }
    case Op::ObjectOrder:
    {
       // operand (object), fixed8, order8
@@ -1857,9 +1867,11 @@ Outcome execute(Context& c)
    case Op::Name:
    case Op::Counter:
    case Op::Stat:
+   case Op::StatGet:
       return execute_port(c, op, p, base);
    // D-36 package 2: the ops of the bag, boxes, party roles, growth, combination and nursery modules
    case Op::RoleGet:
+   case Op::RoleBits:
    case Op::RoleSet:
    case Op::ItemGive:
    case Op::ItemTake:
@@ -2178,6 +2190,28 @@ Outcome op_role_get(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const 
    return Outcome::Continue;
 }
 
+/// RoleBits (D-36 §3.3 N2: a module op, reached through the game's dispatch table).
+/// @param c     the context
+/// @param op    the opcode
+/// @param p     the position after the opcode
+/// @param base  the running script's first byte
+/// @return what happened
+Outcome op_role_bits(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const uint8_t* base)
+{
+   Frame& f = c.stack[c.depth - 1];
+   // var16, operand (slot), role8, operand (element), first8, count8
+   const VarId v{load_le16(p)};
+   p += kU16Bytes;
+   const uint8_t slot = byte_index(operand(p));
+   const uint8_t role = *p++;
+   const uint8_t element = byte_index(operand(p));
+   const uint8_t first = *p++;
+   const uint8_t count = *p++;
+   advance(f, p, base);
+   set_var(v, party::role_bits(slot, role, element, first, count));
+   return Outcome::Continue;
+}
+
 /// RoleSet (D-36 package 2: a module op, reached through the game's dispatch table).
 /// @param c     the context
 /// @param op    the opcode
@@ -2314,6 +2348,15 @@ Outcome op_party(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const uin
       {
          set_var(VarId{species_var}, species);   // the species only when a member knows it
       }
+      break;
+   }
+   case PartyOp::Forget:
+   {
+      // N2: operand (slot), operand (move slot)
+      const int32_t slot = operand(p);
+      const int32_t move_slot = operand(p);
+      advance(f, p, base);
+      party::forget_move(slot, move_slot);
       break;
    }
    case PartyOp::FindSpecies:
@@ -2499,10 +2542,11 @@ Outcome op_boxes_open(Context& c, [[maybe_unused]] Op op, const uint8_t* p, cons
 Outcome op_boxes(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const uint8_t* base)
 {
    Frame& f = c.stack[c.depth - 1];
-   // A storage query through the boxes port: the hatched records, the free slots or the current box
+   // A storage query through the boxes port: the hatched records, the free slots, the current box or a known move
    const auto kind = static_cast<BoxesOp>(*p++);
    const VarId v{load_le16(p)};
    p += kU16Bytes;
+   const int32_t move = kind == BoxesOp::FindMove ? operand(p) : 0;
    advance(f, p, base);
    int32_t answer = 0;
    switch (kind)
@@ -2515,6 +2559,9 @@ Outcome op_boxes(Context& c, [[maybe_unused]] Op op, const uint8_t* p, const uin
       break;
    case BoxesOp::Current:
       answer = boxes::current();
+      break;
+   case BoxesOp::FindMove:
+      answer = boxes::find_move(static_cast<uint16_t>(clamp_to<int32_t>(move, 0, kMaxMoveId))) ? 1 : 0;
       break;
    case BoxesOp::NUM_BOXES_OPS:
       break;

@@ -286,6 +286,7 @@ add_library(capsule_engine STATIC
    src/script/script_counter.cpp
    src/script/script_party.cpp
    src/script/script_party_find.cpp
+   src/script/script_boxes_find.cpp
    # M6a K1: the clocks (capsule/core/clock.h) and the script Clock statements over them
    src/core/clock.cpp
    src/script/script_clock.cpp
@@ -872,10 +873,14 @@ function(capsule_game dir)
       if(debug_names)
          list(APPEND script_args --debug-names)
       endif()
-      set(script_bestiary_depends)
+      set(script_data_depends)
       if(bestiary)   # D-52: the dex statements may name the bestiary's ids
          list(APPEND script_args --bestiary ${bestiary_file})
-         set(script_bestiary_depends ${bestiary_file} ${CAPSULE_ROOT}/tools/bestiary_compiler.py)
+         set(script_data_depends ${bestiary_file} ${CAPSULE_ROOT}/tools/bestiary_compiler.py)
+      endif()
+      if(monster_layout)   # D-36 §3.3 N2: role_get / role_set may name the project's own record roles
+         list(APPEND script_args --record-layout ${dir}/${monster_layout})
+         list(APPEND script_data_depends ${dir}/${monster_layout} ${CAPSULE_ROOT}/tools/layout_compiler.py)
       endif()
       add_custom_command(
          OUTPUT  ${gen}/scripts.cpp ${gen}/script_ids.h ${usage}/scripts.json
@@ -886,7 +891,7 @@ function(capsule_game dir)
                ${CAPSULE_ROOT}/tools/usage.py ${CAPSULE_ROOT}/tools/usage_exclude.py ${exclude_file}
                ${CAPSULE_ROOT}/tools/asset_compiler.py
                ${CAPSULE_ROOT}/tools/sequence_compiler.py ${CAPSULE_TEXT_DEPENDS} ${dir}/${scripts} ${page}
-               ${script_bestiary_depends}
+               ${script_data_depends}
          DEPFILE ${gen}/scripts.d   # the sources the manifest names
          COMMENT "Compiling scripts of ${name}")
       target_sources(${target} PRIVATE ${gen}/scripts.cpp ${gen}/script_ids.h)

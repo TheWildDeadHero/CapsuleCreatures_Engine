@@ -122,6 +122,8 @@ const OpHandler kModuleOps[kOpCount] = {
    nullptr,           // 111 FlickerMetatile
    nullptr,           // 112 WarpTo
    op_contact,        // 113 Contact
+   op_role_bits,      // 114 RoleBits
+   nullptr,           // 115 StatGet
 };
 
 /// The module waits by wait kind (nullptr: not a module wait, or one no op of the table sets).

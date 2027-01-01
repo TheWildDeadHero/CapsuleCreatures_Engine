@@ -96,7 +96,7 @@
 /// | Name | slot8 (the name placeholder's index), source8 (NameSource), [Text: text ref], [Entry: list32 (asset key), operand index], [Number: operand], [Kind: kind8 (NameKind, or kFirstGameNameKind + the manifest's name_kinds index), operand id, counted8 (1: an operand count follows), [operand count]] | C4: script::set_name() of the source's text, cut to the slot's length (a kind: game::name_text(); the engine's kinds' defaults from the battle data and the party) |
 /// | Counter | kind8 (CounterOp), box8 (the manifest's counters index), var16 (its variable), [Show: x8, y8 (cells), label text ref] | C5: world::counter() with the variable's current value (the default: the text layer's banner) |
 /// | Stat | stat8 (the manifest's stats index), operand (the amount) | C6: world::add_stat() (G2: the default adds to the engine's counter, capsule/stats/stats.h) |
-/// | Party | kind8 (PartyOp), [Count: hatched8, var16], [Find: var16 (slot), var16 (species, or kNoVar), operand (move)], [Give: var16, operand (species), operand (level), operand (item)], [GiveEgg: var16, operand (species)], [Lead: var16], [CountAlive: var16, operand (slot left out, or kNoMember)], [HasType: var16, operand (type)], [FindSpecies: var16 (slot), operand (species)] | C7: party::heal() / stash() / restore(); var = party::count(); slot var = party::find_move() (the party's size when none), species var = its species; C8: var = party::give() / give_egg() (kGivenParty, kGivenBoxes, kGivenNone); C13: var = party::lead() / count_alive() / has_type(); C15: slot var = party::find_species() (the party's size when none) |
+/// | Party | kind8 (PartyOp), [Count: hatched8, var16], [Find: var16 (slot), var16 (species, or kNoVar), operand (move)], [Give: var16, operand (species), operand (level), operand (item)], [GiveEgg: var16, operand (species)], [Lead: var16], [CountAlive: var16, operand (slot left out, or kNoMember)], [HasType: var16, operand (type)], [FindSpecies: var16 (slot), operand (species)], [Forget: operand (slot), operand (move slot)] | C7: party::heal() / stash() / restore(); var = party::count(); slot var = party::find_move() (the party's size when none), species var = its species; C8: var = party::give() / give_egg() (kGivenParty, kGivenBoxes, kGivenNone); C13: var = party::lead() / count_alive() / has_type(); C15: slot var = party::find_species() (the party's size when none); N2: party::forget_move() |
 /// | ItemQuery | kind8 (ItemQueryOp), var16, operand (item), [Room, Pc: operand (n)] | C7: var = items::room() (1 when the bag takes n more) or items::pocket(); C30: items::in_pc() (1 when the PC holds n) |
 /// | MapView | kind8 (MapViewOp), [Layout: operand (map)] | C9: world::redraw_map() / world::set_layout(); C12: world::show_map_banner() |
 /// | Animation | kind8 (AnimationOp), [Arg: operand (index), operand (value)], [Start, Wait: operand (animation)] | C9: world::animation_arg() / animation_start(); Wait waits while world::animation_done() is false |
@@ -108,13 +108,15 @@
 /// | Member | field8 (MemberField), var16, operand (slot), [Data: operand (the field's id)] | C13: var = party::member_field(); C15 Data: var = party::member_data() |
 /// | Clock | kind8 (ClockOp), [Hour..Days: var16], [Wait: var16, operand (hours)], [Events: u8 (1: a result), [var16]] | M6a K1: var = world::clock_value() / clock_wait(); world::clock_reset(); K4: [var =] world::clock_events() |
 /// | Plot | kind8 (PlotOp), [Pick.. but Visit: var16], operand (plot; At: the object), [Plant: operand (crop)] | M6a K2: world::plot_op(); var = its answer (Pick: the items picked, the script gives them; K3 At: the object's plot, kNoPlot without one) |
-/// | Boxes | kind8 (BoxesOp), var16 | C16: var = boxes::hatched() / free() / current() |
+/// | Boxes | kind8 (BoxesOp), var16, [FindMove: operand (move)] | C16: var = boxes::hatched() / free() / current(); N2: boxes::find_move() |
 /// | Dex | kind8 (DexOp), regional8 (1: the regional list), [not EnableNational: var16 (Raise: kNoVar without a result)], [SeenSpecies / CaughtSpecies: operand (species)], [Param / Area / Number / Shown / HeldItem / HeldChance: operand (Param, Area, Shown, HeldItem, HeldChance: the entry; Number: the dex), operand (Param: the parameter; Area: the area; Number: the entry; Shown: the parameter or function; HeldItem, HeldChance: the item's index)], [Tier: operand (the entry), operand (the area), operand (the method, -1 any)], [Raise: operand (the entry), operand (the save parameter), operand (the amount)], [ResearchPoints / ResearchLevel: operand (the entry)], [InSubregion / InRegion / InWorld: operand (the entry), operand (the level's index)] | C21: dex::count() / species() / complete() / national() into var; EnableNational: dex::enable_national(); D-45: dex::param() / in_area() / number() into var; D-51: dex::tier() / shown() / held_item() / held_chance() into var; D-52: Raise: dex::raise() (its new value into var, when given); ResearchPoints / ResearchLevel: dex::research_points() / research_level() into var; InSubregion / InRegion / InWorld: dex::in_level() into var |
 /// | Save | var16 | C25: port::save_open(), then port::save_poll() each frame while it waits; var = 1 saved, 0 not |
 /// | SetMetatiles | operand (behavior), operand (metatile), operand (solid) | C27: world::set_metatiles(): until the next map, without drawing |
 /// | FlickerMetatile | operand x, operand y, operand (first), operand (second), operand (times), operand (frames), operand (solid) | C27: world::flicker_metatile(); the script goes on at once |
 /// | WarpTo | kind8 (WarpSlot), transition8 (Transition, 0xFF the default) | C29: world::warp_to(); waits until the new map is shown (world::warping()), or goes on when nothing is remembered |
 /// | Contact | kind8 (ContactOp), index8 (Pick to Role: the contact list; Status to Ignore: the call method), [Add: operand (party member)], [Meet: operand (species), operand (level)], [Drop / Species / Calls / Status / Odds / Fee: operand (contact)], [Role: operand (contact), role8], [Call: operand (contact), var16 money (or kNoVar)], var16 | the contact lists and call methods of the battle data (capsule/script/contact_port.h): Pick opens the contacts' menu (waits; var = the contact + 1, 0 backed out); Count; Add, Meet, Drop, Take (var = 1 when done); Waiting (the first that arrived + 1, 0 none); Species, Calls, Role (one contact's); Status (capsule::call::Standing); Odds; Fee; Call (its fee taken from the money variable; var = capsule::call::Answer); Ringing (the contact that calls + 1, 0 none); Answer, Ignore (capsule::call::Answer) |
+/// | RoleBits | var16, operand (slot), role8, operand (element), first8, count8 | var = count bits of the element from bit first on (party::role_bits()); a role of 32 bits is read whole only in parts, as RoleGet stops at a signed 32-bit value's most |
+/// | StatGet | stat8 (the manifest's stats index), var16 | var = world::stat() (the default: the engine's counter, capsule/stats/stats.h; clamps to the variable's range) |
 #pragma once
 
 #include <cstdint>
@@ -233,13 +235,15 @@ enum class Op : uint8_t
    Member,   ///< C13: read one party member's data: its species, whether it is an egg, how many moves it knows, its friendship (C15: a game field by its id).
    Clock,   ///< M6a K1: read the world clock (hour, weekday), the season and the economy clock's days; Wait; reset the world clock (K4: the time events' days).
    Plot,   ///< M6a K2: plant, water, pick or clear a plot; read its stage, crop, what picking would yield (K3: its crop's item; the plot of a map object; C23: its stages watered, its growth effect, a visit).
-   Boxes,   ///< C16: ask the storage boxes for the records that are not eggs, the free slots or the current box.
+   Boxes,   ///< C16: ask the storage boxes for the records that are not eggs, the free slots, the current box or a known move.
    Dex,   ///< C21: the dex's counts, a species' record, completion and national mode, through the game's dex port; D-45: a bestiary entry's parameter, area or dex number; D-51: a habitat record's spawn-rarity tier, whether an entry shows a parameter, or one of an entry's unowned held items and its chance. D-52: raise a bestiary entry's save parameter (a research counter), or an entry's research points or level.
    Save,   ///< C25: ask the game to save (its save dialog) and wait for the answer.
    SetMetatiles,   ///< C27: change every cell of the shown map with a behavior.
    FlickerMetatile,   ///< C27: flip a cell between two metatiles in the background, the view drawn each time.
    WarpTo,   ///< C29: move the player to the destination a slot remembers, with a transition (the game picks the cell where the slot keeps none).
    Contact,   ///< The contact lists: who joins, who is called, who calls, who arrived.
+   RoleBits,   ///< D-36 §3.3 N2: read part of a party record's role: some of its bits.
+   StatGet,   ///< D-36 §3.3 N2: read a game statistic the game's port holds (a stat bound to a variable compiles to SetVar instead).
    NUM_OPS   ///< Number of opcodes.
 };
 
@@ -582,6 +586,7 @@ enum class PartyOp : uint8_t
    CountAlive,   ///< C13: count the hatched members with hit points, one slot left out or none (`party count alive [except <slot>]`).
    HasType,   ///< C13: whether a hatched member's species has a type (`party has type <type>`).
    FindSpecies,   ///< C15: the first member of a species (`party find species <species> -> var(slot)`; an egg is none).
+   Forget,   ///< D-36 §3.3 N2: a member forgets the move in a slot; the later ones move up (`party forget <slot> <move slot>;`).
    NUM_PARTY_OPS   ///< Number of kinds.
 };
 
@@ -619,7 +624,17 @@ enum class MemberField : uint8_t
    Moves,   ///< How many moves it knows.
    Friendship,   ///< Its friendship (the layout's custom role friendship; 0 without one).
    Data,   ///< C15: a field of the game's record by its id (`member <slot> data <id>`; the engine's default: a monster role id, element 0).
+   Owner,   ///< D-36 §3.3 N2: whose it is (`member <slot> owner`): MemberOwner, the game's answer.
    NUM_MEMBER_FIELDS   ///< Number of fields.
+};
+
+/// D-36 §3.3 N2: what `member <slot> owner` answers.
+enum class MemberOwner : uint8_t
+{
+   Player,   ///< The player's own.
+   OtherId,   ///< Another owner's: its owner id is not the player's.
+   OtherName,   ///< The player's id under another name or language.
+   NUM_MEMBER_OWNERS   ///< Number of answers.
 };
 
 /// M6a K1: Clock kinds.
@@ -659,6 +674,7 @@ enum class BoxesOp : uint8_t
    Hatched,   ///< The boxed records that are not eggs (`boxes hatched -> var(v);`).
    Free,   ///< The free slots (`boxes free -> var(v);`).
    Current,   ///< The current box, the one a deposit tries first (`boxes current -> var(v);`).
+   FindMove,   ///< D-36 §3.3 N2: 1 when a boxed record that is not an egg knows a move (`boxes find move <move> -> var(v);`).
    NUM_BOXES_OPS   ///< Number of kinds.
 };
 
