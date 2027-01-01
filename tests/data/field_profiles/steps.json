@@ -1,7 +1,7 @@
 {
  "schema": "capsule.field/1",
  "editor": {
-  "notes": "A test profile (tests/field_step_tests.cpp): the engine's default frame and every step event: a spotter, an on-frame trigger, a step hook naming a script, a check, the field's event, the expiry messages, an on-frame trigger whatever came first; slide and push cells take no step; the scripts' hooks and the spotters' sight stop; D-36 §3.2 F4a: an intent hook, a stop condition, the walk as a part."
+  "notes": "A test profile (tests/field_step_tests.cpp): the engine's default frame and every step event: a spotter, an on-frame trigger, a step hook naming a script, a check, the field's event, the expiry messages, an on-frame trigger whatever came first; slide and push cells take no step; the scripts' hooks and the spotters' sight stop; D-36 §3.2 F4a: an intent hook, a stop condition, the walk as a part; F4c: the release hook, a game's metatile and movement ids."
  },
  "frame": [
   "script_frame",
@@ -39,6 +39,7 @@
   "no_step_on": ["slide", "push"]
  },
  "scripts": {"start": "hook_start:script_start", "end": "hook:script_end", "stop": "hook_if:script_stops",
-             "spotters_stop": true},
+             "release": "hook:released", "spotters_stop": true},
+ "field_cells": {"metatile": "hook_metatile:game_tile", "movement": "hook_movement:game_movement"},
  "intent": "hook_intent:read_intent"
 }

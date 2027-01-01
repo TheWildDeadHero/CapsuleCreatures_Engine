@@ -212,11 +212,40 @@ class FieldCompilerTests(unittest.TestCase):
 
    def test_runner_keys(self) -> None:
       """!D-36 §3.2 F4a: the sprites and map stages, the intent hook, the scripts' stop condition, the parts, their
-      declarations and defaults, and each refusal; F4b: the warp's starting hook."""
+      declarations and defaults, and each refusal; F4b: the warp's starting hook; F4c: the release and map edits'
+      hooks."""
       default = fc.emit_cpp("d.json", fc.check_profile(SMALL, "small"), False, None)
       self.assertIn("bool profile::script_stop()\n{\n   return false;", default)
       self.assertIn("profile::field_intent(const capsule::field::Intent& given)\n{\n   return given;", default)
       self.assertIn("void profile::warp_starting(WarpStart& warp)\n{\n   (void)warp;", default)   # F4b
+      # F4c: the release hook and the map edits' translation hooks, their defaults and refusals
+      self.assertIn("void profile::script_release()\n{\n   // no release hook", default)
+      self.assertIn("return capsule::overworld::Translated::Default;", default)
+      edits = copy.deepcopy(SMALL)
+      edits["scripts"] = {"release": "hook:close_box"}
+      edits["field_cells"] = {"metatile": "hook_metatile:game_tile", "movement": "hook_movement:game_move"}
+      profile = fc.check_profile(edits, "edits")
+      code = fc.emit_cpp("e.json", profile, False, "e_hooks.h")
+      self.assertIn("hooks::close_box();", code)
+      self.assertIn("return hooks::game_tile(x, y, tile, solid, cell, layers) ? capsule::overworld::Translated::Done : "
+                    "capsule::overworld::Translated::Refused;", code)
+      self.assertIn("return hooks::game_move(type, movement, arg, flags, facing) ?", code)
+      hooks = fc.emit_hooks("e.json", profile)
+      self.assertIn("bool game_tile(int x, int y, int32_t tile, bool solid, capsule::map::MapCell& cell, "
+                    "capsule::map::MetatileId* layers);", hooks)
+      self.assertIn("void close_box();", hooks)
+      for key, value, message in [
+         ("field_cells", {"metatile": "hook:game_tile"}, "\"hook_metatile:NAME\""),
+         ("field_cells", {"movement": "hook_metatile:x"}, "\"hook_movement:NAME\""),
+         ("field_cells", {"tiles": "hook_metatile:x"}, "an object of metatile, movement"),
+         ("scripts", {"release": "hook_if:x"}, "\"hook:NAME\""),
+      ]:
+         bad = copy.deepcopy(SMALL)
+         bad[key] = value
+         with self.subTest(message=message):
+            with self.assertRaises(fc.FieldError) as caught:
+               fc.check_profile(bad, "test")
+            self.assertIn(message, str(caught.exception))
       started = copy.deepcopy(SMALL)
       started["warp"] = {"starting": "hook_warp:begin_warp"}
       profile = fc.check_profile(started, "starting")

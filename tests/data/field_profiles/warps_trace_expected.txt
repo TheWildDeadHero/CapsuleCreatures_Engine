@@ -61,3 +61,4 @@
 1 script_frame timer transition warp_covered load_destination arrived text_layer fade
 22 script_frame timer transition warp_in text_layer fade
 # dynamic
+# cells_default

@@ -12,7 +12,9 @@
 /// - F4b: the warp slots: `warp to next` (the slot taken once), `warp to next fall` (the starting hook changes its
 ///   transition), `warp to hole` (a fall at the walker's cell), a script's warp to a map's centre (the hook is told
 ///   -1 and sets the cell), the Dynamic slot (by cell; the save's accessors; a warp landing on map crowd's dynamic
-///   warp records the way back, which the next dynamic warp takes by number).
+///   warp records the way back, which the next dynamic warp takes by number);
+/// - F4c, a profile with no field_cells hooks: setmetatile puts a world metatile on each layer the cell draws (solid:
+///   its collision, the behaviour kept); a template's movement is a map::Movement (another number changes nothing).
 /// Built with the field's stage trace: ctest field_warp_tests compares it with
 /// tests/data/field_profiles/warps_trace_expected.txt.
 #include "capsule/field/doors.h"
@@ -416,6 +418,41 @@ void warp_slots()
          "the dynamic warp now lands on warp 4's cell");
 }
 
+/// F4c: the map edits without a profile's hooks (the engine's own meaning).
+void cells_default()
+{
+   CAPSULE_FIELD_SECTION("cells_default");
+   const map::Map* m = map::current();
+   const field::Walker& w = field::walker();
+   const int x = w.x;
+   const int y = w.y + 1;
+   constexpr int32_t kTile = 2;   // a metatile of the test world
+   const map::MapCell before = map::cell_at(*m, x, y);
+   script::world::set_metatile(static_cast<int16_t>(x), static_cast<int16_t>(y), kTile, true);
+   const map::MapCell after = map::cell_at(*m, x, y);
+   bool layers = true;
+   for (int l = 0; l < map::kMaxLayers; ++l)
+   {
+      layers = layers && (map::metatile_at(*m, l, x, y) == map::kNoMetatile || map::metatile_at(*m, l, x, y) == kTile);
+   }
+   check(layers && map::metatile_at(*m, 0, x, y) == kTile, "a world metatile on each layer the cell draws");
+   check(map::cell_collision(after) != 0 && map::cell_behavior(after) == map::cell_behavior(before),
+         "solid: its collision; the behaviour kept");
+
+   constexpr uint8_t kObject = 0;
+   script::world::set_template(kObject, script::TemplateOp::Movement, static_cast<int32_t>(map::Movement::Wander), 0);
+   field::show_object(kObject, false);
+   field::show_object(kObject, true);
+   const field::Object* o = field::object(kObject);
+   check(o != nullptr && o->movement == map::Movement::Wander, "a template's movement: a map::Movement");
+   script::world::set_template(kObject, script::TemplateOp::Movement,
+                               static_cast<int32_t>(map::Movement::NUM_MOVEMENTS), 0);
+   field::show_object(kObject, false);
+   field::show_object(kObject, true);
+   o = field::object(kObject);
+   check(o != nullptr && o->movement == map::Movement::Wander, "another number changes nothing");
+}
+
 }   // namespace
 
 /// The profile's hooks (warps_hooks.h).
@@ -520,6 +557,7 @@ int main()
    warps();
    game_frame_warps();
    warp_slots();
+   cells_default();
    std::printf("field_warp_tests: %d checks, %d failed\n", g_checks, g_failures);
    return g_failures == 0 ? 0 : 1;
 }

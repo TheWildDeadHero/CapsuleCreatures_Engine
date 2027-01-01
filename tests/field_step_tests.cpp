@@ -8,13 +8,16 @@
 /// - the end hook once the script ends; a spotter's script ending stops its sight (spotters_stop);
 /// - D-36 §3.2 F4a, through overworld::update(): the field stage takes the intent hook's input, not update()'s; the
 ///   stop condition ends a running script (the end hook, the field released); the profile's part, run by the game
-///   on its own (as a screen's open fade runs the field under it), takes the intent hook's input too.
+///   on its own (as a screen's open fade runs the field under it), takes the intent hook's input too;
+/// - D-36 §3.2 F4c: a script's release runs the release hook first; setmetatile and a template's movement take the
+///   game's ids through the field_cells hooks (a refused id changes nothing).
 #include "capsule/field/field.h"
 #include "capsule/gfx/palette.h"
 #include "capsule/gfx/sprites.h"
 #include "capsule/overworld/overworld.h"
 #include "capsule/overworld/stages.h"
 #include "capsule/overworld/trace.h"
+#include "capsule/script/port.h"
 #include "capsule/script/script.h"
 #include "capsule/text/placeholder.h"
 
@@ -49,6 +52,12 @@ bool g_own_intent = false;         ///< read_intent() answers g_intent (else upd
 field::Intent g_intent{};          ///< What it answers then.
 bool g_stop = false;               ///< What script_stops() answers.
 constexpr int kTurnFrames = 4;     ///< Frames the intent hook steers.
+int g_releases = 0;                ///< F4c: released() calls.
+constexpr int32_t kRefused = 99;   ///< F4c: the game id the translation hooks refuse.
+constexpr int32_t kGameTile = 5;   ///< F4c: a game tile: metatile kGameTile + kTileOffset, behaviour kTileBehavior.
+constexpr map::MetatileId kTileOffset = 1;   ///< What game_tile() adds to the id.
+constexpr map::MapCell kTileBehavior = 3;    ///< The behaviour game_tile() gives the cell.
+constexpr int32_t kGameWander = 7;           ///< F4c: the game's movement type game_movement() makes a wander.
 
 /// One check.
 /// @param ok    it holds
@@ -176,6 +185,43 @@ void runner()
    check(!field::locked(), "the field is released after it");
 }
 
+/// D-36 §3.2 F4c: the release hook and the map edits' translation hooks.
+void cells()
+{
+   CAPSULE_FIELD_SECTION("cells");
+   field::lock();
+   const int releases = g_releases;
+   script::world::release(0, true);
+   check(g_releases == releases + 1 && !field::locked(), "release: the hook, then the field released");
+
+   // setmetatile: the game's tile through the hook (the elevation and other bits kept); a refused one: no edit
+   const map::Map* m = map::current();
+   const field::Walker& w = field::walker();
+   const int x = w.x;
+   const int y = w.y + 1;
+   const map::MapCell before = map::cell_at(*m, x, y);
+   script::world::set_metatile(static_cast<int16_t>(x), static_cast<int16_t>(y), kGameTile, false);
+   const map::MapCell after = map::cell_at(*m, x, y);
+   check(map::metatile_at(*m, 0, x, y) == kGameTile + kTileOffset && (after & map::kCellBehaviorMask) == kTileBehavior &&
+         (after & ~map::kCellBehaviorMask) == (before & ~map::kCellBehaviorMask), "setmetatile through the hook");
+   const int edits = map::cell_edit_count();
+   script::world::set_metatile(static_cast<int16_t>(x + 1), static_cast<int16_t>(y), kRefused, true);
+   check(map::cell_edit_count() == edits && !map::is_edited(x + 1, y), "a refused tile: no edit");
+
+   // a template's movement: the game's type through the hook, a refused one changes nothing
+   constexpr uint8_t kObject = 0;
+   script::world::set_template(kObject, script::TemplateOp::Movement, kGameWander, 0);
+   field::show_object(kObject, false);
+   field::show_object(kObject, true);
+   const field::Object* o = field::object(kObject);
+   check(o != nullptr && o->movement == map::Movement::Wander, "a template's movement through the hook");
+   script::world::set_template(kObject, script::TemplateOp::Movement, kRefused, 0);
+   field::show_object(kObject, false);
+   field::show_object(kObject, true);
+   o = field::object(kObject);
+   check(o != nullptr && o->movement == map::Movement::Wander, "a refused type changes nothing");
+}
+
 }   // namespace
 
 /// @name The profile's hooks (steps_hooks.h)
@@ -209,6 +255,40 @@ bool capsule::overworld::hooks::script_stops()
    return g_stop;
 }
 
+void capsule::overworld::hooks::released()
+{
+   ++g_releases;
+}
+
+bool capsule::overworld::hooks::game_tile(int x, int y, int32_t tile, bool solid, capsule::map::MapCell& cell,
+                                          capsule::map::MetatileId* layers)
+{
+   (void)x;
+   (void)y;
+   (void)solid;
+   if (tile == kRefused)
+   {
+      return false;
+   }
+   layers[0] = static_cast<capsule::map::MetatileId>(tile + kTileOffset);
+   cell = (cell & ~capsule::map::kCellBehaviorMask) | kTileBehavior;
+   return true;
+}
+
+bool capsule::overworld::hooks::game_movement(int32_t type, capsule::map::Movement& movement, uint8_t& arg,
+                                              uint8_t& flags, uint8_t& facing)
+{
+   (void)arg;
+   (void)flags;
+   (void)facing;
+   if (type != kGameWander)
+   {
+      return false;
+   }
+   movement = capsule::map::Movement::Wander;
+   return true;
+}
+
 capsule::field::Intent capsule::overworld::hooks::read_intent(const capsule::field::Intent& given)
 {
    ++g_intents;
@@ -224,6 +304,7 @@ int main()
    text::set_field_resolver(script::placeholder_text);
    steps();
    runner();
+   cells();
    std::printf("field_step_tests: %d checks, %d failed\n", g_checks, g_failures);
    return g_failures == 0 ? 0 : 1;
 }

@@ -2216,6 +2216,85 @@ CAPSULE_WEAK void warp(AssetKey map, int16_t x, int16_t y, uint8_t facing, uint8
    overworld::script_warp(map::index_of(*m), x, y, facing, transition, overworld::WarpFrom::Script);
 }
 
+// D-36 §3.2 F4c: the script's release and map edits are the runner's, with the profile's hooks for a game's part
+// (these replace the script's weak defaults)
+
+void release(uint8_t self, bool all)
+{
+   (void)self;
+   (void)all;
+   overworld::profile::script_release();   // a game's own step first (its message box closes)
+   field::release();
+}
+
+void set_metatile(int16_t x, int16_t y, int32_t tile, bool solid)
+{
+   const map::Map* m = map::current();
+   if (m == nullptr)
+   {
+      return;
+   }
+   map::MapCell cell = map::cell_at(*m, x, y);
+   map::MetatileId layers[map::kMaxLayers];
+   for (map::MetatileId& id : layers)
+   {
+      id = map::kNoMetatile;
+   }
+   const overworld::Translated t = overworld::profile::cell_metatile(x, y, tile, solid, cell, layers);
+   if (t == overworld::Translated::Refused)
+   {
+      return;
+   }
+   if (t == overworld::Translated::Default)
+   {
+      // the engine's meaning: a metatile of the world on each layer the cell draws; solid: its collision
+      constexpr map::MapCell kSolid = map::MapCell{1} << map::kCellCollisionShift;
+      for (int l = 0; l < map::kMaxLayers; ++l)
+      {
+         layers[l] = map::metatile_at(*m, l, x, y) != map::kNoMetatile ? static_cast<map::MetatileId>(tile)
+                                                                         : map::kNoMetatile;
+      }
+      cell = (cell & ~map::kCellCollisionMask) | (solid ? kSolid : map::MapCell{0});
+   }
+   map::set_cell(x, y, cell, layers);   // the data only: the script redraws the view (or the map loads)
+}
+
+void set_template(uint8_t obj, TemplateOp kind, int32_t a, int32_t b)
+{
+   if (kind == TemplateOp::Pos)
+   {
+      field::set_template_cell(obj, a, b);
+      return;
+   }
+   if (kind == TemplateOp::Here)
+   {
+      const field::Object* o = field::object(obj);
+      if (o != nullptr)
+      {
+         field::set_template_cell(obj, o->x, o->y);
+      }
+      return;
+   }
+   map::Movement movement = map::Movement::Static;
+   uint8_t arg = 0;
+   uint8_t flags = 0;
+   uint8_t facing = field::NUM_DIRECTIONS;
+   const overworld::Translated t = overworld::profile::template_movement(a, movement, arg, flags, facing);
+   if (t == overworld::Translated::Default)
+   {
+      if (a < 0 || a >= static_cast<int32_t>(map::Movement::NUM_MOVEMENTS))
+      {
+         return;   // the engine's meaning: a map::Movement, with no argument
+      }
+      movement = static_cast<map::Movement>(a);
+   }
+   else if (t == overworld::Translated::Refused)
+   {
+      return;
+   }
+   field::set_template_movement(obj, movement, arg, flags, facing);
+}
+
 // D-36 §3.2 F4b: the warp slots are the runner's (overworld::warp_slot()); these replace the script's weak defaults
 
 void set_warp(WarpSlot slot, AssetKey map, int32_t x, int32_t y)
