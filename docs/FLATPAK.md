@@ -23,8 +23,8 @@ A player installs a file with `flatpak install FILE` or by opening it. The runti
 
 ## What it needs
 
-`flatpak` and `flatpak-builder` from the distribution, and the runtime and SDK of each processor type (the tool prints
-the commands for what is missing):
+`flatpak`, `flatpak-builder` and `elfutils` from the distribution, and the runtime and SDK of each processor type (the
+tool prints what is missing):
 
 ```
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo

@@ -2390,7 +2390,7 @@ How to use it: find the file here, run `python3 tools/ci/code_map.py find NAME` 
    - constant: `ROOT, TRACE, WRITER`
 - **`test_flatpak_game.py`**: Tests for tools/flatpak_game.py: the settings it reads, and the manifest and files it writes (nothing is built).
    - class: `FlatpakGame`
-   - method: `FlatpakGame.packed, FlatpakGame.refused, FlatpakGame.setUp, FlatpakGame.test_a_project_without_settings, FlatpakGame.test_an_app_of_the_engine_keeps_its_place, FlatpakGame.test_an_output_folder_inside_the_game_is_left_out, FlatpakGame.test_processor_types, FlatpakGame.test_settings_reach_the_files, FlatpakGame.test_sources_are_relative_and_leave_builds_out, FlatpakGame.test_wrong_settings_are_refused, FlatpakGame.write`
+   - method: `FlatpakGame.packed, FlatpakGame.refused, FlatpakGame.setUp, FlatpakGame.test_a_project_without_settings, FlatpakGame.test_an_app_of_the_engine_keeps_its_place, FlatpakGame.test_an_output_folder_inside_the_game_is_left_out, FlatpakGame.test_missing_programs_are_named_before_building, FlatpakGame.test_processor_types, FlatpakGame.test_settings_reach_the_files, FlatpakGame.test_sources_are_relative_and_leave_builds_out, FlatpakGame.test_wrong_settings_are_refused, FlatpakGame.write`
    - constant: `ROOT`
 - **`test_font_compiler.py`**: Tests for tools/font_compiler.py: glyphs chosen and laid out by a code page (C-1, C-2).
    - class: `FontCompiler`
@@ -2729,7 +2729,7 @@ How to use it: find the file here, run `python3 tools/ci/code_map.py find NAME` 
    - type alias: `JsonObject`
    - function: `arguments, build, checked_id, chosen_arches, draw_default_icon, main, manifest, missing, one_line, own_arch, package_files, read_game, read_icon, run, sdl2_source, tree_source, write_package`
    - method: `Game.binary`
-   - constant: `ALL_ARCHES, ARCH_ALIASES, ARCHES, BINFMT_FOLDER, BUILD_BINARY, BUILD_ENGINE, BUILD_GAME, BUILD_PACKAGE, BUILD_SDL2, DEFAULT_ICON, DEFAULT_ICON_COLORS, DEFAULT_ICON_SCALE, DEFAULT_ID_PREFIX, DEFAULT_LICENSE, DEFAULT_SUMMARY, DESKTOP_ENTRY, ENGINE, ICON_SIDES, ID_PATTERN, JSON_INDENT, LAUNCHER, MAX_ID_LENGTH, METAINFO, PERMISSIONS, PRESET, PROJECT_FILE, RUNTIME, RUNTIME_REPOSITORY, RUNTIME_VERSION, SDK, SDL2_PIN, SDL2_URL, SETTINGS, SETTINGS_KEY, SKIPPED_FOLDERS`
+   - constant: `ALL_ARCHES, ARCH_ALIASES, ARCHES, BINFMT_FOLDER, BUILD_BINARY, BUILD_ENGINE, BUILD_GAME, BUILD_PACKAGE, BUILD_SDL2, DEFAULT_ICON, DEFAULT_ICON_COLORS, DEFAULT_ICON_SCALE, DEFAULT_ID_PREFIX, DEFAULT_LICENSE, DEFAULT_SUMMARY, DESKTOP_ENTRY, ENGINE, ICON_SIDES, ID_PATTERN, JSON_INDENT, LAUNCHER, MAX_ID_LENGTH, METAINFO, PERMISSIONS, PRESET, PROGRAMS, PROJECT_FILE, RUNTIME, RUNTIME_REPOSITORY, RUNTIME_VERSION, SDK, SDL2_PIN, SDL2_URL, SETTINGS, SETTINGS_KEY, SKIPPED_FOLDERS`
 - **`font_compiler.py`**: Compile a text font asset into a packed C++ glyph table (P-1, C-1, C-2).
    - type alias: `LaidGlyph`
    - function: `compile_proportional, emit, fail, label, layout, main, merge, pack_2bpp, parse, parse_character, parse_characters, render`

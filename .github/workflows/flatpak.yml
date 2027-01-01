@@ -35,7 +35,7 @@ jobs:
          - name: Flatpak, and the runtime of this processor type
            run: |
               sudo apt-get update
-              sudo apt-get install -y --no-install-recommends flatpak flatpak-builder appstream
+              sudo apt-get install -y --no-install-recommends flatpak flatpak-builder appstream elfutils
               flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
               flatpak install --user --noninteractive --no-related flathub \
                  org.freedesktop.{Platform,Sdk}//26.08

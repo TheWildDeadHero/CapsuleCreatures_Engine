@@ -11,6 +11,7 @@ import unittest
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -131,6 +132,11 @@ class FlatpakGame(unittest.TestCase):
       self.assertEqual(fg.chosen_arches(None), [fg.own_arch()])
       self.assertEqual(fg.chosen_arches(["aarch64", "x86_64", "aarch64"]), ["aarch64", "x86_64"])
       self.assertEqual(fg.chosen_arches(["all"]), ["x86_64", "aarch64"])
+
+   def test_missing_programs_are_named_before_building(self) -> None:
+      """A computer without eu-strip is told its package at once, not after everything is compiled."""
+      with mock.patch.object(fg.shutil, "which", lambda program: None if program == "eu-strip" else program):
+         self.assertEqual(fg.missing([], []), ["eu-strip (install your distribution's package elfutils)"])
 
 
 if __name__ == "__main__":
