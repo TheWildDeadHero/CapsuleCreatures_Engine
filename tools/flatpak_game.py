@@ -65,6 +65,9 @@ ALL_ARCHES = "all"
 ARCH_ALIASES = {"amd64": "x86_64", "arm64": "aarch64"}
 ## Where the kernel lists the emulators of other processor types.
 BINFMT_FOLDER = Path("/proc/sys/fs/binfmt_misc")
+## The programs packing needs, and the package each is in. flatpak-builder only runs eu-strip once all is compiled, and
+## a distribution may leave it out (Debian and Ubuntu: when recommended packages aren't installed).
+PROGRAMS = {"flatpak": "flatpak", "flatpak-builder": "flatpak-builder", "eu-strip": "elfutils"}
 
 ## The runtime a game needs: C and C++ libraries, windows, sound and graphics drivers, nothing of a desktop.
 RUNTIME = "org.freedesktop.Platform"
@@ -397,7 +400,7 @@ def missing(arches: Sequence[str], parts: Sequence[str]) -> list[str]:
    @param parts   the runtime's parts, each as name//version
    @return one line for each thing
    """
-   lacks = [f"{program} (install your distribution's package)" for program in ("flatpak", "flatpak-builder")
+   lacks = [f"{program} (install your distribution's package {package})" for program, package in PROGRAMS.items()
             if shutil.which(program) is None]
    if lacks:
       return lacks
