@@ -5,6 +5,9 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
 
 ## Unreleased
 
+- **Flatpaks of a game** ([Flatpaks](docs/FLATPAK.md)): `tools/flatpak_game.py GAME --arch all` packs a game for Linux,
+  for x86_64 and ARM64 computers: a file to hand out per processor type, and a repository with both under the game's
+  one ID. The project's optional `"flatpak"` object gives the ID, title, summary, developer, licence and icon.
 - Connectors of plugins written for plugin API 4 are taken (`tools/connectors.py`): the API adds panels to the
   editors, and connectors are as in API 3.
 - **Scripts read more of a record** ([Scripts](docs/SCRIPTS.md)): `role_get(...) bits <first> <count> -> var(v);` reads

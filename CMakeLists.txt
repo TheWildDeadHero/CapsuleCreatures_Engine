@@ -1426,6 +1426,10 @@ if(CAPSULE_ENGINE_TESTS AND CAPSULE_PLATFORM MATCHES "^(desktop|headless)$")
             COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_location_compiler.py)
    add_test(NAME build_settings_tests
             COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_build_settings.py)
+   if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")   # Flatpaks are built on Linux only
+      add_test(NAME flatpak_game_tests
+               COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_flatpak_game.py)
+   endif()
    # Text (C-2): code pages and fonts; the snapshot of every generated source.
    add_test(NAME text_encoder_tests
             COMMAND Python3::Interpreter ${CAPSULE_ROOT}/tests/test_text_encoder.py)
