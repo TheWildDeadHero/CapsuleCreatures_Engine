@@ -9,22 +9,58 @@
 # D-52: the manifest's effect VM items (effect_ops, effect_refs, effect_hooks) become constants of the same header
 # (kEffectOpRecruitRate, kEffectRefMapKind, kEffectHookRecruited, ...) that the battle module's cut points read: an
 # excluded op, read or hook costs no code. The battle compiler refuses battle data whose logic uses one.
+#
+# D-53: every effect VM item can be excluded: the lists are every entry of include/capsule/battle/effect.h's Op, Ref
+# and Hook enums, read from the header here (and by tools/usage_exclude.py), and the header also gets them as arrays
+# in enum order (kEffectOps, kEffectRefs, kEffectHooks) for capsule/battle/effect_cuts.h.
 
 ## The modules a game can exclude (tools/usage_exclude.py EXCLUDABLE_MODULES; tests/test_usage_exclude.py compares).
 set(CAPSULE_EXCLUDABLE_MODULES combine growth monster seq storage)
-## D-52: the effect VM items a game can exclude, by manifest list (tools/usage_exclude.py EFFECT_LISTS, in the effect
-## compiler's spelling; tests/test_usage_exclude.py compares).
-set(CAPSULE_EXCLUDABLE_EFFECT_OPS RecruitRate TransformsWith KeepItem)
-set(CAPSULE_EXCLUDABLE_EFFECT_REFS encounter_method map_kind battle_kind time_of_day caught base_stat)
-set(CAPSULE_EXCLUDABLE_EFFECT_HOOKS recruited)
-## The manifest lists of the effect items and each one's constant prefix in capsule/exclude_config.h.
+## D-53: the header whose enums are the effect VM items (Op, Ref, Hook).
+set(CAPSULE_EFFECT_HEADER ${CMAKE_CURRENT_LIST_DIR}/../include/capsule/battle/effect.h)
+
+# The entries of one of effect.h's `enum class NAME : uint8_t` lists, in order (without the NUM_ count).
+# @param header  effect.h
+# @param enum    the enum's name (Op, Ref, Hook)
+# @param out     the variable to set
+function(capsule_exclude_effect_enum header enum out)
+   file(READ ${header} text)
+   string(REGEX MATCH "enum class ${enum} : uint8_t\n{\n[^}]*\n};" block "${text}")
+   if(NOT block)
+      message(FATAL_ERROR "cmake/exclude.cmake: ${header} has no enum class ${enum}")
+   endif()
+   # an entry is a line of its own: three spaces, a CamelCase name and a comma (comment lines start with ///)
+   string(REGEX MATCHALL "\n   [A-Z][A-Za-z0-9]*," lines "${block}")
+   set(names)
+   foreach(line ${lines})
+      string(REGEX REPLACE "[\n ,]" "" name "${line}")
+      list(APPEND names ${name})
+   endforeach()
+   set(${out} ${names} PARENT_SCOPE)
+endfunction()
+
+## The manifest lists of the effect items, each one's enum, constant prefix in capsule/exclude_config.h, the array of
+## its constants and the spelling its names take (the effect compiler's: ops as the enum, reads and hooks in
+## snake_case; tools/usage_exclude.py EFFECT_LISTS).
 set(CAPSULE_EXCLUDE_EFFECT_LISTS effect_ops effect_refs effect_hooks)
+set(CAPSULE_EXCLUDE_EFFECT_ENUM_effect_ops Op)
+set(CAPSULE_EXCLUDE_EFFECT_ENUM_effect_refs Ref)
+set(CAPSULE_EXCLUDE_EFFECT_ENUM_effect_hooks Hook)
 set(CAPSULE_EXCLUDE_EFFECT_PREFIX_effect_ops kEffectOp)
 set(CAPSULE_EXCLUDE_EFFECT_PREFIX_effect_refs kEffectRef)
 set(CAPSULE_EXCLUDE_EFFECT_PREFIX_effect_hooks kEffectHook)
-set(CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_effect_ops ${CAPSULE_EXCLUDABLE_EFFECT_OPS})
-set(CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_effect_refs ${CAPSULE_EXCLUDABLE_EFFECT_REFS})
-set(CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_effect_hooks ${CAPSULE_EXCLUDABLE_EFFECT_HOOKS})
+set(CAPSULE_EXCLUDE_EFFECT_ARRAY_effect_ops kEffectOps)
+set(CAPSULE_EXCLUDE_EFFECT_ARRAY_effect_refs kEffectRefs)
+set(CAPSULE_EXCLUDE_EFFECT_ARRAY_effect_hooks kEffectHooks)
+set(CAPSULE_EXCLUDE_EFFECT_SPELLING_effect_ops "^[A-Z][A-Za-z0-9]*$")
+set(CAPSULE_EXCLUDE_EFFECT_SPELLING_effect_refs "^[a-z][a-z0-9_]*$")
+set(CAPSULE_EXCLUDE_EFFECT_SPELLING_effect_hooks "^[a-z][a-z0-9_]*$")
+## The excludable items of each list: every enum entry, in C++ spelling and enum order.
+foreach(key ${CAPSULE_EXCLUDE_EFFECT_LISTS})
+   capsule_exclude_effect_enum(${CAPSULE_EFFECT_HEADER} ${CAPSULE_EXCLUDE_EFFECT_ENUM_${key}}
+                               CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_${key})
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CAPSULE_EFFECT_HEADER})
 set(CAPSULE_EXCLUDE "" CACHE FILEPATH
     "Engine: a capsule.exclude/1 manifest whose modules the library leaves out (one game per build folder)")
 
@@ -60,11 +96,11 @@ function(capsule_exclude_read path out)
    set(${out} ${modules} PARENT_SCOPE)
 endfunction()
 
-# Reads one of the manifest's effect lists (D-52): the names this engine can exclude (a name it cannot is a warning:
-# a stale or unknown exclusion).
+# Reads one of the manifest's effect lists (D-52): the names this engine can exclude, as their enum entries (D-53:
+# every entry; a name it does not have is a warning: a stale or misspelt exclusion).
 # @param path  the manifest
 # @param key   the list (effect_ops, effect_refs or effect_hooks)
-# @param out   the variable to set (the excluded names)
+# @param out   the variable to set (the excluded items' enum entries)
 function(capsule_exclude_read_effect path key out)
    file(READ ${path} json)
    set(names)
@@ -73,11 +109,13 @@ function(capsule_exclude_read_effect path key out)
       math(EXPR last "${count} - 1")
       foreach(i RANGE ${last})
          string(JSON name GET "${json}" ${key} ${i} name)
-         if(name IN_LIST CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_${key})
-            list(APPEND names ${name})
+         capsule_exclude_camel(${name} entry)
+         if(name MATCHES "${CAPSULE_EXCLUDE_EFFECT_SPELLING_${key}}" AND
+            entry IN_LIST CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_${key})
+            list(APPEND names ${entry})
          else()
-            message(WARNING "CAPSULE_EXCLUDE: ${key} ${name} cannot be excluded by this engine "
-                            "(excludable: ${CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_${key}})")
+            message(WARNING "CAPSULE_EXCLUDE: ${key} ${name}: the effect VM has no such item (a stale exclusion; "
+                            "the items are the ${CAPSULE_EXCLUDE_EFFECT_ENUM_${key}} entries of ${CAPSULE_EFFECT_HEADER})")
          endif()
       endforeach()
    endif()
@@ -121,19 +159,23 @@ function(capsule_exclude_header dir modules)
       endif()
       string(APPEND text "inline constexpr bool k${first}${rest} = ${value};   ///< module ${module} is left out\n")
    endforeach()
-   # D-52: the effect VM items (CAPSULE_EXCLUDED_<list>: the caller's variables)
-   string(APPEND text "\n/// D-52: the effect VM items this build leaves out (the battle module's cut points read these).\n")
+   # D-52 / D-53: the effect VM items (CAPSULE_EXCLUDED_<list>: the caller's variables, as enum entries): a constant
+   # per item, then the list's constants as an array in enum order (capsule/battle/effect_cuts.h checks its length)
+   string(APPEND text "\n/// D-52 / D-53: the effect VM items this build leaves out (the effect cut points read these).\n")
    foreach(key ${CAPSULE_EXCLUDE_EFFECT_LISTS})
+      set(prefix ${CAPSULE_EXCLUDE_EFFECT_PREFIX_${key}})
+      set(entries)
       foreach(item ${CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_${key}})
-         capsule_exclude_camel(${item} suffix)
          if(item IN_LIST CAPSULE_EXCLUDED_${key})
             set(value true)
          else()
             set(value false)
          endif()
-         string(APPEND text "inline constexpr bool ${CAPSULE_EXCLUDE_EFFECT_PREFIX_${key}}${suffix} = ${value};"
-                            "   ///< ${key} ${item} is left out\n")
+         string(APPEND text "inline constexpr bool ${prefix}${item} = ${value};   ///< ${key} ${item} is left out\n")
+         string(APPEND entries "   ${prefix}${item},\n")
       endforeach()
+      string(APPEND text "/// The ${key} constants in effect::${CAPSULE_EXCLUDE_EFFECT_ENUM_${key}} order.\n"
+                         "inline constexpr bool ${CAPSULE_EXCLUDE_EFFECT_ARRAY_${key}}[] = {\n${entries}};\n")
    endforeach()
    string(APPEND text "} // namespace capsule::exclude\n")
    file(CONFIGURE OUTPUT ${dir}/capsule/exclude_config.h CONTENT "${text}")
@@ -190,8 +232,10 @@ if(CAPSULE_EXCLUDE)
    foreach(key ${CAPSULE_EXCLUDE_EFFECT_LISTS})
       capsule_exclude_read_effect(${CAPSULE_EXCLUDE} ${key} CAPSULE_EXCLUDED_${key})
       if(CAPSULE_EXCLUDED_${key})
-         list(JOIN CAPSULE_EXCLUDED_${key} ", " shown)
-         message(STATUS "Engine: ${CAPSULE_EXCLUDE} leaves out the ${key} ${shown}")
+         # D-53: a count (a game may leave out most of the effect VM); the header lists them
+         list(LENGTH CAPSULE_EXCLUDED_${key} excluded)
+         list(LENGTH CAPSULE_EXCLUDE_EFFECT_EXCLUDABLE_${key} all)
+         message(STATUS "Engine: ${CAPSULE_EXCLUDE} leaves out ${excluded} of ${all} ${key}")
       endif()
    endforeach()
    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CAPSULE_EXCLUDE})

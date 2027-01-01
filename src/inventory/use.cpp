@@ -3,6 +3,7 @@
 #include "capsule/inventory/use.h"
 
 #include "capsule/battle/data.h"
+#include "capsule/battle/effect_cuts.h"
 #include "capsule/battle/field_context.h"
 #include "capsule/combine/eggs.h"
 
@@ -77,8 +78,11 @@ UseResult FieldUse::use(Bag& bag, uint16_t item, uint8_t slot)
    // C6 (review4 finding 10): what the logic changed before it failed is put back
    battle::FieldSnapshot before{};
    battle::field_snapshot(state, before);
+   // D-53: a build that leaves the hook out runs nothing (as an item without a handler; capsule/battle/effect_cuts.h)
    const battle::effect::Status st =
-      battle::field_run(state, battle::kData.items[item].owner, battle::effect::Hook::UseField, move);
+      battle::effect::hook_kept(battle::effect::Hook::UseField)
+         ? battle::field_run(state, battle::kData.items[item].owner, battle::effect::Hook::UseField, move)
+         : battle::effect::Status::Done;
    if (st != battle::effect::Status::Done)
    {
       battle::field_restore(state, before);

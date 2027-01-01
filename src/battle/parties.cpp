@@ -228,7 +228,10 @@ void withdraw(State& s, uint8_t i)
    const uint8_t pos = b.position;
    say(s, Msg::ComeBack, i);
    emit(s, EventKind::SwitchOut, i, pos);
-   hook_simple(s, effect::Hook::SwitchOut, i, kBench);   // before the resets (a status's switch_out templates)
+   if constexpr (hook_kept(effect::Hook::SwitchOut))
+   {
+      hook_simple(s, effect::Hook::SwitchOut, i, kBench);   // before the resets (a status's switch_out templates)
+   }
    for (int8_t& st : b.stages)
    {
       st = 0;

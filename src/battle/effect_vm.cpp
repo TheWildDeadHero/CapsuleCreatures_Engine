@@ -1,6 +1,7 @@
 /// @file
 /// Effect VM interpreter (see capsule/battle/effect.h).
 #include "capsule/battle/effect.h"
+#include "capsule/battle/effect_cuts.h"
 
 #include "capsule/core/assert.h"
 #include "capsule/core/endian.h"
@@ -152,7 +153,7 @@ int32_t lowest_bit(uint32_t mask)
    return __builtin_ctz(mask);
 }
 
-/// A comparison or arithmetic op on two operands.
+/// A comparison or arithmetic op on two operands (D-53: one this build leaves out gives 0: no program has it).
 /// @param op  the opcode (Add ... Ge)
 /// @param a   left
 /// @param b   right
@@ -162,36 +163,100 @@ int32_t binary(Op op, int32_t a, int32_t b)
    switch (op)
    {
    case Op::Add:
+      if constexpr (op_cut(Op::Add))
+      {
+         return 0;
+      }
       return sat_add(a, b);
    case Op::Sub:
+      if constexpr (op_cut(Op::Sub))
+      {
+         return 0;
+      }
       return sat_sub(a, b);
    case Op::Mul:
+      if constexpr (op_cut(Op::Mul))
+      {
+         return 0;
+      }
       return sat_mul(a, b);
    case Op::Div:
+      if constexpr (op_cut(Op::Div))
+      {
+         return 0;
+      }
       return safe_div(a, b);
    case Op::Mod:
+      if constexpr (op_cut(Op::Mod))
+      {
+         return 0;
+      }
       return safe_mod(a, b);
    case Op::Min:
+      if constexpr (op_cut(Op::Min))
+      {
+         return 0;
+      }
       return min_value(a, b);
    case Op::Max:
+      if constexpr (op_cut(Op::Max))
+      {
+         return 0;
+      }
       return max_value(a, b);
    case Op::MulQ8:
+      if constexpr (op_cut(Op::MulQ8))
+      {
+         return 0;
+      }
       return mul_q8(a, b);
    case Op::Shl:
+      if constexpr (op_cut(Op::Shl))
+      {
+         return 0;
+      }
       return sat_shl(a, b);
    case Op::Shr:
+      if constexpr (op_cut(Op::Shr))
+      {
+         return 0;
+      }
       return arith_shr(a, b);
    case Op::Eq:
+      if constexpr (op_cut(Op::Eq))
+      {
+         return 0;
+      }
       return a == b;
    case Op::Ne:
+      if constexpr (op_cut(Op::Ne))
+      {
+         return 0;
+      }
       return a != b;
    case Op::Lt:
+      if constexpr (op_cut(Op::Lt))
+      {
+         return 0;
+      }
       return a < b;
    case Op::Le:
+      if constexpr (op_cut(Op::Le))
+      {
+         return 0;
+      }
       return a <= b;
    case Op::Gt:
+      if constexpr (op_cut(Op::Gt))
+      {
+         return 0;
+      }
       return a > b;
    default:
+      if constexpr (op_cut(Op::Ge))
+      {
+         return 0;
+      }
       return a >= b;
    }
 }
@@ -226,31 +291,67 @@ bool decode_action(Exec& x, Op op, const uint8_t* imm, int argc, Action& a)
    switch (op_info(op).imm)
    {
    case Imm::Subj:
+      if constexpr (!imm_kept(Imm::Subj))
+      {
+         return true;   // D-53: no op this build keeps decodes so
+      }
       return resolve(x.r, imm[kImmFirst], a.at);
    case Imm::SubjId:
+      if constexpr (!imm_kept(Imm::SubjId))
+      {
+         return true;   // D-53: no op this build keeps decodes so
+      }
       a.id = imm[kImmSecond];
       return resolve(x.r, imm[kImmFirst], a.at);
    case Imm::SubjIdFlags:
+      if constexpr (!imm_kept(Imm::SubjIdFlags))
+      {
+         return true;   // D-53: no op this build keeps decodes so
+      }
       a.id = imm[kImmSecond];
       a.flags = imm[kImmThird];
       return resolve(x.r, imm[kImmFirst], a.at);
    case Imm::SubjFlags:
    case Imm::SubjCount:
+      if constexpr (!imm_kept(Imm::SubjFlags) && !imm_kept(Imm::SubjCount))
+      {
+         return true;   // D-53: no op this build keeps decodes so
+      }
       a.flags = imm[kImmSecond];
       return resolve(x.r, imm[kImmFirst], a.at);
    case Imm::Id:
+      if constexpr (!imm_kept(Imm::Id))
+      {
+         return true;   // D-53: no op this build keeps decodes so
+      }
       a.id = imm[kImmFirst];
       return true;
    case Imm::Text:
+      if constexpr (!imm_kept(Imm::Text))
+      {
+         return true;   // D-53: no op this build keeps decodes so
+      }
       a.id = load_le16(imm);
       return true;
    case Imm::IdSubj:
+      if constexpr (!imm_kept(Imm::IdSubj))
+      {
+         return true;   // D-53: no op this build keeps decodes so
+      }
       a.id = imm[kImmFirst];
       return resolve(x.r, imm[kImmSecond], a.at);
    case Imm::IdSubjSubj:
+      if constexpr (!imm_kept(Imm::IdSubjSubj))
+      {
+         return true;   // D-53: no op this build keeps decodes so
+      }
       a.id = imm[kImmFirst];
       return resolve(x.r, imm[kImmSecond], a.at) && resolve(x.r, imm[kImmThird], a.about);
    case Imm::IdFlags:
+      if constexpr (!imm_kept(Imm::IdFlags))
+      {
+         return true;   // D-53: no op this build keeps decodes so
+      }
       a.id = imm[kImmFirst];
       a.flags = imm[kImmSecond];
       return true;
@@ -270,7 +371,7 @@ bool decode_action(Exec& x, Op op, const uint8_t* imm, int argc, Action& a)
 bool primitive(Exec& x, Op op, const uint8_t* imm, uint16_t next, int argc, Status& done)
 {
    EffectRun& r = x.r;
-   if (op == Op::Ask && r.resumable == 0)
+   if (!op_cut(Op::Ask) && op == Op::Ask && r.resumable == 0)
    {
       done = fail_with(x, Fault::Suspend);
       return false;
@@ -291,18 +392,27 @@ bool primitive(Exec& x, Op op, const uint8_t* imm, uint16_t next, int argc, Stat
       done = o.fail ? Status::Failed : Status::Stopped;
       return false;
    }
+   // D-53: an op this build leaves out never gets here (the host failed the run): its case has no code
    switch (op)
    {
    case Op::Immune:
-      r.state = RunState::Idle;
-      done = Status::Immune;
-      return false;
+      if constexpr (!op_cut(Op::Immune))
+      {
+         r.state = RunState::Idle;
+         done = Status::Immune;
+         return false;
+      }
+      break;
    case Op::Block:
-      r.state = RunState::Idle;
-      done = Status::Blocked;
-      return false;
+      if constexpr (!op_cut(Op::Block))
+      {
+         r.state = RunState::Idle;
+         done = Status::Blocked;
+         return false;
+      }
+      break;
    case Op::Ask:
-      if (o.suspend)
+      if (!op_cut(Op::Ask) && o.suspend)
       {
          r.state = RunState::Asking;
          done = Status::Asked;
@@ -310,7 +420,10 @@ bool primitive(Exec& x, Op op, const uint8_t* imm, uint16_t next, int argc, Stat
       }
       break;
    case Op::Damage:
-      r.ctx.dealt = sat_add(r.ctx.dealt, o.value);   // the hit's damage counts towards `dealt`
+      if constexpr (!op_cut(Op::Damage))
+      {
+         r.ctx.dealt = sat_add(r.ctx.dealt, o.value);   // the hit's damage counts towards `dealt`
+      }
       break;
    default:
       break;
@@ -320,6 +433,15 @@ bool primitive(Exec& x, Op op, const uint8_t* imm, uint16_t next, int argc, Stat
       r.stack[r.sp++] = o.value;
    }
    return true;
+}
+
+/// The end of a run that reached an op this build leaves out (D-53, capsule/battle/effect_cuts.h): no program has
+/// it, so it is not an opcode here.
+/// @param x  the execution
+/// @return Status::Fault
+Status cut_op(Exec& x)
+{
+   return fail_with(x, Fault::BadOpcode);
 }
 
 /// Executes the run until it ends, yields or asks.
@@ -359,13 +481,14 @@ Status execute(Exec& x)
       const uint8_t* imm = x.code + r.pc + 1;
       const uint16_t next = static_cast<uint16_t>(r.pc + 1 + info.size);
 
-      // Stack effect, checked once for every op (Pick and SetTypes pop n more).
+      // Stack effect, checked once for every op (Pick and SetTypes pop n more; D-53: not tested for when this build
+      // leaves them out).
       int pops = info.pops;
-      if (op == Op::Pick || op == Op::SetTypes)
+      if ((!op_cut(Op::Pick) && op == Op::Pick) || (!op_cut(Op::SetTypes) && op == Op::SetTypes))
       {
          pops += imm[op == Op::Pick ? kImmFirst : kImmSecond];
       }
-      if (op == Op::SetTypes && pops > kMaxActionArgs)
+      if (!op_cut(Op::SetTypes) && op == Op::SetTypes && pops > kMaxActionArgs)
       {
          return fail_with(x, Fault::BadOperand);
       }
@@ -389,33 +512,62 @@ Status execute(Exec& x)
          continue;
       }
 
+      // D-53: each op's case is a cut point (capsule/battle/effect_cuts.h): one this build leaves out is a bad opcode
       uint16_t pc = next;
       switch (op)
       {
       case Op::End:
+         if constexpr (op_cut(Op::End))
+         {
+            return cut_op(x);
+         }
          r.state = RunState::Idle;
          return Status::Done;
       case Op::Push8:
+         if constexpr (op_cut(Op::Push8))
+         {
+            return cut_op(x);
+         }
          top[0] = static_cast<int8_t>(imm[kImmFirst]);
          ++r.sp;
          break;
       case Op::Push16:
+         if constexpr (op_cut(Op::Push16))
+         {
+            return cut_op(x);
+         }
          top[0] = load_le16s(imm);
          ++r.sp;
          break;
       case Op::Push32:
+         if constexpr (op_cut(Op::Push32))
+         {
+            return cut_op(x);
+         }
          top[0] = load_le32s(imm);
          ++r.sp;
          break;
       case Op::Dup:
+         if constexpr (op_cut(Op::Dup))
+         {
+            return cut_op(x);
+         }
          top[0] = top[-1];
          ++r.sp;
          break;
       case Op::Drop:
+         if constexpr (op_cut(Op::Drop))
+         {
+            return cut_op(x);
+         }
          --r.sp;
          break;
       case Op::Swap:
       {
+         if constexpr (op_cut(Op::Swap))
+         {
+            return cut_op(x);
+         }
          const int32_t t = top[-1];
          top[-1] = top[-kBelowTop];
          top[-kBelowTop] = t;
@@ -424,12 +576,17 @@ Status execute(Exec& x)
       case Op::Load:
       case Op::Store:
       {
+         if constexpr (all_cut({Op::Load, Op::Store}))
+         {
+            return cut_op(x);
+         }
          const uint8_t l = imm[kImmFirst];
          if (l >= kEffectLocals)
          {
             return fail_with(x, Fault::BadLocal);
          }
-         if (op == Op::Load)
+         // D-53: a build that leaves one of the two out keeps only the other's code
+         if (op_cut(Op::Store) || (!op_cut(Op::Load) && op == Op::Load))
          {
             top[0] = r.locals[l];
             ++r.sp;
@@ -442,20 +599,40 @@ Status execute(Exec& x)
          break;
       }
       case Op::Neg:
+         if constexpr (op_cut(Op::Neg))
+         {
+            return cut_op(x);
+         }
          top[-1] = sat_neg(top[-1]);
          break;
       case Op::Abs:
+         if constexpr (op_cut(Op::Abs))
+         {
+            return cut_op(x);
+         }
          top[-1] = sat_abs(top[-1]);
          break;
       case Op::Not:
+         if constexpr (op_cut(Op::Not))
+         {
+            return cut_op(x);
+         }
          top[-1] = top[-1] == 0;
          break;
       case Op::Clamp:
+         if constexpr (op_cut(Op::Clamp))
+         {
+            return cut_op(x);
+         }
          top[-kThirdTop] = clamp_value(top[-kThirdTop], top[-kBelowTop], top[-1]);
          r.sp = static_cast<uint8_t>(r.sp - kPop2);
          break;
       case Op::Pick:
       {
+         if constexpr (op_cut(Op::Pick))
+         {
+            return cut_op(x);
+         }
          // Stack: index, then n values; the index is clamped into the table.
          const int n = imm[kImmFirst];
          if (n == 0)
@@ -471,6 +648,10 @@ Status execute(Exec& x)
       case Op::Jz:
       case Op::Jnz:
       {
+         if constexpr (all_cut({Op::Jmp, Op::Jz, Op::Jnz}))
+         {
+            return cut_op(x);
+         }
          const uint16_t target = load_le16(imm);
          if (target < next || target >= x.length)
          {
@@ -491,6 +672,10 @@ Status execute(Exec& x)
       }
       case Op::Loop:
       {
+         if constexpr (op_cut(Op::Loop))
+         {
+            return cut_op(x);
+         }
          // --counter; back to the body while it is above 0.
          const uint8_t l = imm[kImmFirst];
          const uint16_t target = load_le16(imm + kLoopOffset);
@@ -512,6 +697,10 @@ Status execute(Exec& x)
       case Op::ForEach:
       case Op::Next:
       {
+         if constexpr (all_cut({Op::ForEach, Op::Next}))
+         {
+            return cut_op(x);
+         }
          const bool first = op == Op::ForEach;
          const uint8_t l = imm[first ? kImmThird : kImmFirst];
          const uint16_t target = load_le16(imm + (first ? kForEachOffset : kLoopOffset));
@@ -562,6 +751,10 @@ Status execute(Exec& x)
       }
       case Op::Call:
       {
+         if constexpr (op_cut(Op::Call))
+         {
+            return cut_op(x);
+         }
          const uint16_t callee = load_le16(imm);
          if (r.call_depth >= kEffectCallDepth)
          {
@@ -577,6 +770,10 @@ Status execute(Exec& x)
          break;
       }
       case Op::Ret:
+         if constexpr (op_cut(Op::Ret))
+         {
+            return cut_op(x);
+         }
          if (r.call_depth == 0)
          {
             r.state = RunState::Idle;
@@ -591,6 +788,10 @@ Status execute(Exec& x)
          pc = r.calls[r.call_depth].pc;
          break;
       case Op::Yield:
+         if constexpr (op_cut(Op::Yield))
+         {
+            return cut_op(x);
+         }
          if (r.resumable == 0)
          {
             return fail_with(x, Fault::Suspend);
@@ -598,14 +799,26 @@ Status execute(Exec& x)
          r.pc = next;
          return Status::Yielded;
       case Op::Stop:
+         if constexpr (op_cut(Op::Stop))
+         {
+            return cut_op(x);
+         }
          r.state = RunState::Idle;
          return Status::Stopped;
       case Op::Fail:
+         if constexpr (op_cut(Op::Fail))
+         {
+            return cut_op(x);
+         }
          r.state = RunState::Idle;
          return Status::Failed;
       case Op::Get:
       case Op::Set:
       {
+         if constexpr (all_cut({Op::Get, Op::Set}))
+         {
+            return cut_op(x);
+         }
          const uint8_t ref = imm[kImmFirst];
          Place at{};
          if (ref >= static_cast<uint8_t>(Ref::NUM_REFS))
@@ -617,7 +830,8 @@ Status execute(Exec& x)
             return fail_with(x, Fault::BadSubject);
          }
          const Ref what = static_cast<Ref>(ref);
-         if (op == Op::Set)
+         // D-53: a build that leaves one of the two out keeps only the other's code
+         if (op_cut(Op::Get) || (!op_cut(Op::Set) && op == Op::Set))
          {
             // the subject and the context registers are the VM's own: not writable
             if (vm_ref(what))
@@ -628,27 +842,43 @@ Status execute(Exec& x)
             --r.sp;
             break;
          }
+         // the VM's own reads (D-53: one this build leaves out reads 0; the host's reads have their own cut points)
          int32_t v = 0;
          switch (what)
          {
          case Ref::Battler:
-            if (at.kind != PlaceKind::Battler)
+            if constexpr (!ref_cut(Ref::Battler))
             {
-               return fail_with(x, Fault::BadSubject);
+               if (at.kind != PlaceKind::Battler)
+               {
+                  return fail_with(x, Fault::BadSubject);
+               }
+               v = at.battler;
             }
-            v = at.battler;
             break;
          case Ref::Value:
-            v = r.ctx.value;
+            if constexpr (!ref_cut(Ref::Value))
+            {
+               v = r.ctx.value;
+            }
             break;
          case Ref::Dealt:
-            v = r.ctx.dealt;
+            if constexpr (!ref_cut(Ref::Dealt))
+            {
+               v = r.ctx.dealt;
+            }
             break;
          case Ref::Move:
-            v = r.ctx.move;
+            if constexpr (!ref_cut(Ref::Move))
+            {
+               v = r.ctx.move;
+            }
             break;
          case Ref::Owner:
-            v = r.ctx.owner;
+            if constexpr (!ref_cut(Ref::Owner))
+            {
+               v = r.ctx.owner;
+            }
             break;
          default:
             v = host_get(x.host, r, what, at, imm[kImmThird]);
@@ -660,6 +890,10 @@ Status execute(Exec& x)
       }
       case Op::Has:
       {
+         if constexpr (op_cut(Op::Has))
+         {
+            return cut_op(x);
+         }
          const uint8_t kind = imm[kImmFirst];
          Place at{};
          if (kind >= static_cast<uint8_t>(HasKind::NUM_KINDS))
@@ -676,6 +910,10 @@ Status execute(Exec& x)
       }
       case Op::Subj:
       {
+         if constexpr (op_cut(Op::Subj))
+         {
+            return cut_op(x);
+         }
          Place at{};
          if (!resolve(r, imm[kImmFirst], at) || at.kind != PlaceKind::Battler)
          {
@@ -688,12 +926,17 @@ Status execute(Exec& x)
       case Op::RoleGet:
       case Op::RoleSet:
       {
+         if constexpr (all_cut({Op::RoleGet, Op::RoleSet}))
+         {
+            return cut_op(x);
+         }
          Place at{};
          if (!resolve(r, imm[kImmFirst], at) || at.kind != PlaceKind::Battler)
          {
             return fail_with(x, Fault::BadSubject);
          }
-         if (op == Op::RoleGet)
+         // D-53: a build that leaves one of the two out keeps only the other's code
+         if (op_cut(Op::RoleSet) || (!op_cut(Op::RoleGet) && op == Op::RoleGet))
          {
             top[0] = host_role_get(x.host, r, at.battler, imm[kImmSecond], imm[kImmThird]);
             ++r.sp;
@@ -707,6 +950,10 @@ Status execute(Exec& x)
       }
       case Op::Rand:
       {
+         if constexpr (op_cut(Op::Rand))
+         {
+            return cut_op(x);
+         }
          // n <= 0 draws nothing and gives 0 (like random below(0)).
          const int32_t n = top[-1];
          top[-1] = n <= 0 ? 0 : static_cast<int32_t>(host_below(x.host, static_cast<uint32_t>(n)));
@@ -714,6 +961,10 @@ Status execute(Exec& x)
       }
       case Op::Between:
       {
+         if constexpr (op_cut(Op::Between))
+         {
+            return cut_op(x);
+         }
          // hi < lo draws nothing and gives lo.
          const int32_t lo = top[-kBelowTop];
          const int32_t hi = top[-1];
@@ -723,6 +974,10 @@ Status execute(Exec& x)
       }
       case Op::Chance:
       {
+         if constexpr (op_cut(Op::Chance))
+         {
+            return cut_op(x);
+         }
          // m <= 0 or n <= 0 draws nothing and fails.
          const int32_t n = top[-kBelowTop];
          const int32_t m = top[-1];
@@ -733,6 +988,10 @@ Status execute(Exec& x)
       }
       case Op::Odds:
       {
+         if constexpr (op_cut(Op::Odds))
+         {
+            return cut_op(x);
+         }
          // n m by on: like Chance (m <= 0 or n <= 0 draws nothing and fails), through the host's effect odds
          const int32_t n = top[-kFourthTop];
          const int32_t m = top[-kThirdTop];
@@ -751,6 +1010,10 @@ Status execute(Exec& x)
       }
       case Op::Modify:
       {
+         if constexpr (op_cut(Op::Modify))
+         {
+            return cut_op(x);
+         }
          const uint8_t mode = imm[kImmFirst];
          if (mode >= static_cast<uint8_t>(ModifyMode::NUM_MODES))
          {
@@ -761,7 +1024,12 @@ Status execute(Exec& x)
          break;
       }
       default:
-         // The two-operand arithmetic and comparisons.
+         // The two-operand arithmetic and comparisons (D-53: binary() has no code for one this build leaves out).
+         if constexpr (all_cut({Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Mod, Op::Min, Op::Max, Op::MulQ8, Op::Shl,
+                                Op::Shr, Op::Eq, Op::Ne, Op::Lt, Op::Le, Op::Gt, Op::Ge}))
+         {
+            return cut_op(x);
+         }
          top[-kBelowTop] = binary(op, top[-kBelowTop], top[-1]);
          --r.sp;
          break;

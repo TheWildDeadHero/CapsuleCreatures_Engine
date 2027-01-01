@@ -4,6 +4,7 @@
 # hold; a second program links the library's default script dispatch with the cut points, as a test program does.
 # D-52: the manifest also leaves out every excludable effect VM item, so the battle module's effect cut points compile
 # with their constants on (the game has no battle data: the battle compiler and the check have nothing to refuse).
+# D-53: every effect op, read and hook is excludable: the manifest lists all 210 (tests/test_usage_exclude.py checks).
 cmake_minimum_required(VERSION 3.21)
 project(capsule_exclude_build CXX)
 

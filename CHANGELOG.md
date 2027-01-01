@@ -156,6 +156,16 @@ versions, `YYYY.MM.DD.MMMM` (the UTC date and the minutes since midnight).
   recruit rate (`recruit_odds`' new input `rate_bonus`), `keep_item` keeps the Item action's item and an item's
   `on recruited` handler acts on the recruited record before it is placed. The Starter's Dusk and Care Orbs and its
   battle kinds use them (`apps/starter_battle`); fixture `tests/data/recruit_context`.
+- **Every effect item excludable** ([Usage](docs/USAGE.md#exclusion-manifest)): the exclusion manifest's
+  `effect_ops`, `effect_refs` and `effect_hooks` take every op (104), read (67) and hook (39) of the effect VM, read
+  from `capsule/battle/effect.h`'s enums by `tools/usage_exclude.py` and `cmake/exclude.cmake` (no hand-written
+  lists); `capsule/exclude_config.h` gains a constant per item and the arrays `kEffectOps` / `kEffectRefs` /
+  `kEffectHooks`, which the new `capsule/battle/effect_cuts.h` reads (`op_cut()`, `ref_cut()`, `hook_kept()`): the
+  VM's cases, the host's primitives and reads, the point handlers' reads and every hook dispatch site compile out
+  what a game leaves out (a left-out VM op is a bad opcode, a primitive fails the run, a read gives 0, a hook is not
+  dispatched). The suggestion lists every unused item; `CORE_EFFECT_OPS` names the ops nearly every program needs.
+  The Starter's manifest now leaves out its 116 unused items: played headless it is 13 829 B (11.4 %) smaller;
+  without effect lists every program is the same size as before. `tests/exclude_build` leaves out all 210.
 - **Exclusion manifest** ([Usage](docs/USAGE.md#exclusion-manifest)): effect VM items a game's battle logic does
   not use can be compiled out: `effect_ops` (RecruitRate, TransformsWith, KeepItem), `effect_refs`
   (`encounter_method`, `map_kind`, `battle_kind`, `time_of_day`, `caught`, `base_stat`) and `effect_hooks`

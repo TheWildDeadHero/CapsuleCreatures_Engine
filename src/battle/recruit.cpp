@@ -14,8 +14,6 @@
 
 #include "internal.h"
 
-#include "capsule/exclude_config.h"
-
 namespace capsule::battle::detail
 {
 
@@ -219,8 +217,8 @@ bool recruited_record(State& s, uint8_t i, monster::Record& out)
 void after_recruit(State& s, uint8_t target, monster::Record& rec)
 {
    // D-52: a build whose exclusion manifest leaves the hook out (no owner handles it: the battle compiler checks) has
-   // no code for it
-   if constexpr (!exclude::kEffectHookRecruited)
+   // no code for it (capsule/battle/effect_cuts.h)
+   if constexpr (hook_kept(effect::Hook::Recruited))
    {
       const uint16_t item = s.recruit.item;
       const uint16_t owner = item < data().item_count ? data().items[item].owner : kNone16;

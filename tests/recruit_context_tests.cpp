@@ -85,7 +85,7 @@ constexpr uint32_t kMarkTwo = 2;            ///< The other mark value.
 ///@{
 constexpr uint32_t kRecordSeed = 4242;      ///< Seed of the stream records are made from.
 constexpr uint8_t kLevel = 20;              ///< The player's creature's level.
-constexpr uint8_t kWildLevel = 5;           ///< The unowned creature's level.
+constexpr uint8_t kUnownedLevel = 5;           ///< The unowned creature's level.
 constexpr uint32_t kSeed = 99;              ///< The battles' seed.
 constexpr int kStepLimit = 2000;            ///< Steps a battle may take in a test.
 constexpr uint8_t kPlayer = 0;              ///< The player's battler.
@@ -98,7 +98,7 @@ constexpr uint16_t kDexEntries = 8;         ///< The test's dex: entries 1 to 8.
 
 battle::State g_state;             ///< The battle (large; static storage).
 monster::Party g_party{};          ///< The player's party.
-monster::Party g_wild{};           ///< The unowned creature.
+monster::Party g_unowned{};           ///< The unowned creature.
 inventory::Bag g_bag{};            ///< The player's bag.
 storage::Buffer<STORAGE_BYTES, STORAGE_USED_BYTES> g_box_bytes{};   ///< The boxes' bytes.
 storage::Storage g_storage = storage::view(g_box_bytes);            ///< The storage boxes.
@@ -118,15 +118,15 @@ void make(monster::Record& rec, uint16_t species, uint8_t level)
 }
 
 /// The player's party (a Blob), an unowned creature of a species, an empty bag and dex.
-/// @param wild  the unowned creature's species
-void reset(uint16_t wild = SPECIES_BLOB)
+/// @param species  the unowned creature's species
+void reset(uint16_t species = SPECIES_BLOB)
 {
    g_party = monster::Party{};
    make(g_party.members[0], SPECIES_BLOB, kLevel);
    g_party.count = 1;
-   g_wild = monster::Party{};
-   make(g_wild.members[0], wild, kWildLevel);
-   g_wild.count = 1;
+   g_unowned = monster::Party{};
+   make(g_unowned.members[0], species, kUnownedLevel);
+   g_unowned.count = 1;
    inventory::clear(g_bag);
    storage::clear(g_storage);
    dex::clear();
@@ -141,7 +141,7 @@ bool begin(const BattleContext& context = BattleContext{})
    Setup su{};
    su.participants[0] = Participant{nullptr, &g_party, nullptr, Controller::Human, 0, 0, 0};
    su.participants[0].bag = &g_bag;
-   su.participants[1] = Participant{nullptr, &g_wild, nullptr, Controller::Ai, 1,
+   su.participants[1] = Participant{nullptr, &g_unowned, nullptr, Controller::Ai, 1,
                                     static_cast<uint8_t>(1u << PARTY_UNOWNED), 0};
    su.count = 2;
    su.format = FORMAT_SINGLE;
@@ -264,11 +264,11 @@ void test_species_and_record()
    CHECK(!thrown(ITEM_MOON));
    reset();
    monster::set(g_party.members[0], static_cast<monster::RoleId>(ROLE_MARK), 0, kMarkOne);
-   monster::set(g_wild.members[0], static_cast<monster::RoleId>(ROLE_MARK), 0, kMarkTwo);
+   monster::set(g_unowned.members[0], static_cast<monster::RoleId>(ROLE_MARK), 0, kMarkTwo);
    CHECK(thrown(ITEM_PAIR));
    reset();
    monster::set(g_party.members[0], static_cast<monster::RoleId>(ROLE_MARK), 0, kMarkOne);
-   monster::set(g_wild.members[0], static_cast<monster::RoleId>(ROLE_MARK), 0, kMarkOne);
+   monster::set(g_unowned.members[0], static_cast<monster::RoleId>(ROLE_MARK), 0, kMarkOne);
    CHECK(!thrown(ITEM_PAIR));
    reset();   // a mark of 0 matches nothing
    monster::set(g_party.members[0], static_cast<monster::RoleId>(ROLE_MARK), 0, kMarkOne);
@@ -312,13 +312,13 @@ void test_keep_item()
 void test_after_recruit()
 {
    reset();
-   g_wild.members[0] = monster::Record{};
-   make(g_wild.members[0], SPECIES_BLOB, kWildLevel);
-   monster::set(g_wild.members[0], Role::PrimaryStatus, kSleepy);
-   monster::Record full = g_wild.members[0];
+   g_unowned.members[0] = monster::Record{};
+   make(g_unowned.members[0], SPECIES_BLOB, kUnownedLevel);
+   monster::set(g_unowned.members[0], Role::PrimaryStatus, kSleepy);
+   monster::Record full = g_unowned.members[0];
    fill_resources(full);
    const uint32_t top = monster::get(full, Role::CurrentHp);
-   monster::set(g_wild.members[0], Role::CurrentHp, top - kHurt);
+   monster::set(g_unowned.members[0], Role::CurrentHp, top - kHurt);
    CHECK(thrown(ITEM_CRADLE));
    CHECK(g_party.count == 2 && g_state.recruit_record == nullptr);
    const monster::Record& rec = g_party.members[1];
@@ -327,8 +327,8 @@ void test_after_recruit()
    CHECK(monster::get(rec, static_cast<monster::RoleId>(ROLE_ORB_USED)) == ITEM_CRADLE);
    // Snare has no handler: hurt and sleepy as the rules keep it, no bond
    reset();
-   monster::set(g_wild.members[0], Role::PrimaryStatus, kSleepy);
-   monster::set(g_wild.members[0], Role::CurrentHp, top - kHurt);
+   monster::set(g_unowned.members[0], Role::PrimaryStatus, kSleepy);
+   monster::set(g_unowned.members[0], Role::CurrentHp, top - kHurt);
    CHECK(thrown(ITEM_SNARE));
    const monster::Record& plain = g_party.members[1];
    CHECK(monster::get(plain, static_cast<monster::RoleId>(ROLE_BOND)) == 0);
