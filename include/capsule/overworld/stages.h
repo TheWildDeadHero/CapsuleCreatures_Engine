@@ -90,6 +90,14 @@ struct WarpStart
    int16_t door_y;        ///< Its row.
 };
 
+/// D-36 §3.2 F4c: what a profile's translation hook (a game's id into the engine's terms) answered.
+enum class Translated : uint8_t
+{
+   Default,   ///< No hook: the engine's own meaning.
+   Refused,   ///< The hook refused the id: nothing happens.
+   Done,      ///< The hook translated it.
+};
+
 /// D-36 §3.2 F3: the step events (`capsule.field/1` "step_events"): the checks after the field moved, which the
 /// generated profile::step_events() makes in the profile's order. The first that takes the frame wins; the field's
 /// event is taken before the first check and handled where the profile's "event" stands.
@@ -222,6 +230,27 @@ void script_ended();
 /// native ended it).
 /// @return true when the script stops
 bool script_stop();
+/// D-36 §3.2 F4c: the scripts' "release" hook, run as a script releases the field (before the release).
+void script_release();
+/// D-36 §3.2 F4c: the "field_cells" metatile hook: a script's setmetatile tile as the cell and its layers.
+/// @param x       the cell's column
+/// @param y       its row
+/// @param tile    the game's tile
+/// @param solid   impassable
+/// @param cell    in: the shown cell; out: the edited one
+/// @param layers  in: none on each layer (map::kNoMetatile); out: the metatile per tile layer
+/// @return Default without a hook
+Translated cell_metatile(int x, int y, int32_t tile, bool solid, capsule::map::MapCell& cell,
+                         capsule::map::MetatileId* layers);
+/// D-36 §3.2 F4c: the "field_cells" movement hook: a script's template movement type as the engine's.
+/// @param type      the game's movement type
+/// @param movement  out: the movement
+/// @param arg       out: its argument
+/// @param flags     out: its flags
+/// @param facing    out: its facing, or field::NUM_DIRECTIONS to keep the template's
+/// @return Default without a hook
+Translated template_movement(int32_t type, capsule::map::Movement& movement, uint8_t& arg, uint8_t& flags,
+                             uint8_t& facing);
 /// D-36 §3.2 F4b: the warp's "starting" hook.
 /// @param warp  the warp about to start (its transition and facing may change)
 void warp_starting(WarpStart& warp);

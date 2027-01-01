@@ -728,6 +728,14 @@ order, the engine's default profile (`src/overworld/field_default.json`).
   is that lock. A game whose boot enters the field itself calls `overworld::attach()` once before its first
   `update()` (nothing is reset). The stages `sprites` and `map` are the engine's own sprite and map frames, for a
   profile whose frame draws them itself (the default's `text_layer` draws through the map's).
+- **The script's release and map edits** (D-36 §3.2 F4c): the runner's `release` runs the scripts' `release` hook
+  (`"hook:NAME"`: a game's own message box closing) before the field's release. `"field_cells"` translates a game's
+  ids: `metatile` (`"hook_metatile:NAME"`, `bool NAME(int x, int y, int32_t tile, bool solid, map::MapCell& cell,
+  map::MetatileId* layers)`: given the cell's place, the shown cell and no metatiles, it gives the edited cell and a metatile per tile
+  layer; false: no edit) and `movement` (`"hook_movement:NAME"`, `bool NAME(int32_t type, map::Movement&, uint8_t&
+  arg, uint8_t& flags, uint8_t& facing)`; false: no change). Without a hook, `setmetatile`'s tile is a metatile of the
+  world on each layer the cell draws (`solid`: its collision, the behaviour kept) and a template's movement type a
+  `map::Movement`. An edit changes the map's data only (`map::set_cell()`): the script redraws the view.
 - **Parts** (D-36 §3.2 F4a, optional `"parts"`): `{"NAME": [ITEM, ...]}`, lists of items (no `"end"`, no part)
   the frame runs with the item `"part:NAME"`. The game's host may also run one on its own,
   `capsule::overworld::parts::NAME(intent)` (declared in the hooks header): a screen whose open fade runs over the

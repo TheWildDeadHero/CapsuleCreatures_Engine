@@ -40,8 +40,16 @@ A project names a `capsule.field/1` file as `"field"` in its `capsule.project/1`
   the controls locked); `no_step_on` (behaviour kinds where a step is not one: no on_step, no check);
 - `scripts` (optional, D-36 §3.2 F3): `start` (`"hook_start:NAME"`, `void NAME(const ScriptStart&)` before a
   field script starts), `end` (`"hook:NAME"` once it ended), `spotters_stop` (a spotter's script ended: its group
-  stops spotting until it spawns again), `stop` (D-36 §3.2 F4a: `"hook_if:NAME"`, asked after the VM's frame while
-  the script still runs: true stops it, and it ends as any script does);
+  stops spotting until it spawns again), `release` (D-36 §3.2 F4c: `"hook:NAME"`, run as a script releases the field,
+  before the release: a game's own message box closing), `stop` (D-36 §3.2 F4a: `"hook_if:NAME"`, asked after the
+  VM's frame while the script still runs: true stops it, and it ends as any script does);
+- `field_cells` (optional, D-36 §3.2 F4c): the script's map edits, a game's ids translated: `metatile`
+  (`"hook_metatile:NAME"`, `bool NAME(int x, int y, int32_t tile, bool solid, map::MapCell& cell,
+  map::MetatileId* layers)`: the game's tile at a cell as the cell, given the shown one, and its layers, given none;
+  false: no edit) and `movement`
+  (`"hook_movement:NAME"`, `bool NAME(int32_t type, map::Movement&, uint8_t& arg, uint8_t& flags, uint8_t& facing)`;
+  false: no change). Without one, the tile is a metatile of the world on each layer the cell draws (`solid`: its
+  collision) and the type a `map::Movement`;
 - `intent` (optional, D-36 §3.2 F4a): `"hook_intent:NAME"`, `capsule::field::Intent NAME(const capsule::field::
   Intent& given)`: the walker's input the field stage takes (without one, update()'s intent). The field stage also
   notes the field's lock before it moves: the step events' locked branch;
@@ -71,7 +79,8 @@ EXIT_OK = 0
 ## Exit status: the file is not a valid profile.
 EXIT_ERROR = 1
 ## The keys of the file.
-FILE_KEYS = frozenset({"schema", "frame", "parts", "fade", "warp", "step_events", "scripts", "intent", "editor"})
+FILE_KEYS = frozenset({"schema", "frame", "parts", "fade", "warp", "step_events", "scripts", "intent", "field_cells",
+                       "editor"})
 ## The fade styles (capsule::overworld::fade::Kind).
 FADE_STYLES = ("linear", "stepped")
 ## A linear fade's keys.
@@ -109,7 +118,9 @@ BODY_DEPTH, LOCKED_DEPTH = 1, 2
 ## The behaviour kinds (capsule::map::BehaviorKind, in order).
 BEHAVIOR_KINDS = ("none", "slide", "ledge", "push", "counter")
 ## The scripts' keys.
-SCRIPT_KEYS = frozenset({"start", "end", "stop", "spotters_stop"})
+SCRIPT_KEYS = frozenset({"start", "end", "stop", "release", "spotters_stop"})
+## D-36 §3.2 F4c: the "field_cells" keys (the script's map edits: a game's ids translated).
+CELL_KEYS = frozenset({"metatile", "movement"})
 ## The typed hooks: kind -> (prefix, C++ return type, parameters, description).
 TYPED_HOOKS = {
    "step_script": ("hook_script:", "uint16_t", "const capsule::overworld::step::Info& step",
@@ -123,6 +134,14 @@ TYPED_HOOKS = {
               "The walker's input the field stage takes (given: update()'s)."),
    "warp_start": ("hook_warp:", "void", "capsule::overworld::WarpStart& warp",
                   "A script's or a slot's warp is about to start (its transition and facing may change)."),
+   "metatile": ("hook_metatile:", "bool",
+                "int x, int y, int32_t tile, bool solid, capsule::map::MapCell& cell, "
+                "capsule::map::MetatileId* layers",
+                "A script's setmetatile: the game's tile as the cell (in: the shown one) and its layers (in: none); "
+                "false: no edit."),
+   "movement": ("hook_movement:", "bool",
+                "int32_t type, capsule::map::Movement& movement, uint8_t& arg, uint8_t& flags, uint8_t& facing",
+                "A script's template movement: the game's movement type as the engine's; false: no change."),
 }
 ## A hook's prefix.
 HOOK_PREFIX = "hook:"
@@ -205,6 +224,8 @@ class Profile:
    no_step_on: list[str] | None = None
    ## The scripts: start and end hook names (None: none), spotters_stop.
    scripts: dict[str, Any] | None = None
+   ## D-36 §3.2 F4c: the map edits' hooks (metatile, movement: a name or None).
+   cells: dict[str, str | None] | None = None
    ## The typed hooks (name -> kind of TYPED_HOOKS), in first-use order.
    typed: dict[str, str] | None = None
    ## D-36 §3.2 F4a: the intent hook's name, or None (the field stage takes update()'s intent).
@@ -380,6 +401,7 @@ def check_profile(data: Any, where: str) -> Profile:
    profile.warp = _check_warp(data.get("warp", {}), profile, f"{where}: warp")
    _check_steps(data.get("step_events", {"order": STEP_DEFAULT}), profile, f"{where}: step_events")
    _check_scripts(data.get("scripts", {}), profile, f"{where}: scripts")
+   _check_cells(data.get("field_cells", {}), profile, f"{where}: field_cells")   # D-36 §3.2 F4c
    if "intent" in data:   # D-36 §3.2 F4a
       profile.intent = _typed_hook(data["intent"], "intent", profile, f"{where}: intent")
    return profile
@@ -452,8 +474,23 @@ def _check_scripts(raw: Any, profile: Profile, where: str) -> None:
       "start": None if "start" not in raw else _typed_hook(raw["start"], "script_start", profile, f"{where}.start"),
       "end": None if "end" not in raw else _typed_hook(raw["end"], "script_end", profile, f"{where}.end"),
       "stop": None if "stop" not in raw else _warp_hook(raw["stop"], profile, True, f"{where}.stop"),   # F4a
+      "release": None if "release" not in raw else _warp_hook(raw["release"], profile, False,   # F4c
+                                                              f"{where}.release"),
       "spotters_stop": _flag(raw.get("spotters_stop", False), f"{where}.spotters_stop"),
    }
+
+
+def _check_cells(raw: Any, profile: Profile, where: str) -> None:
+   """!Checks the script's map edits' hooks (D-36 §3.2 F4c).
+   @param raw      as read ({} without one)
+   @param profile  the profile under check
+   @param where    its place, for errors
+   @throws FieldError on a rule broken
+   @return None"""
+   if not isinstance(raw, dict) or set(raw) - CELL_KEYS:
+      raise FieldError(f"{where}: an object of {', '.join(sorted(CELL_KEYS))}")
+   profile.cells = {key: None if key not in raw else _typed_hook(raw[key], key, profile, f"{where}.{key}")
+                    for key in sorted(CELL_KEYS)}
 
 
 def _number(value: Any, low: int, high: int, where: str) -> int:
@@ -838,6 +875,26 @@ def _emit_scripts(profile: Profile, attribute: str, out: list[str]) -> None:
    out += [f"{attribute}void profile::script_ended()", "{"]
    out += ([f"{INDENT}CAPSULE_FIELD_MARK(\"{sc['end']}\");", f"{INDENT}hooks::{sc['end']}();"]
            if sc["end"] else [])
+   out += ["}", ""]
+   out += [f"{attribute}void profile::script_release()", "{",   # D-36 §3.2 F4c
+           f"{INDENT}hooks::{sc['release']}();" if sc["release"] else f"{INDENT}// no release hook", "}", ""]
+   cells = profile.cells or {}
+   done = "capsule::overworld::Translated::Done"
+   refused = "capsule::overworld::Translated::Refused"
+   default = f"{INDENT}return capsule::overworld::Translated::Default;"
+   out += [f"{attribute}capsule::overworld::Translated profile::cell_metatile(int x, int y, int32_t tile, bool solid, "
+           "capsule::map::MapCell& cell, capsule::map::MetatileId* layers)", "{"]
+   out += ([f"{INDENT}return hooks::{cells['metatile']}(x, y, tile, solid, cell, layers) ? {done} : {refused};"]
+           if cells.get("metatile") else
+           [f"{INDENT}(void)x;", f"{INDENT}(void)y;", f"{INDENT}(void)tile;", f"{INDENT}(void)solid;",
+            f"{INDENT}(void)cell;", f"{INDENT}(void)layers;", default])
+   out += ["}", ""]
+   out += [f"{attribute}capsule::overworld::Translated profile::template_movement(int32_t type, "
+           "capsule::map::Movement& movement, uint8_t& arg, uint8_t& flags, uint8_t& facing)", "{"]
+   out += ([f"{INDENT}return hooks::{cells['movement']}(type, movement, arg, flags, facing) ? {done} : {refused};"]
+           if cells.get("movement") else
+           [f"{INDENT}(void)type;", f"{INDENT}(void)movement;", f"{INDENT}(void)arg;", f"{INDENT}(void)flags;",
+            f"{INDENT}(void)facing;", default])
    out += ["}", ""]
    stop_test = f"hooks::{sc['stop']}()" if sc["stop"] else "false"   # D-36 §3.2 F4a
    out += [f"{attribute}bool profile::script_stop()", "{", f"{INDENT}return {stop_test};", "}", ""]
